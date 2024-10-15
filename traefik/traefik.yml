@@ -1,0 +1,22 @@
+# traefik.yml - Traefik static configuration
+
+entryPoints:
+  web:
+    address: ":80"         # HTTP port 80
+  websecure:
+    address: ":443"        # HTTPS port 443
+  dashboard-entry:
+    address: ":8080"       # Traefik dashboard
+api:
+  dashboard: true           # Enable the Traefik dashboard
+  # insecure: true
+
+providers:
+  docker:
+    exposedByDefault: false  # Only expose containers that have the "traefik.enable=true" label
+  file:
+    directory: "/dynamic"    # Location for dynamic config files
+    watch: true              # Enable watching for changes in the dynamic config directory
+
+log:
+  level: DEBUG               # Log level for troubleshooting (change to ERROR in production)
