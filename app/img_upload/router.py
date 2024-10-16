@@ -1,13 +1,11 @@
 from fastapi import APIRouter, File, UploadFile
-import os
 import uuid
-import shutil
 import boto3
 from botocore.client import Config
 router = APIRouter()
 from ..message_queue.kafka_factory import KafkaFactory
-UPLOAD_FOLDER = "uploads/"
-KAFKA_TOPIC = "image_topic"
+
+
 bootstrap_servers = "localhost:29092,localhost:39092,localhost:49092"
 minio_endpoint = "localhost:9000"
 minio_access_key = ""
@@ -22,7 +20,6 @@ async def upload_image(file: UploadFile = File(...)):
     
 
     image_id = str(uuid.uuid4())
-    save_path = os.path.join(UPLOAD_FOLDER, f"{image_id}_{file.filename}")
     s3_client = boto3.client(
     's3',
     endpoint_url=f"http://{minio_endpoint}",  # Change to https if using SSL
