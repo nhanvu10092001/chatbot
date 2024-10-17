@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
-from .img_upload.router import router as upload_router
-from .img_blurring.router import router as blur_router
+from img_upload.router import router as upload_router
+from img_blurring.router import router as blur_router
 
 
 @asynccontextmanager

@@ -8,7 +8,7 @@ import boto3
 from .api_models import ImageBlurInput
 
 router = APIRouter()
-from ..const import (
+from const import (
     MQ_TYPE,
     FS_ACCESS_KEY,
     FS_ENDPOINT,
