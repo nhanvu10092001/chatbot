@@ -3,7 +3,7 @@ import uuid
 import boto3
 from botocore.client import Config
 router = APIRouter()
-from ..message_queue.kafka_factory import KafkaFactory
+from mq import KafkaFactory
 
 
 bootstrap_servers = "localhost:29092,localhost:39092,localhost:49092"

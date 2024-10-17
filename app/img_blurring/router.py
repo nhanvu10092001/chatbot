@@ -1,8 +1,6 @@
 from fastapi import APIRouter, HTTPException
-from app.message_queue.kafka_factory import KafkaFactory
-from kafka import KafkaProducer
+from mq import KafkaFactory
 from motor.motor_asyncio import AsyncIOMotorClient
-import json
 
 router = APIRouter()
 MONGO_URL = "mongodb://localhost:27017"

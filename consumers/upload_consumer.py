@@ -1,7 +1,7 @@
 from kafka import KafkaConsumer
-from app.message_queue.abs_interface.consumer_interface import ConsumerInterface
 import json
 from motor.motor_asyncio import AsyncIOMotorClient
+from mq import ConsumerInterface
 
 MONGO_URL = "mongodb://localhost:27017"
 COLLECTION_NAME = "img_upload"
