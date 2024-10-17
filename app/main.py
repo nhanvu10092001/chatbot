@@ -1,6 +1,15 @@
 from fastapi import FastAPI
-from app.img_upload.router import router as upload_router
-from img_blurring.router import router as blur_router
+from contextlib import asynccontextmanager
+from .img_upload.router import router as upload_router
+from .img_blurring.router import router as blur_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print("START")
+    yield
+    print("END")
+
 
 app = FastAPI()
 
@@ -12,5 +21,3 @@ app.include_router(blur_router)
 @app.get("/healthcheck/")
 async def healthcheck():
     return {"status": "Server is running"}
-
-

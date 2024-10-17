@@ -1,4 +1,4 @@
-from .kafka_factory import KafkaFactory
-from .kafka_producer import FusiKafkaProducer
 from .abs_interface.consumer_interface import ConsumerInterface
-__all__ = ["FusiKafkaProducer", "ConsumerInterface", "KafkaFactory"]
+from .abs_interface.producer_interface import ProducerInterface
+from .mq_factory_creator import create_factory
+__all__ = ["ProducerInterface", "ConsumerInterface", "create_factory"]

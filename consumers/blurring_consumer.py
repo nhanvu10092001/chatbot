@@ -1,4 +1,5 @@
-from app.message_queue.abs_interface.consumer_interface import ConsumerInterface
+import os
+from mq import ConsumerInterface
 from kafka import KafkaConsumer
 import boto3
 from PIL import Image
@@ -6,26 +7,28 @@ from io import BytesIO
 import json
 import uuid
 from motor.motor_asyncio import AsyncIOMotorClient
+from const import (
+    FS_ACCESS_KEY,
+    FS_ENDPOINT,
+    FS_SECRET_KEY,
+    FS_BUCKET,
+    MONGO_URL,
+    IMG_API_COLLECTION_NAME,
+)
 
 # MongoDB configuration
-MONGO_URL = "mongodb://localhost:27017"
-COLLECTION_NAME = "img_upload"
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[COLLECTION_NAME]  # Database name
-bootstrap_servers = "localhost:29092,localhost:39092,localhost:49092"
-minio_endpoint = "localhost:9000"
-minio_access_key = ""
-minio_secret_key = ""
-minio_bucket = "fusi"
-# MinIO client config
+db = client[IMG_API_COLLECTION_NAME]  # Database name
+
 s3_client = boto3.client(
-    's3',
-    endpoint_url=f"http://localhost:9000",
-    aws_access_key_id=minio_access_key,
-    aws_secret_access_key=minio_secret_key
-    config=boto3.session.Config(signature_version='s3v4'),
+    "s3",
+    endpoint_url=f"http://{FS_ENDPOINT}",
+    aws_access_key_id=FS_ACCESS_KEY,
+    aws_secret_access_key=FS_SECRET_KEY,
+    config=boto3.session.Config(signature_version="s3v4"),
     # region_name="us-east-1"
 )
+
 
 # Kafka consumer configuration
 class BlurringConsumer(ConsumerInterface):
@@ -39,24 +42,21 @@ class BlurringConsumer(ConsumerInterface):
             auto_offset_reset="earliest",
             group_id="my-consumer-group",
         )
-    
+
     def process(self, **kwargs):
         try:
             for message in self.consumer:
                 # Decode and process the message
-                data = json.loads(message.value.decode('utf-8'))
-                image_id = data['image_id']
-                s3_path = data['s3_path']
+                data = json.loads(message.value.decode("utf-8"))
+                image_id = data["image_id"]
+                s3_path = data["s3_path"]
 
-                # Manually commit the offset after processing the message
-                self.consumer.commit()
-                
                 # Download the original image from S3
                 original_image = download_image_from_s3(s3_path)
-                
+
                 # Process the image by applying the blur
                 processed_image = blur_image(original_image)
-                
+
                 # Define the path for the processed image in MinIO, using the same image_id
                 processed_image_path = f"blur_processed/{image_id}.jpeg"
 
@@ -64,19 +64,19 @@ class BlurringConsumer(ConsumerInterface):
                 processed_image_stream = BytesIO()
                 processed_image.save(processed_image_stream, format="JPEG")
                 processed_image_stream.seek(0)
-                
+
                 # Metadata for the processed image
                 metadata = {
                     "Content-Type": "image/jpeg",
-                    "description": "This is the blurred image"
+                    "description": "This is the blurred image",
                 }
-                
+
                 # Upload the processed image to MinIO
                 s3_client.upload_fileobj(
                     processed_image_stream,
-                    minio_bucket,
+                    FS_BUCKET,
                     processed_image_path,
-                    ExtraArgs={"Metadata": metadata}
+                    ExtraArgs={"Metadata": metadata},
                 )
 
                 # Update the existing MongoDB document for the image_id
@@ -86,11 +86,13 @@ class BlurringConsumer(ConsumerInterface):
                         "$set": {
                             "blurred_image": {
                                 "s3_blurred_path": processed_image_path,  # Path of blurred image
-                                "status": "blurred"  # Set the status to "blurred"
+                                "status": "processed",  # Set the status to "blurred"
                             }
                         }
-                    }
+                    },
                 )
+                # Manually commit the offset after processing the message
+                self.consumer.commit()
 
         except KeyboardInterrupt:
             print("Consumer interrupted")
@@ -99,13 +101,21 @@ class BlurringConsumer(ConsumerInterface):
             # Close the consumer connection
             self.consumer.close()
 
+
 # Function to download image from MinIO
 def download_image_from_s3(s3_path):
     image_stream = BytesIO()
-    s3_client.download_fileobj(minio_bucket, s3_path, image_stream)
+    s3_client.download_fileobj(FS_BUCKET, s3_path, image_stream)
     image_stream.seek(0)
     return Image.open(image_stream)
 
+
 # Function to blur the image
 def blur_image(image: Image.Image):
-    return image.filter(Image.Filter.BLUR)
+    return image
+
+
+if __name__ == "__main__":
+    bootstrap_servers = os.getenv("BOOTSTRAP_SERVERS", "")
+    consumer = BlurringConsumer(bootstrap_servers, "img_blur")
+    consumer.process()

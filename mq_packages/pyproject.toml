@@ -32,9 +32,13 @@ issues = ""
 dev = [
     "pytest>=6.0",  # Testing framework
     "black>=22.0",  # Code formatter
+    "fire",         # Command-line interface
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = [
     "mq",
 ]
+
+[project.scripts]
+create-topic = "mq.kafka_topic_creator:main"
