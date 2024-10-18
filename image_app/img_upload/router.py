@@ -20,7 +20,6 @@ factory = create_factory(MQ_TYPE)
 # Route upload ảnh
 @router.post("/upload_image")
 async def upload_image(file: UploadFile = File(...)):
-
     image_id = str(uuid.uuid4())
     s3_client = boto3.client(
         "s3",

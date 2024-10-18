@@ -15,6 +15,7 @@ from const import (
     MONGO_URL,
     IMG_API_COLLECTION_NAME,
 )
+from consumers.ego_blur import blur_image
 
 # MongoDB configuration
 client = AsyncIOMotorClient(MONGO_URL)
@@ -56,10 +57,8 @@ class BlurringConsumer(ConsumerInterface):
 
                 # Process the image by applying the blur
                 processed_image = blur_image(original_image)
-
                 # Define the path for the processed image in MinIO, using the same image_id
                 processed_image_path = f"blur_processed/{image_id}.jpeg"
-
                 # Save the processed image to a stream to upload to MinIO
                 processed_image_stream = BytesIO()
                 processed_image.save(processed_image_stream, format="JPEG")
@@ -108,11 +107,6 @@ def download_image_from_s3(s3_path):
     s3_client.download_fileobj(FS_BUCKET, s3_path, image_stream)
     image_stream.seek(0)
     return Image.open(image_stream)
-
-
-# Function to blur the image
-def blur_image(image: Image.Image):
-    return image
 
 
 if __name__ == "__main__":
