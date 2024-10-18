@@ -11,7 +11,7 @@ services:
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock:ro"  # Docker socket for Traefik to interact with containers
       - "./traefik/traefik.yml:/etc/traefik/traefik.yml"        # Mount the traefik.yml static config file
-      - "./dynamic:/dynamic"  # Mount dynamic config folder
+      - "./traefik/dynamic:/dynamic"  # Mount dynamic config folder
 
   whoami:
     image: traefik/whoami
