@@ -92,13 +92,15 @@ class BlurringConsumer(ConsumerInterface):
                         }
                     },
                 )
-                # Manually commit the offset after processing the message
-                self.consumer.commit()
-
-        except KeyboardInterrupt:
+                
+        except Exception:
             print("Consumer interrupted")
+            # Manually commit the offset after processing the message
+            self.consumer.commit()
 
         finally:
+            # Manually commit the offset after processing the message
+            self.consumer.commit()
             # Close the consumer connection
             self.consumer.close()
 
