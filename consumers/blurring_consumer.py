@@ -1,5 +1,5 @@
 import os
-from mq import ConsumerInterface
+from mq import AbstractConsumer
 from kafka import KafkaConsumer
 import boto3
 from PIL import Image
@@ -33,7 +33,7 @@ s3_client = boto3.client(
 
 
 # Kafka consumer configuration
-class BlurringConsumer(ConsumerInterface):
+class BlurringConsumer(AbstractConsumer):
     def __init__(self, bootstrap_servers, queue_name):
         self.bootstrap_servers = bootstrap_servers
         self.queue_name = queue_name
@@ -45,63 +45,50 @@ class BlurringConsumer(ConsumerInterface):
             group_id="my-consumer-group",
         )
 
-    def process(self, **kwargs):
-        try:
-            for message in self.consumer:
-                print("Receive a message from Kafka: ", message)
-                # Decode and process the message
-                data = json.loads(message.value.decode("utf-8"))
-                image_id = data["image_id"]
-                s3_path = data["s3_path"]
+    def _process(self, message, **kwargs):
+        # Decode and process the message
+        data = json.loads(message.value.decode("utf-8"))
+        image_id = data["image_id"]
+        s3_path = data["s3_path"]
 
-                # Download the original image from S3
-                original_image = download_image_from_s3(s3_path)
+        # Download the original image from S3
+        original_image = download_image_from_s3(s3_path)
 
-                # Process the image by applying the blur
-                processed_image = blur_image(original_image)
-                # Define the path for the processed image in MinIO, using the same image_id
-                processed_image_path = f"blur_processed/{image_id}.jpeg"
-                # Save the processed image to a stream to upload to MinIO
-                processed_image_stream = BytesIO()
-                processed_image.save(processed_image_stream, format="JPEG")
-                processed_image_stream.seek(0)
+        # Process the image by applying the blur
+        processed_image = blur_image(original_image)
+        # Define the path for the processed image in MinIO, using the same image_id
+        processed_image_path = f"blur_processed/{image_id}.jpeg"
+        # Save the processed image to a stream to upload to MinIO
+        processed_image_stream = BytesIO()
+        processed_image.save(processed_image_stream, format="JPEG")
+        processed_image_stream.seek(0)
 
-                # Metadata for the processed image
-                metadata = {
-                    "Content-Type": "image/jpeg",
-                    "description": "This is the blurred image",
+        # Metadata for the processed image
+        metadata = {
+            "Content-Type": "image/jpeg",
+            "description": "This is the blurred image",
+        }
+
+        # Upload the processed image to MinIO
+        s3_client.upload_fileobj(
+            processed_image_stream,
+            FS_BUCKET,
+            processed_image_path,
+            ExtraArgs={"Metadata": metadata},
+        )
+
+        # Update the existing MongoDB document for the image_id
+        db.image_upload.update_one(
+            {"image_id": image_id},  # Find the document with this image_id
+            {
+                "$set": {
+                    "blurred_image": {
+                        "s3_blurred_path": processed_image_path,  # Path of blurred image
+                        "status": "processed",  # Set the status to "blurred"
+                    }
                 }
-
-                # Upload the processed image to MinIO
-                s3_client.upload_fileobj(
-                    processed_image_stream,
-                    FS_BUCKET,
-                    processed_image_path,
-                    ExtraArgs={"Metadata": metadata},
-                )
-
-                # Update the existing MongoDB document for the image_id
-                db.image_upload.update_one(
-                    {"image_id": image_id},  # Find the document with this image_id
-                    {
-                        "$set": {
-                            "blurred_image": {
-                                "s3_blurred_path": processed_image_path,  # Path of blurred image
-                                "status": "processed",  # Set the status to "blurred"
-                            }
-                        }
-                    },
-                )
-                
-        except Exception as e:
-            print(f"Consumer interrupted with error {e}")
-            # Manually commit the offset after processing the message
-            self.consumer.commit()
-
-        finally:
-            # Close the consumer connection
-            self.consumer.close()
-
+            },
+        )
 
 # Function to download image from MinIO
 def download_image_from_s3(s3_path):
@@ -113,4 +100,4 @@ def download_image_from_s3(s3_path):
 
 if __name__ == "__main__":
     consumer = BlurringConsumer(BOOTSTRAP_SERVERS, BLURRING_CONSUMER_QUEUE)
-    consumer.process()
+    consumer.start()

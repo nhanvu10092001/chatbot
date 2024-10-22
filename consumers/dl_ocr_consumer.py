@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 import pandas as pd
 import traceback
-from mq import ConsumerInterface
+from mq import AbstractConsumer
 from kafka import KafkaConsumer
 import boto3
 from io import BytesIO
@@ -13,6 +13,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from azure.ai.formrecognizer import DocumentAnalysisClient
 from azure.core.credentials import AzureKeyCredential
 import torch
+
 # Function to download image from MinIO
 import numpy as np
 import cv2
@@ -82,7 +83,7 @@ s3_client = boto3.client(
 
 
 # Kafka consumer configuration
-class DLOCRConsumer(ConsumerInterface):
+class DLOCRConsumer(AbstractConsumer):
     def __init__(self, bootstrap_servers, queue_name):
         self.bootstrap_servers = bootstrap_servers
         self.queue_name = queue_name
@@ -95,7 +96,7 @@ class DLOCRConsumer(ConsumerInterface):
         )
         self.executor = ThreadPoolExecutor(max_workers=1)
 
-    def process(self, **kwargs):
+    def _process(self, message, **kwargs):
         """
         Process the messages consumed from Kafka, extract information from the image using OCR,
         and upload the processed OCR result to MinIO (S3) after updating the MongoDB document.
@@ -105,78 +106,66 @@ class DLOCRConsumer(ConsumerInterface):
         Based on the image class, it processes the OCR results and uploads the processed JSON to MinIO.
         Finally, it updates the MongoDB document with the OCR result path and status for the image_id.
         """
+        # Decode and process the message
+        data = json.loads(message.value.decode("utf-8"))
+        image_id = data["image_id"]
+        s3_path = data["s3_path"]
+        image_byte = download_image_from_s3(s3_path)[1]
+
+        # Extract fields from the driver's license image using OCR
+        extracted_fields = []
         try:
-            for message in self.consumer:
-                # Decode and process the message
-                data = json.loads(message.value.decode("utf-8"))
-                image_id = data["image_id"]
-                s3_path = data["s3_path"]
-                image_byte = download_image_from_s3(s3_path)[1]
+            poller = JP_DRIVER_LICENSE_CLIENT.begin_analyze_document(
+                JP_DRIVER_LICENSE_MODEL_ID, image_byte
+            )
+            result = poller.result()
 
-                # Extract fields from the driver's license image using OCR
-                extracted_fields = []
-                try:
-                    poller = JP_DRIVER_LICENSE_CLIENT.begin_analyze_document(
-                        JP_DRIVER_LICENSE_MODEL_ID, image_byte
-                    )
-                    result = poller.result()
+            for idx, document in enumerate(result.documents):
+                for name, field in document.fields.items():
+                    field_value = field.value if field.value else field.content
+                    if field_value:
+                        extracted_fields.append(
+                            {
+                                "title": name,
+                                "value": string_process(field_value),
+                            }
+                        )
 
-                    for idx, document in enumerate(result.documents):
-                        for name, field in document.fields.items():
-                            field_value = field.value if field.value else field.content
-                            if field_value:
-                                extracted_fields.append(
-                                    {
-                                        "title": name,
-                                        "value": string_process(field_value),
-                                    }
-                                )
+        except Exception as E:
+            print(f"Error processing driver's license OCR: {E}")
+        # Process OCR for driver's license
+        dl_ocr_result = extracted_fields
+        # Upload the processed OCR result to MinIO
+        processed_ocr_path = f"ocr_dl_processed/{image_id}.json"
+        ocr_json_stream = BytesIO(
+            json.dumps(dl_ocr_result, indent=4).encode("utf-8")
+        )
+        ocr_json_stream.seek(0)
 
-                except Exception as E:
-                    print(f"Error processing driver's license OCR: {E}")
-                # Process OCR for driver's license
-                dl_ocr_result = extracted_fields
-                # Upload the processed OCR result to MinIO
-                processed_ocr_path = f"ocr_dl_processed/{image_id}.json"
-                ocr_json_stream = BytesIO(
-                    json.dumps(dl_ocr_result, indent=4).encode("utf-8")
-                )
-                ocr_json_stream.seek(0)
+        # Metadata for the processed OCR result
+        ocr_metadata = {
+            "Content-Type": "json",
+            "description": "OCR result for driver's license JSON file",
+        }
 
-                # Metadata for the processed OCR result
-                ocr_metadata = {
-                    "Content-Type": "json",
-                    "description": "OCR result for driver's license JSON file",
+        # Upload to MinIO
+        s3_client.upload_fileobj(
+            ocr_json_stream,
+            FS_BUCKET,
+            processed_ocr_path,
+            ExtraArgs={"Metadata": ocr_metadata},
+        )
+
+        # Update MongoDB document for the image
+        db.image_upload.update_one(
+            {"image_id": image_id},
+            {
+                "$set": {
+                    "ocr_result.dl_ocr_path": processed_ocr_path,
+                    "ocr_result.dl_ocr_status": "processed",
                 }
-
-                # Upload to MinIO
-                s3_client.upload_fileobj(
-                    ocr_json_stream,
-                    FS_BUCKET,
-                    processed_ocr_path,
-                    ExtraArgs={"Metadata": ocr_metadata},
-                )
-
-                # Update MongoDB document for the image
-                db.image_upload.update_one(
-                    {"image_id": image_id},
-                    {
-                        "$set": {
-                            "ocr_result.dl_ocr_path": processed_ocr_path,
-                            "ocr_result.dl_ocr_status": "processed",
-                        }
-                    },
-                )
-
-                # Manually commit the Kafka offset after processing
-                self.consumer.commit()
-
-        except KeyboardInterrupt:
-            print("Consumer interrupted")
-
-        finally:
-            # Close the consumer connection
-            self.consumer.close()
+            },
+        )
 
     def ocr_driver_license(self, image_id, s3_path):
         """
@@ -234,4 +223,4 @@ def download_image_from_s3(s3_path):
 
 if __name__ == "__main__":
     consumer = DLOCRConsumer(BOOTSTRAP_SERVERS, DL_OCR_CONSUMER_QUEUE)
-    consumer.process()
+    consumer.start()
