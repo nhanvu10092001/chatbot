@@ -9,13 +9,13 @@
 - Run minio + mongodb + kafka
 
     ```bash
-    docker-compose -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml up --remove-orphans
+    docker-compose -f docker-compose.network.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up --scale image_api=0
     ```
 
 - Run traefik [NOT DONE YET - DO NOT RUN IT]
 
     ```bash
-    docker compose -f docker-compose.traefik.yaml up -d --remove-orphans
+    docker compose -f docker-compose.traefik.yaml up -d
     ```
 
     access dashboard: `http://localhost:8080/dashboard/`
@@ -61,6 +61,9 @@
     # Run one of following 
     fastapi run image_app/main.py    # for dev
     docker-compose -f docker-compose.image_api.yaml up -d --remove-orphans # for deployment
+    # Run one of following 
+    fastapi run image_app/main.py    # for dev
+    docker-compose -f docker-compose.network.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up image_api  # for deployment
     ```
 
 5. Run consumers

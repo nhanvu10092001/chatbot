@@ -28,8 +28,10 @@ RUN apt-get install -y software-properties-common \
 # Copy the built Python package from the builder stage
 COPY --from=builder /mq_packages/dist/message_queue_library-*.whl /
 RUN ls / && pip3 install /*.whl
+# Copy the rest of the application code
+ADD ./image_app/requirements.txt /requirements.txt
+RUN pip3 install -r /requirements.txt && rm /requirements.txt
 ADD ./image_app /image_app
-RUN pip3 install -r /image_app/requirements.txt && rm /image_app/requirements.txt
 
 WORKDIR /image_app
 CMD fastapi run --host 0.0.0.0 --port 8000

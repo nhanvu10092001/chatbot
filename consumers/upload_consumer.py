@@ -29,6 +29,7 @@ class UploadConsumer(ConsumerInterface):
     def process(self, **kwargs):
         try:
             for message in self.consumer:
+                print("Receive a message from Kafka: ", message)
                 # Process the message (print the message content)
                 data = json.loads(message.value.decode("utf-8"))
                 image_id = data["image_id"]

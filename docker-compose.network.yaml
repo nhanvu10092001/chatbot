@@ -1,0 +1,4 @@
+
+networks:
+  my_shared_network:
+    driver: bridge  # Use the same external network as the app
