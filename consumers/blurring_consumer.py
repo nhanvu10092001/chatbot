@@ -8,6 +8,8 @@ import json
 import uuid
 from motor.motor_asyncio import AsyncIOMotorClient
 from const import (
+    BOOTSTRAP_SERVERS,
+    BLURRING_CONSUMER_QUEUE,
     FS_ACCESS_KEY,
     FS_ENDPOINT,
     FS_SECRET_KEY,
@@ -110,6 +112,5 @@ def download_image_from_s3(s3_path):
 
 
 if __name__ == "__main__":
-    bootstrap_servers = os.getenv("BOOTSTRAP_SERVERS", "")
-    consumer = BlurringConsumer(bootstrap_servers, "img_blur")
+    consumer = BlurringConsumer(BOOTSTRAP_SERVERS, BLURRING_CONSUMER_QUEUE)
     consumer.process()

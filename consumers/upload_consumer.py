@@ -6,6 +6,8 @@ from mq import ConsumerInterface
 from const import (
     MONGO_URL,
     IMG_API_COLLECTION_NAME,
+    BOOTSTRAP_SERVERS,
+    UPLOAD_CONSUMER_QUEUE
 )
 
 client = AsyncIOMotorClient(MONGO_URL)
@@ -46,6 +48,5 @@ class UploadConsumer(ConsumerInterface):
 
 
 if __name__ == "__main__":
-    bootstrap_servers = os.getenv("BOOTSTRAP_SERVERS", "")
-    consumer = UploadConsumer(bootstrap_servers, "img_upload")
+    consumer = UploadConsumer(BOOTSTRAP_SERVERS, UPLOAD_CONSUMER_QUEUE)
     consumer.process()

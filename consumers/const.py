@@ -1,6 +1,10 @@
 import os
 
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
+UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
+BLURRING_CONSUMER_QUEUE = os.getenv("BLURRING_CONSUMER_QUEUE")
+RE_INV_OCR_CONSUMER_QUEUE = os.getenv("RE_INV_OCR_CONSUMER_QUEUE")
+DL_OCR_CONSUMER_QUEUE = os.getenv("DL_OCR_CONSUMER_QUEUE")
 
 # load fife server environment variables
 FS_ENDPOINT = os.getenv("FS_ENDPOINT")
@@ -10,3 +14,16 @@ FS_BUCKET = os.getenv("FS_BUCKET")
 
 MONGO_URL = os.getenv("MONGO_URL")
 IMG_API_COLLECTION_NAME = os.getenv("IMG_API_COLLECTION_NAME")
+BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
+
+DI_KEY = os.getenv("DI_KEY")
+DI_ENDPOINT = os.getenv("DI_ENDPOINT")
+JP_DRIVER_LICENSE_ENDPOINT = os.getenv("JP_DRIVER_LICENSE_ENDPOINT")
+JP_DRIVER_LICENSE_KEY = os.getenv("JP_DRIVER_LICENSE_KEY")
+MODEL_LINK = os.getenv("YOLO_MODEL")
+DEVICE = os.getenv("DEVICE")
+MAPPING_FILE = os.getenv("MAPPING_FILE")
+JP_DRIVER_LICENSE_MODEL_ID = os.getenv(
+    "JP_DRIVER_LICENSE_MODEL_ID", "jp-driver-license"
+)
+

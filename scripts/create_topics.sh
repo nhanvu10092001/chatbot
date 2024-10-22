@@ -21,3 +21,5 @@ create_topic() {
 # Create topics
 create_topic "img_blur" 3 2
 create_topic "img_upload" 3 2
+create_topic "img_re_inv_ocr" 3 2
+create_topic "img_dl_ocr" 3 2
