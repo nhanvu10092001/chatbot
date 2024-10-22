@@ -82,3 +82,5 @@
     source .env
     python xxxxx_consumer.py
     ```
+
+NOTE: you can control Kafka message queue via `http://localhost:9090/`
