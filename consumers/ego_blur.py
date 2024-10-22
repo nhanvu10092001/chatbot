@@ -6,12 +6,16 @@ from PIL import Image
 from typing import List
 from functools import lru_cache
 
-face_model_path = "/root/fusi//models/ego_blur_face.jit"
-lp_model_path = "/root/fusi//models/ego_blur_face.jit"
+from const import FACE_BLUR_MODEL, LICENSE_PLACE_BLUR_MODEL
+
+face_model_path = FACE_BLUR_MODEL
+lp_model_path = LICENSE_PLACE_BLUR_MODEL
 face_model_score_threshold = 0.5
 lp_model_score_threshold = 0.1
 nms_iou_threshold = 0.3
 scale_factor_detections = 1.15
+
+
 @lru_cache
 def get_device() -> str:
     """
@@ -22,9 +26,6 @@ def get_device() -> str:
         if not torch.cuda.is_available()
         else f"cuda:{torch.cuda.current_device()}"
     )
-
-
-
 
 
 def write_image(image: np.ndarray, image_path: str) -> None:

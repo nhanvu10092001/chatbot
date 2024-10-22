@@ -5,7 +5,6 @@ import boto3
 from PIL import Image
 from io import BytesIO
 import json
-import uuid
 from motor.motor_asyncio import AsyncIOMotorClient
 from const import (
     BOOTSTRAP_SERVERS,
@@ -17,7 +16,7 @@ from const import (
     MONGO_URL,
     IMG_API_COLLECTION_NAME,
 )
-from consumers.ego_blur import blur_image
+from ego_blur import blur_image
 
 # MongoDB configuration
 client = AsyncIOMotorClient(MONGO_URL)
@@ -49,6 +48,7 @@ class BlurringConsumer(ConsumerInterface):
     def process(self, **kwargs):
         try:
             for message in self.consumer:
+                print("Receive a message from Kafka: ", message)
                 # Decode and process the message
                 data = json.loads(message.value.decode("utf-8"))
                 image_id = data["image_id"]
@@ -99,8 +99,6 @@ class BlurringConsumer(ConsumerInterface):
             self.consumer.commit()
 
         finally:
-            # Manually commit the offset after processing the message
-            self.consumer.commit()
             # Close the consumer connection
             self.consumer.close()
 

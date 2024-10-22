@@ -27,3 +27,9 @@ JP_DRIVER_LICENSE_MODEL_ID = os.getenv(
     "JP_DRIVER_LICENSE_MODEL_ID", "jp-driver-license"
 )
 
+
+# load egoblur model path
+FACE_BLUR_MODEL = os.getenv("FACE_BLUR_MODEL")
+
+# load license plate model path
+LICENSE_PLACE_BLUR_MODEL = os.getenv("LICENSE_PLACE_BLUR_MODEL")

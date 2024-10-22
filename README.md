@@ -25,7 +25,10 @@
     **For dev**
 
     ```bash
-    pip install -e .
+    python3 --version # check
+    python3 -m venv venv
+    source venv/bin/activate
+    pip install -e mq_packages/
     ```
 
     **For production**: TBD
@@ -55,14 +58,24 @@
     Run API
 
     ```bash
-    fastapi run image_app/main.py    
+    # Run one of following 
+    fastapi run image_app/main.py    # for dev
+    docker-compose -f docker-compose.image_api.yaml up -d --remove-orphans # for deployment
     ```
 
 5. Run consumers
 
     ```bash
-    cd consumer
+    cd consumers
+    pip install -r requirements.txt
+    # run blur consumer
     source .env
-    python blurring_consumer.py 
+    python blurring_consumer.py
+    #or upload consummer
+    source .env
     python upload_consumer.py
+    
+    # or any supported consumer
+    source .env
+    python xxxxx_consumer.py
     ```
