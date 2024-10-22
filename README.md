@@ -60,9 +60,6 @@
     ```bash
     # Run one of following 
     fastapi run image_app/main.py    # for dev
-    docker-compose -f docker-compose.image_api.yaml up -d --remove-orphans # for deployment
-    # Run one of following 
-    fastapi run image_app/main.py    # for dev
     docker-compose -f docker-compose.network.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up image_api  # for deployment
     ```
 
