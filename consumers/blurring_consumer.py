@@ -93,8 +93,8 @@ class BlurringConsumer(ConsumerInterface):
                     },
                 )
                 
-        except Exception:
-            print("Consumer interrupted")
+        except Exception as e:
+            print(f"Consumer interrupted with error {e}")
             # Manually commit the offset after processing the message
             self.consumer.commit()
 

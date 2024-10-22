@@ -9,4 +9,6 @@ services:
     env_file: ./image_app/.env
     ports:
       - 8000:8000
+    networks:
+      - my_shared_network
       

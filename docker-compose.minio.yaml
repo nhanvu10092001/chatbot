@@ -12,3 +12,5 @@ services:
       - ./data:/data                  # Mount volume for persistent data
     command: server /data --console-address ":9001"
     restart: always
+    networks:
+      - my_shared_network
