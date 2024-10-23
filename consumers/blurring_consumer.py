@@ -16,6 +16,7 @@ from const import (
     MONGO_URL,
     IMG_API_COLLECTION_NAME,
 )
+import requests
 from ego_blur import blur_image
 
 # MongoDB configuration
@@ -50,6 +51,8 @@ class BlurringConsumer(AbstractConsumer):
         data = json.loads(message.value.decode("utf-8"))
         image_id = data["image_id"]
         s3_path = data["s3_path"]
+        request_id = data["request_id"]
+        webhook = data.get("webhook", None)
 
         # Download the original image from S3
         original_image = download_image_from_s3(s3_path)
@@ -89,6 +92,18 @@ class BlurringConsumer(AbstractConsumer):
                 }
             },
         )
+
+        if webhook:
+            print("Sending webhook")
+            response = requests.post(
+                webhook,
+                json={
+                    "request_id": request_id,
+                    "result": {"s3_blurred_path": processed_image_path},
+                },
+            )
+            print(f"Send done: {response}")
+
 
 # Function to download image from MinIO
 def download_image_from_s3(s3_path):
