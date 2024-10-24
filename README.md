@@ -5,11 +5,14 @@
 ## Getting started
 
 1. Install system:
+    
+    clean you system: While it isn’t mandatory, we highly recommend it
 
+    `docker system prune`
 - Run minio + mongodb + kafka
 
     ```bash
-    docker-compose -f docker-compose.network.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up --scale image_api=0
+    docker-compose -f docker-compose.network.yaml -f docker-compose.redis.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up --scale image_api=0
     ```
 
 - Run traefik [NOT DONE YET - DO NOT RUN IT]
@@ -60,7 +63,7 @@
     ```bash
     # Run one of following 
     fastapi run image_app/main.py    # for dev
-    docker-compose -f docker-compose.network.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up image_api  # for deployment
+    docker-compose -f docker-compose.network.yaml -f docker-compose.redis.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up image_api  # for deployment
     ```
 
 5. Run consumers
