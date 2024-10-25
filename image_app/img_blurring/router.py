@@ -1,6 +1,12 @@
 import asyncio
 from datetime import datetime
+import asyncio
+from datetime import datetime
 from io import BytesIO
+import json
+import time
+from uuid import uuid4
+from fastapi import BackgroundTasks
 import json
 import time
 from uuid import uuid4
@@ -13,6 +19,7 @@ from botocore.client import Config
 import boto3
 from .api_models import ImageBlurInput
 import redis
+import redis
 from const import (
     MQ_TYPE,
     FS_ACCESS_KEY,
@@ -24,12 +31,27 @@ from const import (
     FASTAPI_BLUR_WEBHOOK_URL,
     REDIS_HOST,
     REDIS_PORT,
+    BLURRING_CONSUMER_QUEUE
 )
 
+router = APIRouter()
 router = APIRouter()
 factory = create_factory(MQ_TYPE)
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[IMG_API_COLLECTION_NAME]  # Database name
+# Redis client
+redis_client = redis.StrictRedis(host=REDIS_HOST, port=REDIS_PORT, db=0)
+s3_client = boto3.client(
+    "s3",
+    endpoint_url=f"http://{FS_ENDPOINT}",  # Change to https if using SSL
+    aws_access_key_id=FS_ACCESS_KEY,
+    aws_secret_access_key=FS_SECRET_KEY,
+    config=Config(signature_version="s3v4"),
+    # region_name=os.getenv("MINIO_REGION", "us-east-1")  # Set a default region
+)
+# Constants
+RESULT_EXPIRY_TIME = 600  # 10 minutes (in seconds)
+# FASTAPI_WEBHOOK_URL = "http://image_api:8000/webhook"
 # Redis client
 redis_client = redis.StrictRedis(host=REDIS_HOST, port=REDIS_PORT, db=0)
 s3_client = boto3.client(
@@ -50,6 +72,9 @@ RESULT_EXPIRY_TIME = 600  # 10 minutes (in seconds)
 async def send_image_for_processing(
     img_blur_inp: ImageBlurInput, background_tasks: BackgroundTasks
 ):
+async def send_image_for_processing(
+    img_blur_inp: ImageBlurInput, background_tasks: BackgroundTasks
+):
     """
     This function sends the image ID to a message queue for processing.
     It fetches the image metadata from MongoDB based on the provided image ID.
@@ -63,13 +88,18 @@ async def send_image_for_processing(
     )
     # Generate a unique request ID from image ID and time
     request_id = f"{str(uuid4())}-{time.time()}"
+    image_metadata = await db["image_upload"].find_one(
+        {"image_id": img_blur_inp.image_id}
+    )
+    # Generate a unique request ID from image ID and time
+    request_id = f"{str(uuid4())}-{time.time()}"
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
 
     # Send message to Kafka with the image_id and original S3 path
     s3_path = image_metadata["s3_path"]
-    producer = factory.create_producer(queue_name="img_blur")
+    producer = factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
     payload = {
         "s3_path": s3_path,
         "image_id": img_blur_inp.image_id,
@@ -118,6 +148,10 @@ async def get_processed_image(image_id: str):
         image_metadata.get("blurred_image", None)
         and image_metadata["blurred_image"].get("status", "") != "processed"
     ):
+    if (
+        image_metadata.get("blurred_image", None)
+        and image_metadata["blurred_image"].get("status", "") != "processed"
+    ):
         raise HTTPException(status_code=400, detail="Image has not been processed yet")
 
     # Get the S3 path of the processed image
@@ -133,6 +167,44 @@ async def get_processed_image(image_id: str):
 
     # Stream the processed image back to the user
     return StreamingResponse(image_stream, media_type="image/jpeg")
+
+
+@router.post("/webhook")
+async def webhook(data: dict):
+    request_id = data.get("request_id")
+    result = data.get("result")
+
+    if not request_id or not result:
+        raise HTTPException(status_code=400, detail="Invalid data received")
+
+    # Add a timestamp to the result
+    timestamp = datetime.utcnow().isoformat()
+
+    # Combine the result with the timestamp
+    result_with_timestamp = {"result": result, "timestamp": timestamp}
+
+    # Store result in Redis
+    redis_client.set(
+        request_id, json.dumps(result_with_timestamp), ex=RESULT_EXPIRY_TIME
+    )  # Store for 10 minutes
+
+    return {"status": "success", "request_id": request_id}
+
+
+async def get_redis_result(request_id):
+    result_with_timestamp = redis_client.get(request_id)
+    if result_with_timestamp:
+        result = json.loads(result_with_timestamp).get("result", None)
+        if result:
+            img_path = result.get("s3_blurred_path", None)
+            # Download the processed image from MinIO
+            image_stream = BytesIO()
+            s3_client.download_fileobj(FS_BUCKET, img_path, image_stream)
+            image_stream.seek(0)
+
+            # Stream the processed image back to the user
+            return StreamingResponse(image_stream, media_type="image/jpeg")
+    return None
 
 
 @router.post("/webhook")

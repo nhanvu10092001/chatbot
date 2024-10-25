@@ -1,6 +1,3 @@
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
-import os
 import pandas as pd
 import traceback
 from mq import AbstractConsumer
@@ -13,6 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from azure.ai.formrecognizer import DocumentAnalysisClient
 from azure.core.credentials import AzureKeyCredential
 import torch
+import httpx
 from const import (
     MONGO_URL,
     BOOTSTRAP_SERVERS,
@@ -64,6 +62,7 @@ from ocr_utils.api_utils import (
     get_image_class_name,
     get_in4_from_fields,
     make_ocr,
+    make_ocr_url,
 )
 
 # MongoDB configuration
@@ -92,9 +91,8 @@ class REINVOCRConsumer(AbstractConsumer):
             auto_offset_reset="earliest",
             group_id="my-consumer-group",
         )
-        self.executor = ThreadPoolExecutor(max_workers=1)
 
-    def _process(self,message, **kwargs):
+    def _process(self, message, **kwargs):
         """
         Process the messages consumed from Kafka, extract information from the image using OCR,
         and upload the processed OCR result to MinIO (S3) after updating the MongoDB document.
@@ -112,83 +110,152 @@ class REINVOCRConsumer(AbstractConsumer):
         """
         # Decode and process the message
         data = json.loads(message.value.decode("utf-8"))
-        image_id = data["image_id"]
-        s3_path = data["s3_path"]
+
+        # Extract fields from the message
+        image_id = data.get("image_id")
+        image_url = data.get("image_url")  # Check for image_url in the incoming message
         language = data["language"]
 
-        # Download the original image from S3
-        image, image_byte = download_image_from_s3(s3_path)
+        # Check if the image source is a URL or an ID
+        if image_url:
+            with httpx.Client() as client:
+                response = client.get(image_url)
+                response.raise_for_status()  # Raise an error for bad responses
+                image_byte = response.content  # Get the raw bytes of the image
+                img_array = np.asarray(bytearray(image_byte), dtype=np.uint8)
+                image = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+                image_class = get_image_class_name(MODEL(image)[0].probs.top1)
+                if image_class == "receipt":
+                    receipts = make_ocr_url(DI_CLIENT, "receipt", image_url)
+                    if not receipts.documents or not receipts.documents[0].fields:
+                        invoices = make_ocr_url(DI_CLIENT, "invoice", image_url)
+                        if not invoices.documents or not invoices.documents[0].fields:
+                            response = []  # No information found
+                        else:
+                            fields = invoices.documents[0].fields
+                            response = get_in4_from_fields(
+                                fields, language, MAPPING_INVOICE
+                            )
+                    else:
+                        fields = receipts.documents[0].fields
+                        response = get_in4_from_fields(
+                            fields, language, MAPPING_RECEIPT
+                        )
 
-        # Process the image by applying the OCR
-        image_class = get_image_class_name(
-            MODEL(image)[0].probs.top1
-        )  # MODEL will reponse 0 if invoice, 1 if receipt
-        if image_class == "receipt":
-            receipts = make_ocr(DI_CLIENT, "receipt", image_byte)
-            if not receipts.documents or not receipts.documents[0].fields:
-                invoices = make_ocr(DI_CLIENT, "invoice", image_byte)
-                if not invoices.documents or not invoices.documents[0].fields:
-                    response = []  # No information found
                 else:
-                    fields = invoices.documents[0].fields
-                    response = get_in4_from_fields(
-                        fields, language, MAPPING_INVOICE
-                    )
-            else:
-                fields = receipts.documents[0].fields
-                response = get_in4_from_fields(
-                    fields, language, MAPPING_RECEIPT
-                )
+                    invoices = make_ocr_url(DI_CLIENT, "invoice", image_url)
+                    if not invoices.documents or not invoices.documents[0].fields:
+                        receipts = make_ocr_url(DI_CLIENT, "receipt", image_url)
+                        if not receipts.documents or not receipts.documents[0].fields:
+                            response = []  # No information found
+                        else:
+                            fields = receipts.documents[0].fields
+                            response = get_in4_from_fields(
+                                fields, language, MAPPING_RECEIPT
+                            )
+                    else:
+                        fields = invoices.documents[0].fields
+                        response = get_in4_from_fields(
+                            fields, language, MAPPING_INVOICE
+                        )
 
-        else:
-            invoices = make_ocr(DI_CLIENT, "invoice", image_byte)
-            if not invoices.documents or not invoices.documents[0].fields:
-                receipts = make_ocr(DI_CLIENT, "receipt", image_byte)
-                if not receipts.documents or not receipts.documents[0].fields:
-                    response = []  # No information found
-                else:
-                    fields = receipts.documents[0].fields
-                    response = get_in4_from_fields(
-                        fields, language, MAPPING_RECEIPT
-                    )
-            else:
-                fields = invoices.documents[0].fields
-                response = get_in4_from_fields(
-                    fields, language, MAPPING_INVOICE
-                )
+            # Prepare the OCR result JSON for uploading to MinIO (S3)
+            ocr_json = json.dumps(response, indent=4)
+            processed_ocr_path = f"ocr_inv_rec_processed/{image_id}.json"
+            ocr_json_stream = BytesIO(ocr_json.encode("utf-8"))
+            ocr_json_stream.seek(0)
 
-        # Prepare the OCR result JSON for uploading to MinIO (S3)
-        ocr_json = json.dumps(response, indent=4)
-        processed_ocr_path = f"ocr_inv_rec_processed/{image_id}.json"
-        ocr_json_stream = BytesIO(ocr_json.encode("utf-8"))
-        ocr_json_stream.seek(0)
+            ocr_metadata = {
+                "Content-Type": "json",
+                "description": "OCR result JSON file",
+            }
 
-        # Metadata for the processed OCR result
-        ocr_metadata = {
-            "Content-Type": "json",
-            "description": "OCR result JSON file",
-        }
-
-        # Upload the processed JSON to MinIO (S3)
-        s3_client.upload_fileobj(
-            ocr_json_stream,
-            FS_BUCKET,
-            processed_ocr_path,
-            ExtraArgs={"Metadata": ocr_metadata},
-        )
-
-        # Update the existing MongoDB document for the image_id
-        db.image_upload.update_one(
-            {"image_id": image_id},  # Find the document with this image_id
-            {
-                "$set": {
+            # Upload the processed JSON to MinIO (S3)
+            s3_client.upload_fileobj(
+                ocr_json_stream,
+                FS_BUCKET,
+                processed_ocr_path,
+                ExtraArgs={"Metadata": ocr_metadata},
+            )
+            db.image_upload.insert_one(
+                {
+                    "image_id": image_id,
                     "ocr_result": {
                         "re_inv_ocr_path": processed_ocr_path,  # Path of the uploaded OCR JSON file
-                        "re_inv_ocr_status": "processed",  # Set the status to "processed"
-                    }
+                        "re_inv_ocr_status": "processed",  # Set the status to pending for new entries
+                    },
                 }
-            },
-        )
+            )
+
+        elif image_id:
+            # Image processing for image_id (existing logic)
+            s3_path = data["s3_path"]
+
+            # Download the original image from S3
+            image, image_byte = download_image_from_s3(s3_path)
+            image_class = get_image_class_name(MODEL(image)[0].probs.top1)
+            # Process the image by applying the OCR
+
+            if image_class == "receipt":
+                receipts = make_ocr(DI_CLIENT, "receipt", image_byte)
+                if not receipts.documents or not receipts.documents[0].fields:
+                    invoices = make_ocr(DI_CLIENT, "invoice", image_byte)
+                    if not invoices.documents or not invoices.documents[0].fields:
+                        response = []  # No information found
+                    else:
+                        fields = invoices.documents[0].fields
+                        response = get_in4_from_fields(
+                            fields, language, MAPPING_INVOICE
+                        )
+                else:
+                    fields = receipts.documents[0].fields
+                    response = get_in4_from_fields(fields, language, MAPPING_RECEIPT)
+
+            else:
+                invoices = make_ocr(DI_CLIENT, "invoice", image_byte)
+                if not invoices.documents or not invoices.documents[0].fields:
+                    receipts = make_ocr(DI_CLIENT, "receipt", image_byte)
+                    if not receipts.documents or not receipts.documents[0].fields:
+                        response = []  # No information found
+                    else:
+                        fields = receipts.documents[0].fields
+                        response = get_in4_from_fields(
+                            fields, language, MAPPING_RECEIPT
+                        )
+                else:
+                    fields = invoices.documents[0].fields
+                    response = get_in4_from_fields(fields, language, MAPPING_INVOICE)
+
+            # Prepare the OCR result JSON for uploading to MinIO (S3)
+            ocr_json = json.dumps(response, indent=4)
+            processed_ocr_path = f"ocr_inv_rec_processed/{image_id}.json"
+            ocr_json_stream = BytesIO(ocr_json.encode("utf-8"))
+            ocr_json_stream.seek(0)
+
+            # Metadata for the processed OCR result
+            ocr_metadata = {
+                "Content-Type": "json",
+                "description": "OCR result JSON file",
+            }
+
+            # Upload the processed JSON to MinIO (S3)
+            s3_client.upload_fileobj(
+                ocr_json_stream,
+                FS_BUCKET,
+                processed_ocr_path,
+                ExtraArgs={"Metadata": ocr_metadata},
+            )
+            db.image_upload.update_one(
+                {"image_id": image_id},  # Find the document with this image_id
+                {
+                    "$set": {
+                        "ocr_result": {
+                            "re_inv_ocr_path": processed_ocr_path,  # Path of the uploaded OCR JSON file
+                            "re_inv_ocr_status": "processed",  # Set the status to "processed"
+                        }
+                    }
+                },
+            )
 
 
 # Function to download image from MinIO

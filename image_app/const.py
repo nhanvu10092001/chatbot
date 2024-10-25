@@ -1,6 +1,10 @@
 import os
 
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
+UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
+BLURRING_CONSUMER_QUEUE = os.getenv("BLURRING_CONSUMER_QUEUE")
+RE_INV_OCR_CONSUMER_QUEUE = os.getenv("RE_INV_OCR_CONSUMER_QUEUE")
+DL_OCR_CONSUMER_QUEUE = os.getenv("DL_OCR_CONSUMER_QUEUE")
 
 # load fife server environment variables
 FS_ENDPOINT = os.getenv("FS_ENDPOINT")
@@ -11,5 +15,8 @@ FS_BUCKET = os.getenv("FS_BUCKET")
 MONGO_URL = os.getenv("MONGO_URL")
 REDIS_HOST = os.getenv("REDIS_HOST")
 REDIS_PORT = os.getenv("REDIS_PORT")
+REDIS_HOST = os.getenv("REDIS_HOST")
+REDIS_PORT = os.getenv("REDIS_PORT")
 IMG_API_COLLECTION_NAME = os.getenv("IMG_API_COLLECTION_NAME")
 FASTAPI_BLUR_WEBHOOK_URL = os.getenv("FASTAPI_BLUR_WEBHOOK_URL")
+S3_ROOT_PATH = os.getenv("S3_ROOT_PATH")

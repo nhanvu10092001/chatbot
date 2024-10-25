@@ -4,7 +4,7 @@ import uuid
 import boto3
 from botocore.client import Config
 from mq import create_factory
-
+import os
 router = APIRouter()
 from const import (
     MQ_TYPE,
@@ -12,6 +12,8 @@ from const import (
     FS_ENDPOINT,
     FS_SECRET_KEY,
     FS_BUCKET,
+    S3_ROOT_PATH,
+    UPLOAD_CONSUMER_QUEUE
 )
 
 factory = create_factory(MQ_TYPE)
@@ -33,13 +35,13 @@ async def upload_image(file: UploadFile = File(...)):
         "Content-Type": "image/jpeg",  # Specify content type
         "description": "This is a sample image uploaded with metadata",
     }
-    s3_path = "img_blur_1/" + f"{image_id}"
+    s3_path = S3_ROOT_PATH + f"/{image_id}"
     s3_client.upload_fileobj(
         file.file, FS_BUCKET, s3_path, ExtraArgs={"Metadata": metadata}
     )
 
     # Gửi thông điệp đến Kafka (đính kèm ID ảnh)
-    producer = factory.create_producer(queue_name="img_upload")
+    producer = factory.create_producer(queue_name= UPLOAD_CONSUMER_QUEUE)
     producer.send(value={"s3_path": s3_path, "image_id": image_id})
 
     return JSONResponse(content={"image_id": image_id}, status_code=200)

@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+import traceback
 from .consumer_interface import ConsumerInterface
 
 
@@ -32,7 +33,7 @@ class AbstractConsumer(ConsumerInterface):
                     self._process(message, **kwargs)
                     print("Done processing message")
                 except Exception as e:
-                    print(f"Consumer interrupted with error {e}")
+                    print(f"Consumer interrupted with error {traceback.format_exc()}")
                 finally:
                     # Manually commit the offset after processing the message
                     self.consumer.commit()

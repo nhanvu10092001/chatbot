@@ -45,6 +45,31 @@ def make_ocr(client, cls, image_bytes):
 
     return in4
 
+def make_ocr_url(client, cls, image_url):
+    """
+    The `make_ocr` function utilizes Azure Cognitive Services to analyze a document image and classify
+    it based on a specified prebuilt class.
+
+    :param client: The `client` parameter in the `make_ocr` function is typically an instance of a
+    service client class that allows you to interact with Azure Cognitive Services (Document Intelligence).
+    :param cls: The `cls` parameter in the `make_ocr` function specifies the prebuilt model to be
+    used for document analysis (e.g., 'receipt', 'invoice').
+    :param image_bytes: The `image_bytes` parameter is expected to be a byte array representing
+    the image data of the document to analyze.
+    :return: The function `make_ocr` returns the result of the document analysis performed by
+    the Azure Cognitive Services client on the provided image byte data.
+    """
+    # Start the document analysis using image bytes
+    poller = client.begin_analyze_document_from_url(
+        model_id=f"prebuilt-{cls}",  # prebuilt model type (receipt, invoice, etc.)
+        document_url=image_url  # Image byte array as input
+    )
+
+    # Await the result from the poller
+    in4 = poller.result()
+
+    return in4
+
 
 def mapping_key(df, key, language, sub_key=""):
     """
