@@ -1,29 +1,17 @@
 from io import BytesIO
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from motor.motor_asyncio import AsyncIOMotorClient
-from mq.mq_factory_creator import create_factory
-from botocore.client import Config
-import boto3
+from fastapi.responses import JSONResponse
 from uuid import uuid4
-from .api_models import REINVOCRInput, DLOCRInput
 import uuid
-router = APIRouter()
+from .api_models import REINVOCRInput, DLOCRInput
+from misc import db, mq_factory, s3_client
+router = APIRouter(prefix="/ocr", tags=["OCR"])
 from const import (
-    MQ_TYPE,
-    FS_ACCESS_KEY,
-    FS_ENDPOINT,
-    FS_SECRET_KEY,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
     FS_BUCKET,
-    MONGO_URL,
-    IMG_API_COLLECTION_NAME,
     RE_INV_OCR_CONSUMER_QUEUE,
     DL_OCR_CONSUMER_QUEUE
 )
-
-factory = create_factory(MQ_TYPE)
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
 
 @router.post("/receipt_invoice_ocr/")
 async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInput):
@@ -56,7 +44,7 @@ async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInpu
         }
     else:
         # Fetch the image metadata from MongoDB based on the provided image ID
-        image_metadata = await db["image_upload"].find_one(
+        image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
             {"image_id": re_inv_ocr_inp.image_id}
         )
 
@@ -75,7 +63,7 @@ async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInpu
         }
 
     # Send message to Kafka
-    producer = factory.create_producer(queue_name=RE_INV_OCR_CONSUMER_QUEUE)
+    producer = mq_factory.create_producer(queue_name=RE_INV_OCR_CONSUMER_QUEUE)
     producer.send(value=message_value)
 
     return JSONResponse(
@@ -86,7 +74,6 @@ async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInpu
         },
         status_code=200,
     )
-
 
 
 @router.get("/get_re_inv_ocr/{image_id}")
@@ -104,7 +91,7 @@ async def get_processed_image(image_id: str):
     - HTTPException: If the image ID is not found, or if the image has not been processed yet.
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one({"image_id": image_id})
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one({"image_id": image_id})
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
@@ -124,14 +111,6 @@ async def get_processed_image(image_id: str):
 
     # Download the processed image from MinIO
     json_stream = BytesIO()
-    s3_client = boto3.client(
-        "s3",
-        endpoint_url=f"http://{FS_ENDPOINT}",  # Change to https if using SSL
-        aws_access_key_id=FS_ACCESS_KEY,
-        aws_secret_access_key=FS_SECRET_KEY,
-        config=Config(signature_version="s3v4"),
-        # region_name=os.getenv("MINIO_REGION", "us-east-1")  # Set a default region
-    )
     s3_client.download_fileobj(FS_BUCKET, processed_s3_path, json_stream)
     json_stream.seek(0)
     processed_data = json_stream.read().decode("utf-8")
@@ -150,7 +129,7 @@ async def send_image_for_dl_processing(dl_ocr_inp: DLOCRInput):
     # Check if image_id is provided
     if dl_ocr_inp.image_id:
         # Fetch the image metadata from MongoDB
-        image_metadata = await db["image_upload"].find_one(
+        image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
             {"image_id": dl_ocr_inp.image_id}
         )
 
@@ -161,7 +140,7 @@ async def send_image_for_dl_processing(dl_ocr_inp: DLOCRInput):
         s3_path = image_metadata["s3_path"]
 
         # Send message to Kafka with image_id and s3_path
-        producer = factory.create_producer(queue_name=DL_OCR_CONSUMER_QUEUE)
+        producer = mq_factory.create_producer(queue_name=DL_OCR_CONSUMER_QUEUE)
         producer.send(
             value={
                 "image_id": dl_ocr_inp.image_id,
@@ -183,7 +162,7 @@ async def send_image_for_dl_processing(dl_ocr_inp: DLOCRInput):
         new_image_id = str(uuid4())
 
         # Send message to Kafka with image_url and new image_id
-        producer = factory.create_producer(queue_name=DL_OCR_CONSUMER_QUEUE)
+        producer = mq_factory.create_producer(queue_name=DL_OCR_CONSUMER_QUEUE)
         producer.send(
             value={
                 "image_url": dl_ocr_inp.image_url,
@@ -219,7 +198,7 @@ async def get_processed_image(image_id: str):
     - HTTPException: If the image ID is not found, or if the image has not been processed yet.
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one({"image_id": image_id})
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one({"image_id": image_id})
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
@@ -239,14 +218,6 @@ async def get_processed_image(image_id: str):
 
     # Download the processed image from MinIO
     json_stream = BytesIO()
-    s3_client = boto3.client(
-        "s3",
-        endpoint_url=f"http://{FS_ENDPOINT}",  # Change to https if using SSL
-        aws_access_key_id=FS_ACCESS_KEY,
-        aws_secret_access_key=FS_SECRET_KEY,
-        config=Config(signature_version="s3v4"),
-        # region_name=os.getenv("MINIO_REGION", "us-east-1")  # Set a default region
-    )
     s3_client.download_fileobj(FS_BUCKET, processed_s3_path, json_stream)
     json_stream.seek(0)
     processed_data = json_stream.read().decode("utf-8")

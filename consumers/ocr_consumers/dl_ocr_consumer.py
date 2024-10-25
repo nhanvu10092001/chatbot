@@ -20,7 +20,7 @@ from const import (
     MONGO_URL,
     BOOTSTRAP_SERVERS,
     DL_OCR_CONSUMER_QUEUE,
-    IMG_API_COLLECTION_NAME,
+    IMG_API_DB_NAME,
     JP_DRIVER_LICENSE_ENDPOINT,
     JP_DRIVER_LICENSE_KEY,
     FS_ENDPOINT,
@@ -28,6 +28,7 @@ from const import (
     FS_SECRET_KEY,
     FS_BUCKET,
     JP_DRIVER_LICENSE_MODEL_ID,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME
 )
 
 JP_DRIVER_LICENSE_CLIENT = DocumentAnalysisClient(
@@ -40,7 +41,7 @@ from ocr_utils.api_utils import (
 
 # MongoDB configuration
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
+db = client[IMG_API_DB_NAME]  # Database name
 
 s3_client = boto3.client(
     "s3",
@@ -126,7 +127,7 @@ class DLOCRConsumer(AbstractConsumer):
             )
 
             # Update MongoDB document for the image
-            db.image_upload.insert_one(
+            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].insert_one(
                {
                     "image_id": image_id,
                     "ocr_result": {
@@ -185,7 +186,7 @@ class DLOCRConsumer(AbstractConsumer):
             )
 
             # Update MongoDB document for the image
-            db.image_upload.update_one(
+            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].update_one(
                 {"image_id": image_id},
                 {
                     "$set": {
