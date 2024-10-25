@@ -5,7 +5,7 @@ import boto3
 from botocore.client import Config
 from mq import create_factory
 import os
-router = APIRouter()
+router = APIRouter(prefix="/io")
 from const import (
     MQ_TYPE,
     FS_ACCESS_KEY,

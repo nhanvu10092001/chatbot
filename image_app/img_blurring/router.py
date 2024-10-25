@@ -20,7 +20,7 @@ from const import (
     RESULT_EXPIRY_TIME,
 )
 
-router = APIRouter()
+router = APIRouter(prefix="/img_blur")
 # Constants
 producer = mq_factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
 

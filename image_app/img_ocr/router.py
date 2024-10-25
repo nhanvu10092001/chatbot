@@ -8,7 +8,7 @@ import boto3
 from uuid import uuid4
 from .api_models import REINVOCRInput, DLOCRInput
 import uuid
-router = APIRouter()
+router = APIRouter(prefix="/ocr")
 from const import (
     MQ_TYPE,
     FS_ACCESS_KEY,
