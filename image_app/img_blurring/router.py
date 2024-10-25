@@ -1,12 +1,6 @@
 import asyncio
 from datetime import datetime
-import asyncio
-from datetime import datetime
 from io import BytesIO
-import json
-import time
-from uuid import uuid4
-from fastapi import BackgroundTasks
 import json
 import time
 from uuid import uuid4
@@ -14,16 +8,22 @@ from fastapi import BackgroundTasks
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from .api_models import ImageBlurInput
-from misc.redis import redis_client
-from misc.db import db
-from misc.file_storage import s3_client
-from misc.app_mq import factory
-from const import BLURRING_CONSUMER_QUEUE, FS_BUCKET, FASTAPI_BLUR_WEBHOOK_URL, RESULT_EXPIRY_TIME
+from misc import redis_client
+from misc import db
+from misc import s3_client
+from misc import mq_factory
+from ._utils import get_redis_result
+from const import (
+    BLURRING_CONSUMER_QUEUE,
+    FS_BUCKET,
+    FASTAPI_BLUR_WEBHOOK_URL,
+    RESULT_EXPIRY_TIME,
+)
 
 router = APIRouter()
-router = APIRouter()
 # Constants
-producer = factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
+producer = mq_factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
+
 
 # Route to send image ID to message queue for processing
 @router.post("/image_blur/")
@@ -139,57 +139,3 @@ async def webhook(data: dict):
     )  # Store for 10 minutes
 
     return {"status": "success", "request_id": request_id}
-
-
-async def get_redis_result(request_id):
-    result_with_timestamp = redis_client.get(request_id)
-    if result_with_timestamp:
-        result = json.loads(result_with_timestamp).get("result", None)
-        if result:
-            img_path = result.get("s3_blurred_path", None)
-            # Download the processed image from MinIO
-            image_stream = BytesIO()
-            s3_client.download_fileobj(FS_BUCKET, img_path, image_stream)
-            image_stream.seek(0)
-
-            # Stream the processed image back to the user
-            return StreamingResponse(image_stream, media_type="image/jpeg")
-    return None
-
-
-@router.post("/webhook")
-async def webhook(data: dict):
-    request_id = data.get("request_id")
-    result = data.get("result")
-
-    if not request_id or not result:
-        raise HTTPException(status_code=400, detail="Invalid data received")
-
-    # Add a timestamp to the result
-    timestamp = datetime.utcnow().isoformat()
-
-    # Combine the result with the timestamp
-    result_with_timestamp = {"result": result, "timestamp": timestamp}
-
-    # Store result in Redis
-    redis_client.set(
-        request_id, json.dumps(result_with_timestamp), ex=RESULT_EXPIRY_TIME
-    )  # Store for 10 minutes
-
-    return {"status": "success", "request_id": request_id}
-
-
-async def get_redis_result(request_id):
-    result_with_timestamp = redis_client.get(request_id)
-    if result_with_timestamp:
-        result = json.loads(result_with_timestamp).get("result", None)
-        if result:
-            img_path = result.get("s3_blurred_path", None)
-            # Download the processed image from MinIO
-            image_stream = BytesIO()
-            s3_client.download_fileobj(FS_BUCKET, img_path, image_stream)
-            image_stream.seek(0)
-
-            # Stream the processed image back to the user
-            return StreamingResponse(image_stream, media_type="image/jpeg")
-    return None
