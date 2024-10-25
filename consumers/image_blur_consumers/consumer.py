@@ -14,14 +14,15 @@ from const import (
     FS_SECRET_KEY,
     FS_BUCKET,
     MONGO_URL,
-    IMG_API_COLLECTION_NAME,
+    IMG_API_DB_NAME,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
 import requests
 from ego_blur import blur_image
 
 # MongoDB configuration
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
+db = client[IMG_API_DB_NAME]  # Database name
 
 s3_client = boto3.client(
     "s3",
@@ -81,7 +82,7 @@ class BlurringConsumer(AbstractConsumer):
         )
 
         # Update the existing MongoDB document for the image_id
-        db.image_upload.update_one(
+        db[IMG_API_DB_UPLOAD_COLLECTION_NAME].update_one(
             {"image_id": image_id},  # Find the document with this image_id
             {
                 "$set": {
@@ -92,7 +93,6 @@ class BlurringConsumer(AbstractConsumer):
                 }
             },
         )
-
         if webhook:
             print("Sending webhook")
             response = requests.post(

@@ -15,7 +15,7 @@ from const import (
     MONGO_URL,
     BOOTSTRAP_SERVERS,
     RE_INV_OCR_CONSUMER_QUEUE,
-    IMG_API_COLLECTION_NAME,
+    IMG_API_DB_NAME,
     DI_KEY,
     DI_ENDPOINT,
     JP_DRIVER_LICENSE_ENDPOINT,
@@ -27,6 +27,7 @@ from const import (
     MODEL_LINK,
     DEVICE,
     MAPPING_FILE,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
 
 if MAPPING_FILE:
@@ -67,7 +68,7 @@ from ocr_utils.api_utils import (
 
 # MongoDB configuration
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
+db = client[IMG_API_DB_NAME]  # Database name
 
 s3_client = boto3.client(
     "s3",
@@ -177,7 +178,7 @@ class REINVOCRConsumer(AbstractConsumer):
                 processed_ocr_path,
                 ExtraArgs={"Metadata": ocr_metadata},
             )
-            db.image_upload.insert_one(
+            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].insert_one(
                 {
                     "image_id": image_id,
                     "ocr_result": {
@@ -245,7 +246,7 @@ class REINVOCRConsumer(AbstractConsumer):
                 processed_ocr_path,
                 ExtraArgs={"Metadata": ocr_metadata},
             )
-            db.image_upload.update_one(
+            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].update_one(
                 {"image_id": image_id},  # Find the document with this image_id
                 {
                     "$set": {

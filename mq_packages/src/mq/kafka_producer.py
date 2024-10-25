@@ -15,4 +15,4 @@ class FusiKafkaProducer(ProducerInterface):
                 value_serializer=lambda v: json.dumps(v).encode("utf-8"),  # For JSON serialization
             )
         self.producer.send(self.queue_name, value=value)
-        self.producer.flush()
+        # self.producer.flush()

@@ -5,13 +5,14 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from mq import AbstractConsumer
 from const import (
     MONGO_URL,
-    IMG_API_COLLECTION_NAME,
+    IMG_API_DB_NAME,
     BOOTSTRAP_SERVERS,
     UPLOAD_CONSUMER_QUEUE,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
 
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
+db = client[IMG_API_DB_NAME]  # Database name
 
 
 class UploadConsumer(AbstractConsumer):
@@ -32,7 +33,7 @@ class UploadConsumer(AbstractConsumer):
         image_id = data["image_id"]
         s3_path = data["s3_path"]
         print(f"Received message: {s3_path}, {image_id}")
-        db.image_upload.insert_one({"image_id": image_id, "s3_path": s3_path})
+        db[IMG_API_DB_UPLOAD_COLLECTION_NAME].insert_one({"image_id": image_id, "s3_path": s3_path})
         # Manually commit the offset after processing the message
         self.consumer.commit()
 
