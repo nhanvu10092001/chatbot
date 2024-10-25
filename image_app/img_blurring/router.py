@@ -17,10 +17,10 @@ from const import (
     BLURRING_CONSUMER_QUEUE,
     FS_BUCKET,
     FASTAPI_BLUR_WEBHOOK_URL,
-    RESULT_EXPIRY_TIME,
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
 
-router = APIRouter(prefix="/img_blur")
+router = APIRouter(prefix="/img_blur", tags=["BLURRING"])
 # Constants
 producer = mq_factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
 
@@ -30,20 +30,27 @@ producer = mq_factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
 async def send_image_for_processing(
     img_blur_inp: ImageBlurInput, background_tasks: BackgroundTasks
 ):
+    
     """
-    This function sends the image ID to a message queue for processing.
-    It fetches the image metadata from MongoDB based on the provided image ID.
-    If the image ID is not found in the database, it raises an HTTPException with status code 404.
-    The function then sends a message to Kafka with the image ID and the original S3 path.
-    Once the message is sent, it returns a JSONResponse with the message "Image was sent for processing" and status code 200.
+    Send image ID to message queue for processing.
+
+    Args:
+    - img_blur_inp (ImageBlurInput): The input to the API with image ID and sync flag
+    - background_tasks (BackgroundTasks): The background tasks object
+
+    Returns:
+    - JSONResponse: The response with status code 200 or 404
+
+    Raises:
+    - HTTPException: If the image ID is not found in the database
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one(
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
         {"image_id": img_blur_inp.image_id}
     )
     # Generate a unique request ID from image ID and time
     request_id = f"{str(uuid4())}-{time.time()}"
-    image_metadata = await db["image_upload"].find_one(
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
         {"image_id": img_blur_inp.image_id}
     )
     # Generate a unique request ID from image ID and time
@@ -92,7 +99,7 @@ async def get_processed_image(image_id: str):
     - HTTPException: If the image ID is not found, or if the image has not been processed yet.
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one({"image_id": image_id})
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one({"image_id": image_id})
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
@@ -117,25 +124,3 @@ async def get_processed_image(image_id: str):
 
     # Stream the processed image back to the user
     return StreamingResponse(image_stream, media_type="image/jpeg")
-
-
-@router.post("/webhook")
-async def webhook(data: dict):
-    request_id = data.get("request_id")
-    result = data.get("result")
-
-    if not request_id or not result:
-        raise HTTPException(status_code=400, detail="Invalid data received")
-
-    # Add a timestamp to the result
-    timestamp = datetime.utcnow().isoformat()
-
-    # Combine the result with the timestamp
-    result_with_timestamp = {"result": result, "timestamp": timestamp}
-
-    # Store result in Redis
-    redis_client.set(
-        request_id, json.dumps(result_with_timestamp), ex=RESULT_EXPIRY_TIME
-    )  # Store for 10 minutes
-
-    return {"status": "success", "request_id": request_id}

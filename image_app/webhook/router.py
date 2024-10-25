@@ -4,9 +4,21 @@ from fastapi import APIRouter, HTTPException
 from const import RESULT_EXPIRY_TIME
 from misc.redis import redis_client
 
-router = APIRouter()
+router = APIRouter(tags=["WEBHOOK"])
 @router.post("/webhook")
 async def webhook(data: dict):
+    """
+    Webhook endpoint for FastAPI to receive results from the message queue.
+
+    Args:
+    - data (dict): The data received from the message queue, containing the request_id and result.
+
+    Returns:
+    - dict: A dictionary containing the request_id and a status of "success".
+
+    Raises:
+    - HTTPException: If the received data is invalid.
+    """
     request_id = data.get("request_id")
     result = data.get("result")
 

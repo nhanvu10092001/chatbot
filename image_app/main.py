@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from img_upload.router import router as upload_router
 from img_blurring.router import router as blur_router
 from img_ocr.router import router as ocr_router
+from webhook.router import router as webhook_router
 app = FastAPI()
 
 @asynccontextmanager
@@ -16,6 +17,7 @@ async def lifespan(app: FastAPI):
 app.include_router(upload_router)
 app.include_router(blur_router)
 app.include_router(ocr_router)
+app.include_router(webhook_router)
 
 # Health check
 @app.get("/healthcheck/")

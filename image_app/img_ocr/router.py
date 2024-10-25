@@ -8,22 +8,23 @@ import boto3
 from uuid import uuid4
 from .api_models import REINVOCRInput, DLOCRInput
 import uuid
-router = APIRouter(prefix="/ocr")
+router = APIRouter(prefix="/ocr", tags=["OCR"])
 from const import (
+    IMG_API_DB_UPLOAD_COLLECTION_NAME,
     MQ_TYPE,
     FS_ACCESS_KEY,
     FS_ENDPOINT,
     FS_SECRET_KEY,
     FS_BUCKET,
     MONGO_URL,
-    IMG_API_COLLECTION_NAME,
+    IMG_API_DB_NAME,
     RE_INV_OCR_CONSUMER_QUEUE,
     DL_OCR_CONSUMER_QUEUE
 )
 
 factory = create_factory(MQ_TYPE)
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
+db = client[IMG_API_DB_NAME]  # Database name
 
 @router.post("/receipt_invoice_ocr/")
 async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInput):
@@ -56,7 +57,7 @@ async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInpu
         }
     else:
         # Fetch the image metadata from MongoDB based on the provided image ID
-        image_metadata = await db["image_upload"].find_one(
+        image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
             {"image_id": re_inv_ocr_inp.image_id}
         )
 
@@ -88,7 +89,6 @@ async def send_image_for_receipt_invoice_processing(re_inv_ocr_inp: REINVOCRInpu
     )
 
 
-
 @router.get("/get_re_inv_ocr/{image_id}")
 async def get_processed_image(image_id: str):
     """
@@ -104,7 +104,7 @@ async def get_processed_image(image_id: str):
     - HTTPException: If the image ID is not found, or if the image has not been processed yet.
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one({"image_id": image_id})
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one({"image_id": image_id})
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
@@ -150,7 +150,7 @@ async def send_image_for_dl_processing(dl_ocr_inp: DLOCRInput):
     # Check if image_id is provided
     if dl_ocr_inp.image_id:
         # Fetch the image metadata from MongoDB
-        image_metadata = await db["image_upload"].find_one(
+        image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
             {"image_id": dl_ocr_inp.image_id}
         )
 
@@ -219,7 +219,7 @@ async def get_processed_image(image_id: str):
     - HTTPException: If the image ID is not found, or if the image has not been processed yet.
     """
     # Fetch the image metadata from MongoDB
-    image_metadata = await db["image_upload"].find_one({"image_id": image_id})
+    image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one({"image_id": image_id})
 
     if not image_metadata:
         raise HTTPException(status_code=404, detail="Image ID not found")
