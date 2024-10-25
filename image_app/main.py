@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from img_upload.router import router as upload_router
 from img_blurring.router import router as blur_router
 from img_ocr.router import router as ocr_router
+app = FastAPI()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -10,8 +11,6 @@ async def lifespan(app: FastAPI):
     yield
     print("END")
 
-
-app = FastAPI()
 
 # Route to upload, process, and display images
 app.include_router(upload_router)

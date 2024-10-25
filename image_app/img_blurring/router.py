@@ -13,65 +13,20 @@ from uuid import uuid4
 from fastapi import BackgroundTasks
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
-from motor.motor_asyncio import AsyncIOMotorClient
-from mq.mq_factory_creator import create_factory
-from botocore.client import Config
-import boto3
 from .api_models import ImageBlurInput
-import redis
-import redis
-from const import (
-    MQ_TYPE,
-    FS_ACCESS_KEY,
-    FS_ENDPOINT,
-    FS_SECRET_KEY,
-    FS_BUCKET,
-    MONGO_URL,
-    IMG_API_COLLECTION_NAME,
-    FASTAPI_BLUR_WEBHOOK_URL,
-    REDIS_HOST,
-    REDIS_PORT,
-    BLURRING_CONSUMER_QUEUE
-)
+from misc.redis import redis_client
+from misc.db import db
+from misc.file_storage import s3_client
+from misc.app_mq import factory
+from const import BLURRING_CONSUMER_QUEUE, FS_BUCKET, FASTAPI_BLUR_WEBHOOK_URL, RESULT_EXPIRY_TIME
 
 router = APIRouter()
 router = APIRouter()
-factory = create_factory(MQ_TYPE)
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_COLLECTION_NAME]  # Database name
-# Redis client
-redis_client = redis.StrictRedis(host=REDIS_HOST, port=REDIS_PORT, db=0)
-s3_client = boto3.client(
-    "s3",
-    endpoint_url=f"http://{FS_ENDPOINT}",  # Change to https if using SSL
-    aws_access_key_id=FS_ACCESS_KEY,
-    aws_secret_access_key=FS_SECRET_KEY,
-    config=Config(signature_version="s3v4"),
-    # region_name=os.getenv("MINIO_REGION", "us-east-1")  # Set a default region
-)
 # Constants
-RESULT_EXPIRY_TIME = 600  # 10 minutes (in seconds)
-# FASTAPI_WEBHOOK_URL = "http://image_api:8000/webhook"
-# Redis client
-redis_client = redis.StrictRedis(host=REDIS_HOST, port=REDIS_PORT, db=0)
-s3_client = boto3.client(
-    "s3",
-    endpoint_url=f"http://{FS_ENDPOINT}",  # Change to https if using SSL
-    aws_access_key_id=FS_ACCESS_KEY,
-    aws_secret_access_key=FS_SECRET_KEY,
-    config=Config(signature_version="s3v4"),
-    # region_name=os.getenv("MINIO_REGION", "us-east-1")  # Set a default region
-)
-# Constants
-RESULT_EXPIRY_TIME = 600  # 10 minutes (in seconds)
-# FASTAPI_WEBHOOK_URL = "http://image_api:8000/webhook"
-
+producer = factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
 
 # Route to send image ID to message queue for processing
 @router.post("/image_blur/")
-async def send_image_for_processing(
-    img_blur_inp: ImageBlurInput, background_tasks: BackgroundTasks
-):
 async def send_image_for_processing(
     img_blur_inp: ImageBlurInput, background_tasks: BackgroundTasks
 ):
@@ -99,7 +54,6 @@ async def send_image_for_processing(
 
     # Send message to Kafka with the image_id and original S3 path
     s3_path = image_metadata["s3_path"]
-    producer = factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
     payload = {
         "s3_path": s3_path,
         "image_id": img_blur_inp.image_id,
@@ -144,10 +98,6 @@ async def get_processed_image(image_id: str):
         raise HTTPException(status_code=404, detail="Image ID not found")
 
     # Ensure the image has been processed
-    if (
-        image_metadata.get("blurred_image", None)
-        and image_metadata["blurred_image"].get("status", "") != "processed"
-    ):
     if (
         image_metadata.get("blurred_image", None)
         and image_metadata["blurred_image"].get("status", "") != "processed"
