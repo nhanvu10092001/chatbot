@@ -1,0 +1,20 @@
+services:
+  traefik:
+    image: traefik:v3.2
+    container_name: traefik
+    command:
+      - "--configFile=/etc/traefik/traefik.yml"  # Use external traefik.yml for static configuration
+    ports:
+      - "80:80"        # HTTP port
+      - "443:443"      # HTTPS port
+      - "8080:8080"    # Traefik dashboard
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"  # Docker socket for Traefik to interact with containers
+      - "./traefik/traefik.yml:/etc/traefik/traefik.yml"        # Mount the traefik.yml static config file
+      - "./traefik/dynamic:/dynamic"  # Mount dynamic config folder
+
+  whoami:
+    image: traefik/whoami
+    container_name: whoami
+    labels:
+      - "traefik.enable=true"  # Enable Traefik for this container
