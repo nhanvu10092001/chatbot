@@ -1,0 +1,13 @@
+services:
+  redis:
+    image: redis:7.4.1-alpine  # Use the official Redis image
+    container_name: fusi-redis  # Name the container
+    ports:
+      - "6379:6379"  # Map port 6379 on the host to port 6379 on the container
+    volumes:
+      - redis-data:/data  # Use a named volume for persistent data
+    networks:
+      - my_shared_network  # Specify the network for the container
+
+volumes:
+  redis-data:  # Create a named volume for persistent data
