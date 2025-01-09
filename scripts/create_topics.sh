@@ -24,3 +24,4 @@ create_topic "img_upload" 1 1
 create_topic "img_re_inv_ocr" 1 1
 create_topic "img_dl_ocr" 1 1
 create_topic "rcm_movie" 1 1
+create_topic "auto_quotation" 1 1
