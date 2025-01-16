@@ -1,7 +1,7 @@
 from .abs_process.abs_process import AbstractProcess
 from openai import OpenAI
 import json
-from .structure import QuotationResponse
+from .structure import FunctionEST
 
 
 class ChatGPTGenerator(AbstractProcess):
@@ -19,7 +19,7 @@ class ChatGPTGenerator(AbstractProcess):
             top_p=1,
             frequency_penalty=0,
             presence_penalty=0,
-            response_format = QuotationResponse
+            response_format = FunctionEST
         )
         return res.choices[0].message.parsed.__dict__
     def _post_process(self, input, **kwargs):
