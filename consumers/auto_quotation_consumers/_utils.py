@@ -1,6 +1,6 @@
-from models.structure import FunctionEST
+from models.structure import FunctionGroupEST
 
-def flatten_quotation_response(quotation: FunctionEST, level: int = 0):
+def flatten_quotation_response(quotation: FunctionGroupEST, level: int = 0):
     """
     Flattens a nested QuotationResponse object into a list of rows for easier processing.
 
