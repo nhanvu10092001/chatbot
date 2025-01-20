@@ -9,3 +9,7 @@ pillow==10.4.0
 pymongo==4.9.2
 motor==3.6.1
 requests==2.32.3
+langgraph
+langsmith
+langchain-openai
+langchain_community
