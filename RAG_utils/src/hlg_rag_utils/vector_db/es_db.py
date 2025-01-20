@@ -53,6 +53,8 @@ class ElasticsearchDB(VectorDBInterface):
         return vector_id
 
     from elasticsearch import Elasticsearch
+
+
 import uuid
 import numpy as np
 
@@ -117,18 +119,22 @@ class ElasticsearchDB(VectorDBInterface):
             list: The list of documents matching the search criteria within the specified vector_id.
         """
         # Elasticsearch query for dense vector search using cosine similarity, filtered by vector_id
-        query = {
-            "knn": {
-                "field": "embedding",  # Name of the field storing the embedding
-                "query_vector": query_vector,  # Query vector
-                "k": top_k,  # Number of results to return
-                "num_candidates": 10,  # Number of candidates
-                "filter": {"term": {"vector_id": vector_id}},
-            }
+        body = {
+            "size": top_k,  # Retrieve the top K results
+            "query": {
+                "script_score": {
+                    "query": {"bool": {"filter": {"match": {"vector_id": vector_id}}}},
+                    "script": {
+                        "source": "cosineSimilarity(params.query_vector, 'embedding') + 1.0",
+                        "params": {"query_vector": query_vector},
+                    },
+                }
+            },
+            "sort": [{"_score": {"order": "desc"}}],
         }
 
         # Perform search
-        response = self.es.search(index=self.index_name, query=query)
+        response = self.es.search(index=self.index_name, body=body)
 
         # Extract the relevant parts of the response
         results = []

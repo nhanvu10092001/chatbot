@@ -105,11 +105,11 @@ class TextEmbProcessor:
             )
 
         # Combine all input texts into one long text
-        long_text = " ".join(texts)
+        long_text = "\n\n".join(texts)
 
         # If text length is below the word limit, return the original text
         if len(long_text.strip().split(" ")) <= self.word_limit:
-            return texts
+            return [long_text]
 
         # Handle chunking separately
         if text_processing_type == "chunking":
@@ -129,7 +129,7 @@ class TextEmbProcessor:
         summarize_chain = load_summarize_chain(llm, chain_type=summary_method)
         summary = summarize_chain.run(documents)  # Summarize the document
 
-        return summary
+        return [summary]
 
     def embed_text(self, text: str) -> list:
         """
@@ -158,8 +158,8 @@ class TextEmbProcessor:
 
     def embed_and_save(
         self,
-        text: str,
-        vector_id: str = None,
+        *text: str,
+        vector_db_id: str = None,
         text_processing_type: str = "summary",
         summary_method: str = "stuff",
     ):
@@ -174,7 +174,7 @@ class TextEmbProcessor:
         """
         # Process the text with the selected text processing type
         processed_text = self.process_long_text(
-            text,
+            *text,
             text_processing_type=text_processing_type,
             summary_method=summary_method,
         )
@@ -184,16 +184,16 @@ class TextEmbProcessor:
             for i, chunk in enumerate(processed_text):
                 chunk_embedding = self.embed_text(chunk)  # Embed the chunk
                 document = {"text": chunk, "embedding": chunk_embedding}
-                vector_id = self.save_to_db(document, vector_id)  # Save to DB
-                print(f"Chunk {i+1} saved with vector ID: {vector_id}")
+                vector_db_id = self.save_to_db(document, vector_db_id)  # Save to DB
+                print(f"Chunk {i+1} saved with vector ID: {vector_db_id}")
         else:
             # For summarization, save the processed (summarized) text
-            vector = self.embed_text(processed_text)  # Embed the summarized text
-            document = {"text": processed_text, "embedding": vector}
-            vector_id = self.save_to_db(document, vector_id)  # Save to DB
-            print(f"Document saved with vector ID: {vector_id}")
+            vector = self.embed_text(processed_text[0])  # Embed the summarized text
+            document = {"text": processed_text[0], "embedding": vector}
+            vector_db_id = self.save_to_db(document, vector_db_id)  # Save to DB
+            print(f"Document saved with vector ID: {vector_db_id}")
 
-        return vector_id
+        return vector_db_id
 
     def search(
         self,
