@@ -1,3 +1,4 @@
+import uuid
 from langchain_openai import ChatOpenAI
 from langchain.chains.summarize import load_summarize_chain
 from langchain.schema import Document
@@ -178,6 +179,9 @@ class TextEmbProcessor:
             text_processing_type=text_processing_type,
             summary_method=summary_method,
         )
+
+        if vector_db_id is None:
+            vector_db_id = str(uuid.uuid4())  # Generate a unique ID if not provided
 
         if text_processing_type == "chunking":
             # If chunking, save each chunk as a separate document
