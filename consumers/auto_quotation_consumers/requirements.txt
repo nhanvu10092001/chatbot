@@ -2,3 +2,4 @@ elastic-transport==8.15.1
 elasticsearch==8.17.0
 ollama==0.4.4
 openai==1.58.1
+requests
