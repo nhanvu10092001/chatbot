@@ -6,7 +6,7 @@ requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "message-queue-library"
+name = "hlg-rag-library"
 version = "0.0.1"
 authors = [
   { name="", email="" },
