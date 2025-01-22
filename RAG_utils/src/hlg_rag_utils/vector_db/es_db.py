@@ -108,3 +108,33 @@ class ElasticsearchDB(VectorDBInterface):
             results.append(document)
 
         return results
+
+    def search_all(self, vector_id: str) -> list:
+        """
+        Searches for all documents in the Elasticsearch index that match the given vector_id.
+
+        Args:
+            vector_id (str): The ID of the vector to search for.
+
+        Returns:
+            list: A list of documents that match the given vector_id. Each document includes its score.
+        """
+        body = {
+            "query": {
+                "match": {
+                    "vector_id": vector_id  # Match documents where vector_id equals the specified value
+                }
+            }
+        }
+
+        # Perform search
+        response = self.es.search(index=self.index_name, body=body)
+
+        # Extract the relevant parts of the response
+        results = []
+        for hit in response["hits"]["hits"]:
+            document = hit["_source"]
+            document["score"] = hit["_score"]
+            results.append(document)
+
+        return results
