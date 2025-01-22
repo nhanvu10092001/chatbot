@@ -1,11 +1,15 @@
 import uuid
-from langchain_openai import ChatOpenAI
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain.chains.summarize import load_summarize_chain
 from langchain.schema import Document
 from nltk.tokenize import sent_tokenize
 import nltk
-from ..abs_interface import EmbeddingModelInterface, VectorDBInterface
 from langchain_community.vectorstores.elastic_vector_search import ElasticVectorSearch
+from langchain.retrievers.document_compressors.flashrank_rerank import FlashrankRerank
+from langchain.retrievers import ContextualCompressionRetriever
+from flashrank import Ranker
+from langchain.chains import RetrievalQA
+from langchain_openai import ChatOpenAI
 
 nltk.download("punkt_tab")
 
@@ -14,7 +18,10 @@ class AutoElasticSearchProcessor:
 
     def __init__(
         self,
-        vector_store: ElasticVectorSearch,
+        host: str,
+        es_config: dict,
+        emb_model: str,
+        emb_model_config: dict,
         word_limit: int = 128000,  # Default word limit, can be adjusted
     ):
         """
@@ -25,7 +32,11 @@ class AutoElasticSearchProcessor:
             embedding_model (EmbeddingModelInterface): The embedding model interface for creating embeddings.
             word_limit (int, optional): The word limit to use for chunking long text. Defaults to 128000.
         """
-        self.vector_store = vector_store
+        if emb_model == "openai":
+            self.embedding = OpenAIEmbeddings(**emb_model_config)
+        self.vector_store = ElasticVectorSearch(
+            elasticsearch_url=host, embedding=self.embedding, **es_config
+        )
         self.word_limit = word_limit  # Store the word limit for use in text processing
 
     def sentence_chunk_text(self, text: str) -> list:
@@ -144,7 +155,7 @@ class AutoElasticSearchProcessor:
         """
         return self.vector_store.embedding.embed_query(text)
 
-    def save_to_db(self, text: str, vector_db_id: str = None) -> str:
+    def save_to_db(self, text: str, vector_db_id: str = None, **kwargs) -> str:
         """
         Save the given text to the vector store database.
 
@@ -155,9 +166,9 @@ class AutoElasticSearchProcessor:
         Returns:
             List of ids from adding the texts into the vectorstore.
         """
-        return self.vector_store.add_texts(
-            texts=[text], metadatas=[{"vector_db_id": vector_db_id}]
-        )
+        metadata = {"vector_db_id": vector_db_id}
+        metadata.update(kwargs)
+        return self.vector_store.add_texts(texts=[text], metadatas=[metadata])
 
     def embed_and_save(
         self,
@@ -188,12 +199,12 @@ class AutoElasticSearchProcessor:
         if text_processing_type == "chunking":
             # If chunking, save each chunk as a separate document
             for i, chunk in enumerate(processed_text):
-                self.save_to_db(chunk, vector_db_id)
-                print(f"Chunk {i+1} saved with vector ID: {vector_db_id}")
+                self.save_to_db(chunk, vector_db_id, method="chunking", chunk_id=i)
+                print(f"Chunk {i+1} saved within vector DB ID: {vector_db_id}")
         else:
             # For summarization, save the processed (summarized) text
-            self.save_to_db(processed_text[0], vector_db_id)
-            print(f"Document saved with vector ID: {vector_db_id}")
+            self.save_to_db(processed_text[0], vector_db_id, method="summary")
+            print(f"Document saved within vector DB ID: {vector_db_id}")
 
         return vector_db_id
 
@@ -204,17 +215,93 @@ class AutoElasticSearchProcessor:
         top_k: int = 5,
     ):
         """
-        Search for the most similar documents based on the query text.
+        Search for the most relevant documents in the vector store based on the query text.
 
         Args:
-            query_text (str): The query text to search for.
-            vector_id (str): The identifier for the vector space to search within.
+            query_text (str): The text to search for in the vector store.
+            vector_db_id (str): The identifier for the vector database to search within.
             top_k (int, optional): The number of top results to return. Defaults to 5.
+
         Returns:
-            list: A list of documents that are most similar to the query.
+            list: A list of search results, where each result is a dictionary containing the relevant information.
         """
-        results = self.vector_store.similarity_search(
-            query=query_text, k=top_k, filter={"vector_db_id": vector_db_id}
+        if not hasattr(self, "retriever") or self.retriever is None:
+            self.retriever = self.vector_store.as_retriever()
+        results = self.retriever.invoke(
+            input=query_text, filter={"vector_db_id": vector_db_id}, k=top_k
         )
 
         return results
+
+    def rerank_search(
+        self,
+        query_text: str,
+        vector_db_id: str,
+        top_k: int = 5,
+    ):
+        """
+        Reranks search results based on the provided query text and vector database ID.
+
+        Args:
+            query_text (str): The text query to search for.
+            vector_db_id (str): The identifier for the vector database to search within.
+            top_k (int, optional): The number of top results to retrieve and rerank. Defaults to 5.
+
+        Returns:
+            list: The reranked search results.
+        """
+        retriever = self.vector_store.as_retriever(search_kwargs={"k": top_k})
+        if not hasattr(self, "rank_retriever") or self.rerank_retriever is None:
+            model_name = "ms-marco-MultiBERT-L-12"  # Example model, adjust as needed
+            flashrank_client = Ranker(model_name=model_name)
+            compressor = FlashrankRerank(
+                client=flashrank_client, model=model_name, top_n=3
+            )
+            self.rerank_retriever = ContextualCompressionRetriever(
+                base_compressor=compressor, base_retriever=retriever
+            )
+
+        results = self.rerank_retriever.invoke(
+            query_text, filter={"vector_db_id": vector_db_id}, k=top_k
+        )
+        return results
+
+    def question_answer(
+        self,
+        question: str,
+        chat_model: str,
+        chat_model_config: dict,
+        vector_db_id: str,
+        top_k: int = 20,
+        is_rerank: bool = True,
+    ):
+        """
+        Answers a question using a specified chat model and configuration.
+
+        Args:
+            question (str): The question to be answered.
+            chat_model (str): The chat model to use. Currently, only 'openai' is supported.
+            chat_model_config (dict): Configuration parameters for the chat model.
+            vector_db_id (str): Identifier for the vector database.
+            top_k (int, optional): The number of top results to consider. Defaults to 20.
+            is_rerank (bool, optional): Whether to use reranking. Defaults to True.
+
+        Returns:
+            Any: The response from the chat model.
+
+        Raises:
+            ValueError: If an invalid chat model is specified.
+        """
+        if chat_model == "openai":
+            llm = ChatOpenAI(**chat_model_config)
+        else:
+            raise ValueError("Invalid chat model. Choose 'openai'.")
+        if is_rerank:
+            chain = RetrievalQA.from_chain_type(
+                llm=llm, retriever=self.rerank_retriever
+            )
+            res = chain.invoke(question, filter={"vector_db_id": vector_db_id}, k=top_k)
+        else:
+            chain = RetrievalQA.from_chain_type(llm=llm, retriever=self.retriever)
+            res = chain.invoke(question, filter={"vector_db_id": vector_db_id}, k=top_k)
+        return res

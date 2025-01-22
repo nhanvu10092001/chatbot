@@ -28,8 +28,27 @@ class ElasticsearchDB(VectorDBInterface):
                 host, http_auth=(username, password), verify_certs=verify_certs
             )
         else:
-            self.es = Elasticsearch(host, ca_certs=verify_certs)
+            self.es = Elasticsearch(host, verify_certs=verify_certs)
         self.index_name = index_name
+
+    def create_index(self, index_name: str, mapping: dict):
+        """
+        Create an index in the Elasticsearch database with the specified name and mapping.
+
+        Args:
+            index_name (str): The name of the index to be created.
+            mapping (dict): The mapping configuration for the index.
+
+        Returns:
+            None
+        """
+        version_num = self.es.info()["version"]["number"][0]
+        version_num = int(version_num)
+        if not self.es.indices.exists(index=index_name):
+            if version_num >= 8:
+                self.es.indices.create(index=index_name, mapping=mapping)
+            else:
+                self.es.indices.create(index=index_name, body={"mappings": mapping})
 
     def save(self, document: dict, vector_id: str = None) -> str:
         """
@@ -64,25 +83,22 @@ class ElasticsearchDB(VectorDBInterface):
             list: The list of documents matching the search criteria within the specified vector_id.
         """
         # Elasticsearch query for dense vector search using cosine similarity, filtered by vector_id
-        query = {
-            "query": {"match": {"vector_id": vector_id}},
-            "knn": {
-                "field": "embedding",  # Name of the field storing the embedding
-                "query_vector": query_vector,  # Query vector
-                "k": top_k,  # Number of results to return
-                "num_candidates": 10,  # Number of candidates
-            },
-        }
         body = {
+            "size": top_k,  # Retrieve the top K results
             "query": {
-                "bool": {
-                    "filter": {"term": {"vector_id": vector_id}},
+                "script_score": {
+                    "query": {"bool": {"filter": {"match": {"vector_id": vector_id}}}},
+                    "script": {
+                        "source": "cosineSimilarity(params.query_vector, 'embedding') + 1.0",
+                        "params": {"query_vector": query_vector},
+                    },
                 }
             },
+            # "sort": [{"_score": {"order": "desc"}}],
         }
 
         # Perform search
-        response = self.es.search(index=self.index_name, query=query)
+        response = self.es.search(index=self.index_name, body=body)
 
         # Extract the relevant parts of the response
         results = []
