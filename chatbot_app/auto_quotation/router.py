@@ -46,7 +46,7 @@ async def auto_quotation(
     - HTTPException: If the image ID is not found in the database
     """
     query = auto_quotation_inp.query
-    
+    rerank = auto_quotation_inp.rerank
     # Generate a unique request ID from image ID and time
     request_id = f"{str(uuid4())}-{time.time()}"
     processed_s3_path = f"auto_quotation/{request_id}.json"
@@ -55,6 +55,7 @@ async def auto_quotation(
     payload = {
         "request_id": request_id,
         "query": query,
+        "rerank": rerank,
         "processed_s3_path": processed_s3_path,
     }
 

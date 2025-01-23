@@ -29,6 +29,7 @@ from const import (
     ES_USERNAME,
     ES_PASSWORD,
     OPENAI_API_KEY,
+    HLG_VECTOR_DB_ID
 )
 import traceback
 import requests
@@ -61,9 +62,10 @@ class AutoQuotationConsumer(AbstractConsumer):
         self._auto_quotation = AutoQuotation(openai_api_key=OPENAI_API_KEY)
         self._search_engine = LangchainELCSearch(
             elasticsearch_url=ELASTICSEARCH_HOST,
-            auth=(ES_USERNAME, ES_PASSWORD),
-            embedding_api_key = OPENAI_API_KEY,
-            index_name = ES_INDEX
+            auth=(ES_USERNAME,ES_PASSWORD),
+            index_name=ES_INDEX,
+            embedding_api_key=OPENAI_API_KEY,
+            vector_db_id= HLG_VECTOR_DB_ID,
         )
 
     def _process(self, message, **kwargs):
@@ -73,10 +75,10 @@ class AutoQuotationConsumer(AbstractConsumer):
         query = data["query"]
         request_id = data["request_id"]
         processed_s3_path = data["processed_s3_path"]
+        rerank = data.get("rerank", False)
         webhook = data.get("webhook", None)
-
-        
-        search_result = self._search_engine.process(query)
+        input_data=(query, rerank)
+        search_result = self._search_engine.process(input_data)
 
         response = self._auto_quotation.process(
             query, search_result=search_result, **kwargs

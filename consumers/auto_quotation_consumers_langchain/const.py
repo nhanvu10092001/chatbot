@@ -25,5 +25,6 @@ ELASTICSEARCH_HOST = os.getenv("ELASTICSEARCH_HOST")
 ES_INDEX = os.getenv("ES_INDEX")
 ES_USERNAME = os.getenv("ES_USERNAME")
 ES_PASSWORD = os.getenv("ES_PASSWORD")
+HLG_VECTOR_DB_ID= os.getenv("HLG_VECTOR_DB_ID")
 
 EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "text-embedding-3-small")

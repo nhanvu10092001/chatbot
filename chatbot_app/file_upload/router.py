@@ -17,6 +17,7 @@ from const import (
     FILE_UPLOAD_CONSUMER_QUEUE,
     FS_BUCKET,
     S3_FILE_ROOT_PATH,
+    HLG_VECTOR_DB_ID
 )
 
 
@@ -45,6 +46,7 @@ async def upload_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Only PDF and Excel files are allowed.")
     file_id = str(uuid4())
     metadata = {
+        "vector_db_id": HLG_VECTOR_DB_ID,
         "description": "This is a file uploaded for context of creating quotation",
     }
     s3_path = S3_FILE_ROOT_PATH + f"/{file_id}"
