@@ -1,9 +1,14 @@
 from abc import ABC, abstractmethod
-import os
 from typing import Any, List
+
 
 # Interface for Vector Database
 class VectorDBInterface(ABC):
+
+    @abstractmethod
+    def create_index(self, index_name: str, mapping: dict):
+        pass
+
     @abstractmethod
     def save(self, document: dict, vector_id: str = None) -> str:
         """
@@ -17,7 +22,7 @@ class VectorDBInterface(ABC):
             str: The ID used to save the document.
         """
         pass
-    
+
     @abstractmethod
     def search(self, query_vector: list, vector_id: str, top_k: int = 5) -> List[Any]:
         """

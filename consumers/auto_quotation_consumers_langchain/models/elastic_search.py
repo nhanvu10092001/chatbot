@@ -27,8 +27,8 @@ class LangchainELCSearch(AbstractProcess):
         Executes the search on Elasticsearch using the query vector.
         """
         auto_search = AutoElasticSearchProcessor(self._vector_store, word_limit=500)
-        vector_db_id=auto_search.embed_and_save
-        results = auto_search.search(query, vector_db_id=top_k, top_k=2)
+        vector_db_id=auto_search.search_all()
+        results = auto_search.search(query, vector_db_id=vector_db_id, top_k=2)
         return results
 
     def _post_process(self, search_results, **kwargs):
