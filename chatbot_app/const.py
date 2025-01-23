@@ -3,13 +3,13 @@ import os
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
 UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
 AUTO_QUOTATION_CONSUMER_QUEUE = os.getenv("AUTO_QUOTATION_CONSUMER_QUEUE")
-
+FILE_UPLOAD_CONSUMER_QUEUE = os.getenv("FILE_UPLOAD_CONSUMER_QUEUE")
 # load fife server environment variables
 FS_ENDPOINT = os.getenv("FS_ENDPOINT")
 FS_ACCESS_KEY = os.getenv("FS_ACCESS_KEY")
 FS_SECRET_KEY = os.getenv("FS_SECRET_KEY")
 FS_BUCKET = os.getenv("FS_BUCKET")
-S3_ROOT_PATH = os.getenv("S3_ROOT_PATH")
+S3_FILE_ROOT_PATH = os.getenv("S3_FILE_ROOT_PATH")
 
 # DB
 MONGO_URL = os.getenv("MONGO_URL")

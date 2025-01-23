@@ -6,7 +6,7 @@ from const import FS_BUCKET, S3_ROOT_PATH, UPLOAD_CONSUMER_QUEUE
 
 router = APIRouter(prefix="/io", tags=["IO"])
 
-@router.post("/upload_image")
+@router.post("/upload_file")
 async def upload_image(file: UploadFile = File(...)):
     """
     Uploads an image to the S3 bucket, and sends a message to the Kafka topic `UPLOAD_CONSUMER_QUEUE`
