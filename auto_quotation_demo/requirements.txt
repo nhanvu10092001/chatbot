@@ -1,0 +1,9 @@
+fastapi
+gradio
+requests
+uvicorn
+langchain_community
+langgraph
+openpyxl
+openai
+langchain_openai
