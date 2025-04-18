@@ -1,3 +1,7 @@
+import sys
+
+sys.path.insert(0, "./consumers/auto_quotation_consumers")
+
 import json
 import os
 import re
@@ -32,7 +36,7 @@ def _convert_pdf_pptx_to_images(input_path: str) -> list[np.ndarray]:
     return images
 
 class Auto_pdf_pptx_Extraction:
-    def __init__(self, input_path: str, saved_image_path: str, use_open_ai: bool = False) -> None:
+    def __init__(self, input_path: str, saved_image_path: str, use_open_ai: bool = False, is_summary: bool = False) -> None:
         self.input_path = input_path
         self.saved_image_path = saved_image_path
         self.images = _convert_pdf_pptx_to_images(input_path)
@@ -63,8 +67,10 @@ class Auto_pdf_pptx_Extraction:
             "  \"key\": \"value\"\n"
             "}\n"
             "</json>\n\n"
-            "Now extract and return the information from the image document in the exact same format."
+            "Now extract and return the information from the image document and translate them into the english in the exact same format."
         )
+        if is_summary:
+            self.PROMPT += "\n\nSummarize the context of the document in 1 sentence. in this format: MAIN_IDEA: ...."
 
     def save_images(self) -> None:
         if self.saved_image_path:
@@ -180,32 +186,31 @@ class AutoDataExtraction:
         pptx_dir: str,
         save_dir: str = "./consumers/auto_quotation_consumers/data/Dự án/Benchmark/Doc/images_converted/full_image",
         use_open_ai: bool = False,
+        is_summary: bool = False
     ) -> None:
+        if not os.path.exists(save_dir):
+            os.makedirs(os.path.join(save_dir, "pptx"))
+            os.makedirs(os.path.join(save_dir, "pdf"))
+            
         self.excel_extractor = AutoExcelExtraction(
             excel_dir = excel_dir,
             sheet_name = "Offshore_Function List"
-        )
+        ) if excel_dir and not is_summary else None
         
         self.pptx_extractor = Auto_pdf_pptx_Extraction(
             input_path = pptx_dir,
             saved_image_path = os.path.join(save_dir, "pptx"),
-            use_open_ai=use_open_ai
-        )
+            use_open_ai=use_open_ai,
+            is_summary = is_summary 
+        ) if pptx_dir else None
         
         self.pdf_extractor = Auto_pdf_pptx_Extraction(
             input_path = pdf_dir,
             saved_image_path = os.path.join(save_dir, "pdf"),
-            use_open_ai=use_open_ai
-        )
+            use_open_ai=use_open_ai,
+            is_summary = is_summary 
+        ) if pdf_dir else None
 
-        self.final_data_extracted = FinalDataExtracted(
-            excel_extraction_result={},
-            pdf_extraction_result={},
-            text_extraction_result={},
-            pdf_extraction_result_openai = {},
-            text_extraction_result_openai = {}
-        )
-        
         self.final_data_extracted = FinalDataExtracted(
             excel_extraction_result={},
             pdf_extraction_result={},
@@ -215,11 +220,12 @@ class AutoDataExtraction:
         )
         
     def extract(self) -> FinalDataExtracted:
-        pdf_result = self.pdf_extractor.extract
-        pptx_result = self.pptx_extractor.extract
+        pdf_result = self.pdf_extractor.extract if self.pdf_extractor else ({}, {})
+        pptx_result = self.pptx_extractor.extract if self.pptx_extractor else ({}, {})
+        excel_result = self.excel_extractor.extract if self.excel_extractor else {}
         
         self.final_data_extracted = FinalDataExtracted(
-            excel_extraction_result = self.excel_extractor.extract,
+            excel_extraction_result = excel_result,
 
             pdf_extraction_result = pdf_result[0],
             pdf_extraction_result_openai = pdf_result[1],
@@ -229,3 +235,60 @@ class AutoDataExtraction:
         )
         
         return self.final_data_extracted 
+    
+    
+class est_reconstruct_fnc:
+    def __init__(self, json_file, sheet_name: Optional[Literal["Offshore_Function List", "Estimation + Assumption", "Offshore_Schedule"]] = "Offshore_Function List"):
+        self.sheet_name = sheet_name
+        if isinstance(json_file, str):
+            with open(json_file, 'r', encoding='utf-8') as json_file:
+                self.loaded_data = json.load(json_file)
+        else:
+            self.loaded_data = json_file
+    
+    @property
+    def reconstruct(self) -> Dict[str, Any]:
+        if self.sheet_name == 'Estimation + Assumption':
+            return self._reconstruct_estimation_assumption()
+        elif self.sheet_name == 'Offshore_Function List':
+            return self._reconstruct_offshore_function_list()
+        elif self.sheet_name == 'Offshore_Schedule':
+            return self._reconstruct_offshore_schedule()
+        else:
+            raise ValueError(f"Unsupported sheet: {self.sheet_name}")
+    
+    def _reconstruct_estimation_assumption(self):
+        raise NotImplementedError
+    
+    def _reconstruct_offshore_schedule(self):
+        raise NotImplementedError
+    
+    def _reconstruct_offshore_function_list(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Offshore_Function List"
+
+        required_fields = ["Function group", "Function", "Sub function", "Function contents", "工数 (MD)", "API(MD)"]
+        ws.append(required_fields)
+        
+        for function_group_name, function_group in self.loaded_data.items():
+            for function in function_group['functions']:
+                function_group_name_cell = function_group_name
+                function_name_cell = function["name"]
+                function_contents_cell = function["content"]
+                工数_MD_cell = function["工数_MD"]
+                API_MD_cell = function["API_MD"]
+
+                for sub_function in function.get("sub_functions", []):
+                    sub_function_name_cell = sub_function["name"]
+                    sub_function_contents_cell = sub_function["content"]
+                    sub_function_工数_MD_cell = sub_function["工数_MD"]
+                    sub_function_API_MD_cell = sub_function["API_MD"]
+
+                    ws.append([function_group_name_cell, function_name_cell, sub_function_name_cell, 
+                            sub_function_contents_cell, sub_function_工数_MD_cell, sub_function_API_MD_cell])
+
+                if not function.get("sub_functions"):
+                    ws.append([function_group_name_cell, function_name_cell, "", function_contents_cell, 工数_MD_cell, API_MD_cell])
+
+        return wb

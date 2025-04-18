@@ -1,9 +1,13 @@
 import json
+from typing import Union
 
+import pandas as pd
 import sentence_transformers
-from langchain.embeddings import OpenAIEmbeddings
+from langchain.chains.combine_documents import create_stuff_documents_chain
+from langchain.chat_models import init_chat_model
 from langchain.schema import Document
-from langchain.vectorstores import FAISS
+from langchain_core.prompts import ChatPromptTemplate
+from openpyxl import Workbook
 
 
 class FinalDataExtracted:
@@ -27,6 +31,10 @@ class FinalDataExtracted:
 
         self.vector_embedding_model = sentence_transformers.SentenceTransformer(
             "ibm-granite/granite-embedding-278m-multilingual"
+        )
+        
+        self.context_summary = init_chat_model(
+            model="gpt-4o-mini", model_provider="openai"
         )
     
     def __repr__(self):
@@ -56,20 +64,11 @@ class FinalDataExtracted:
             "text_extraction_result_openai": self.text_extraction_result_openai,
         }
 
-        for source_name, content in sources.items():
-            if content is not None:
-                json_text = json.dumps(content, ensure_ascii=False, indent=2)
-                doc = Document(page_content=json_text, metadata={"source": source_name})
-                documents.append(doc)
+        return sources
+    
+    def get_context(self):
+        return f"""{self.pdf_extraction_result_openai["MAIN_IDEA"]} and {self.text_extraction_result_openai['MAIN_IDEA']}"""
 
-        if not documents:
-            print("No documents to vectorize.")
-            return None
-
-        vectorstore = FAISS.from_documents(documents, self.vector_embedding_model)
-        vectorstore.save_local(save_vectorstore_dir)
-        print(f"Vectorstore saved to: {save_vectorstore_dir}")          
-        
 class SubFunction:
     def __init__(self, name, content, 工数_MD, API_MD):
         self.name = name
