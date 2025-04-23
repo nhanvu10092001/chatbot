@@ -1,0 +1,8 @@
+elastic-transport==8.15.1
+elasticsearch==8.17.0
+openpyxl
+openai==1.58.1
+requests
+transformers
+sentence-transformers
+PyPDF2
