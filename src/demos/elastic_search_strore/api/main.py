@@ -4,7 +4,7 @@ load_dotenv("elastic_search_strore/.env")
 import os
 import uuid
 from typing import List
-
+from ..models.structure import  Query
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from langchain_core.documents import Document
@@ -82,7 +82,7 @@ async def elastic_database_embedding(
 
 
 @app.get("/elastic_query")
-async def elastic_retrieve_embedding(context: str):
+async def elastic_retrieve_embedding(query: Query):
     """
     This Python function retrieves an embedding from an Elasticsearch index based on context files,
     processes the data, performs a similarity search, reconstructs an Excel file, and returns the
@@ -96,7 +96,7 @@ async def elastic_retrieve_embedding(context: str):
     to the generated Excel file, with the specified media type and filename.
     """
     
-    result_query = elastic_vector.similarity_search(query=context, k=1)
+    result_query = elastic_vector.similarity_search(query=query.query, k=1)
 
     
     
@@ -104,7 +104,7 @@ async def elastic_retrieve_embedding(context: str):
         content={
             "message": "Extraction complete",
             "result": result_query[0].page_content,
-            "metadata": json.loads(result_query[0].metadata),
+            "metadata": result_query[0].metadata,
         }
     )
 

@@ -14,3 +14,7 @@ class FunctionGroupEST(BaseModel):
 
 class FunctionListEST(BaseModel):
     function_groups: List[FunctionGroupEST] = []  # List of Function Groups
+    
+    
+class Query(BaseModel):
+    query: str
