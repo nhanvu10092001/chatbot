@@ -17,4 +17,5 @@ class FunctionListEST(BaseModel):
     
     
 class Query(BaseModel):
-    query: str
+    query: str  # The query string
+    k: int = 1 # The number of top results to return

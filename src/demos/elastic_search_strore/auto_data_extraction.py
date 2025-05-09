@@ -211,20 +211,20 @@ class AutoDataExtraction:
             is_summary = is_summary 
         ) if pdf_dir else None
 
-        self.final_data_extracted = FinalDataExtracted(
-            excel_extraction_result={},
-            pdf_extraction_result={},
-            text_extraction_result={},
-            pdf_extraction_result_openai = {},
-            text_extraction_result_openai = {}
-        )
+        # self.final_data_extracted = FinalDataExtracted(
+        #     excel_extraction_result={},
+        #     pdf_extraction_result={},
+        #     text_extraction_result={},
+        #     pdf_extraction_result_openai = {},
+        #     text_extraction_result_openai = {}
+        # )
         
     def extract(self) -> FinalDataExtracted:
         pdf_result = self.pdf_extractor.extract if self.pdf_extractor else ({}, {})
         pptx_result = self.pptx_extractor.extract if self.pptx_extractor else ({}, {})
         excel_result = self.excel_extractor.extract if self.excel_extractor else {}
         
-        self.final_data_extracted = FinalDataExtracted(
+        final_data_extracted = FinalDataExtracted(
             excel_extraction_result = excel_result,
 
             pdf_extraction_result = pdf_result[0],
@@ -234,7 +234,7 @@ class AutoDataExtraction:
             text_extraction_result_openai = pptx_result[1],
         )
         
-        return self.final_data_extracted 
+        return final_data_extracted 
     
     
 class est_reconstruct_fnc:

@@ -72,7 +72,7 @@ async def elastic_database_embedding(
     result = extract_data(request_data, use_open_ai=True)
     document = Document(
         page_content=f"{result.text_extraction_result_openai} \n {result.pdf_extraction_result_openai}",
-        metadata={"pricing": json.dumps(result.excel_extraction_result)},
+        metadata={"estimate": str(result.excel_extraction_result)},
     )
 
     store_id = str(uuid4())
@@ -96,7 +96,7 @@ async def elastic_retrieve_embedding(query: Query):
     to the generated Excel file, with the specified media type and filename.
     """
     
-    result_query = elastic_vector.similarity_search(query=query.query, k=1)
+    result_query = elastic_vector.similarity_search(query=query.query, k=query.k)
 
     
     
@@ -104,7 +104,7 @@ async def elastic_retrieve_embedding(query: Query):
         content={
             "message": "Extraction complete",
             "result": result_query[0].page_content,
-            "metadata": result_query[0].metadata,
+            "metadata": [result_query[i].metadata for i in range(len(result_query))],
         }
     )
 
