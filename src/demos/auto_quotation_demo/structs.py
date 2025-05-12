@@ -1,4 +1,5 @@
-from typing import Optional, List
+from typing import List, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -26,4 +27,7 @@ class FunctionGroupEST(BaseModel):
 class FunctionListEST(BaseModel):
     function_groups: List[FunctionGroupEST] = Field(
         ..., description="List of Function Groups"
+    )
+    matched_function_reference: List[str] = Field(
+        None, description="Related previous project's function references"
     )
