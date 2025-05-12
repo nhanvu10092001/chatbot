@@ -1,0 +1,27 @@
+Project name is: "Chatbot creation". I need NLP for text understanding and user authentication for login." For the preferred technologies, the user mentions, "I prefer to use FastAPI and React for the frontend." When asked about the image and video creation process, the user says, "I want an AI model that generates images from text descriptions." The user also specifies, "Our target audience is tech professionals and software developers." As for design preferences, the user responds, "I prefer a minimalistic design with intuitive navigation." Regarding the timeline, the user provides, "We need the project completed within 6 months." Finally, when asked about the budget, the user states, "Our budget is around $50,000.
+
+For the project scope and purpose, the user explains, "The chatbot will help tech professionals and software developers by answering questions on tools, frameworks, and best practices, while also gathering project requirements."
+
+Regarding features, the user adds, "The chatbot should handle queries, provide documentation, and integrate with GitHub for task management, in addition to NLP and user authentication."
+
+For user roles, the user states, "There will be admin users who manage permissions, regular users who interact with the chatbot, and guests who can view basic info."
+
+On integration, the user mentions, "The chatbot needs to integrate with GitHub and Slack."
+
+Technical challenges include, "Ensuring the AI model generates relevant images based on text descriptions."
+
+
+Project name is: "requirement_summary". The user requires the system to have functionalities like project tracking, task management, time logging, and real-time collaboration features. For the technologies and frameworks, the user specifies they want to use Django for the backend and Vue.js for the frontend. Regarding user authentication, the user mentions that the system should support role-based access control, with distinct roles for Admin, Manager, and Developer. The user also requests that the system be able to generate reports on various aspects of the projects, such as project progress, tasks completed, and time spent. In terms of integrations, the system should integrate with Slack for task notifications and GitHub to track commits. As for design preferences, the user prefers a modern, clean user interface with support for dark mode. The target audience for the system is software development teams, project managers, and company executives. When asked about the timeline, the user specifies that they need the system to be completed within 4 months. Finally, the user states that the budget for the project is around $40,000.
+
+## SIMILARITY TEST
+For the Project Management System project. The system will include System Admin, End Users, and Managers as user roles, with functionalities such as user management, task tracking, login/logout processes, and notifications.
+
+The System Admin role will include features like logging in and out, viewing the admin dashboard with statistics about users and products, and managing users and categories. The End Users will have the ability to register, log in, set up their profiles, and manage their passwords. Managers will be responsible for overseeing tasks and generating reports on project progress.
+
+The system will also integrate features like payment gateway integration (Stripe, PayPal), sending email notifications, and security settings such as CAPTCHA and password recovery.
+
+Please generate a detailed function group for the [function_type] component based on the above requirements. The output should include the function group name, description, sub-functions (if applicable), and the estimated UI and API development efforts (in hours). Also, include a reference to which function from the previous project the current estimation is based on. For example, if the User Registration functionality is being generated, it should reference the "User Registration" from the previous project, including the estimated effort and sub-functions.
+
+Use the previous project’s metadata for reference and explain which feature or function from that project is being referenced for the current estimation.
+
+The Project Management System aims to streamline project tracking, task management, and communication across different roles. It will feature user management, task tracking, login/logout processes, and email notifications, with additional capabilities for reporting, analytics, and collaboration tools. The system will use Django for the backend, React for the frontend, and PostgreSQL for the database. User roles include System Admin with full control, Managers with task oversight, and End Users for task management. The project is expected to be completed in 4 months with a budget of $40,000, including payment gateway integration, email notifications, and possible integrations with Slack and GitHub. Anticipated challenges include scalability, security, and integrating third-party services smoothly.

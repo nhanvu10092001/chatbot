@@ -1,12 +1,13 @@
 import os
+
+from agents import build_chat_agent
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.concurrency import asynccontextmanager
 from fastapi.responses import FileResponse, StreamingResponse
+from langchain_core.runnables.config import RunnableConfig
+from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAI
 from pydantic import BaseModel, Field
-from langchain_core.runnables.config import RunnableConfig
-from agents import build_chat_agent
-from langgraph.graph.state import CompiledStateGraph
 
 agents: dict[str, CompiledStateGraph] = {}
 
@@ -20,7 +21,7 @@ async def lifespan(app: FastAPI):
 
 
 # FastAPI app setup
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, debug = True)
 
 
 class ChatRequest(BaseModel):

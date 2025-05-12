@@ -1,6 +1,7 @@
+import uuid
+
 import gradio as gr
 import requests
-import uuid
 
 
 def chat_interface(messages, history, session_id):
@@ -11,7 +12,7 @@ def chat_interface(messages, history, session_id):
     bot_reply = ""
 
     with requests.post(
-        "http://:8001/chat_with_agent",
+        "http://127.0.0.1:8001/chat_with_agent",
         json={"message": user_input, "session_id": session_id},
         stream=True,
     ) as response:
@@ -32,4 +33,4 @@ if __name__ == "__main__":
             type="messages",
         )
 
-    demo.launch(server_name="")
+    demo.launch(server_name="0.0.0.0")
