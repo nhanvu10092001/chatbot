@@ -1,5 +1,6 @@
-from motor.motor_asyncio import AsyncIOMotorClient
-from const import MONGO_URL, IMG_API_DB_NAME
+import os
 
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_DB_NAME]  # Database name
+from motor.motor_asyncio import AsyncIOMotorClient
+
+client = AsyncIOMotorClient(os.getenv('MONGO_URL'))
+db = client[os.getenv('IMG_API_DB_NAME')]  # Database name

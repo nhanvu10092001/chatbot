@@ -16,6 +16,3 @@ class FunctionListEST(BaseModel):
     function_groups: List[FunctionGroupEST] = []  # List of Function Groups
     
     
-class Query(BaseModel):
-    query: str  # The query string
-    k: int = 1 # The number of top results to return

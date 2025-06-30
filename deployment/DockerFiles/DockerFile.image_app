@@ -30,7 +30,7 @@ COPY --from=builder /mq_packages/dist/message_queue_library-*.whl /
 RUN ls / && pip3 install /*.whl
 # Copy the rest of the application code
 ADD ./image_app/requirements.txt /requirements.txt
-RUN pip3 install -r /requirements.txt && rm /requirements.txt
+# RUN pip3 install -r /requirements.txt && rm /requirements.txt
 ADD ./image_app /image_app
 
 WORKDIR /image_app

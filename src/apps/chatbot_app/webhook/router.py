@@ -1,7 +1,9 @@
-from datetime import datetime
 import json
+import os
+from datetime import datetime
+
 from fastapi import APIRouter, HTTPException
-from const import RESULT_EXPIRY_TIME
+
 from misc.redis import redis_client
 
 router = APIRouter(tags=["WEBHOOK"])
@@ -33,7 +35,9 @@ async def webhook(data: dict):
 
     # Store result in Redis
     redis_client.set(
-        request_id, json.dumps(result_with_timestamp), ex=RESULT_EXPIRY_TIME
+        request_id, json.dumps(result_with_timestamp), ex=os.getenv("RESULT_EXPIRY_TIME")
     )  # Store for 10 minutes
 
+    print("SUCCESSFUL SEND TO THE WEB HOOK")
+    
     return {"status": "success", "request_id": request_id}

@@ -1,18 +1,18 @@
 import json
 from dotenv import load_dotenv
-load_dotenv("elastic_search_strore/.env")
+load_dotenv()
 import os
 import uuid
 from typing import List
-from ..models.structure import  Query
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from structure import  Query
+from fastapi import FastAPI, File, UploadFile
+from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
-from .api_utils import *
-from ..auto_data_extraction import est_reconstruct_fnc
+from api_utils import *
 
-app = FastAPI()
+
+app = FastAPI( debug=True)
 elastic_vector = elastic_vector_store()
 
 
@@ -45,7 +45,7 @@ async def database_extractor(
     return {"message": "Extraction complete", "result": result}
 
 
-@app.get("/elastic_database_embedding", response_model=dict)
+@app.post("/elastic_database_embedding", response_model=dict)
 async def elastic_database_embedding(
     data_file: UploadFile = File(...), context_files: List[UploadFile] = File(...)
 ):
@@ -76,13 +76,13 @@ async def elastic_database_embedding(
     )
 
     store_id = str(uuid4())
-    elastic_vector.add_documents(documents=[document], ids=store_id)
+    elastic_vector.add_documents(documents=[document], ids=[store_id])
 
     return {"message": "Extraction complete", "document_id": store_id}
 
 
-@app.get("/elastic_query")
-async def elastic_retrieve_embedding(query: Query):
+@app.get("/elastic_query", deprecated=True)
+async def elastic_retrieve_embedding(query: Query ):
     """
     This Python function retrieves an embedding from an Elasticsearch index based on context files,
     processes the data, performs a similarity search, reconstructs an Excel file, and returns the
@@ -111,3 +111,8 @@ async def elastic_retrieve_embedding(query: Query):
 @app.get("/")
 async def read_root():
     return {"message": "Welcome to FastAPI!"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("api:app", host=os.getenv("FASTAPI_HOST"), port=int(os.getenv("FASTAPI_PORT")), reload=True)

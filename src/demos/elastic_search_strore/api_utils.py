@@ -7,7 +7,7 @@ from langchain_core.documents import Document
 from langchain_elasticsearch import ElasticsearchStore
 from langchain_openai import OpenAIEmbeddings
 
-from ..auto_data_extraction import (
+from auto_data_extraction import (
     AutoDataExtraction,
 )
 
