@@ -31,3 +31,15 @@ class FunctionListEST(BaseModel):
     matched_function_reference: List[str] = Field(
         None, description="Related previous project's function references"
     )
+
+class WeatherResponse(BaseModel):
+    city: str = Field(..., description="City name")
+    condition: str = Field(..., description="Weather condition")
+    temperature: float = Field(..., description="Temperature in Celsius")
+    humidity: float = Field(..., description="Humidity percentage")
+    feels_like: str = Field(..., description="Feels like temperature in Celsius")
+    
+class DateTimeResponse(BaseModel):
+    current_time: str = Field(..., description="Current time in HH:MM format")
+    current_date: str = Field(..., description="Current date in YYYY-MM-DD format")
+    timezone: str = Field(..., description="Timezone of the current date and time")

@@ -1,7 +1,4 @@
 import sys
-
-sys.path.insert(0, "./consumers/auto_quotation_consumers")
-
 import json
 import os
 import re
@@ -12,7 +9,7 @@ from typing import Any, Dict, Literal, Optional, Union
 import dotenv
 import numpy as np
 import openpyxl
-from .datastructure import FinalDataExtracted, Function, FunctionGroup, SubFunction
+from datastructure import FinalDataExtracted, Function, FunctionGroup, SubFunction
 from langchain_community.document_loaders.image import UnstructuredImageLoader
 from llama_index.core.schema import ImageDocument
 from llama_index.multi_modal_llms.openai import OpenAIMultiModal

@@ -1,38 +1,36 @@
 from dotenv import load_dotenv
 
 load_dotenv()
-from models.auto_quotation import AutoQuotation
-from models.elastic_search import ELCSearch
-import os
-from openai import OpenAI
-from mq import AbstractConsumer
-from kafka import KafkaConsumer
-import boto3
-from PIL import Image
-from io import BytesIO
 import json
-from pymongo import MongoClient
-from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import traceback
+from io import BytesIO
 
+import boto3
+import requests
 from const import (
-    BOOTSTRAP_SERVERS,
     AUTO_QUOTATION_CONSUMER_QUEUE,
-    FS_ACCESS_KEY,
-    FS_ENDPOINT,
-    FS_SECRET_KEY,
-    FS_BUCKET,
-    MONGO_URL,
-    OPENAI_API_KEY,
+    BOOTSTRAP_SERVERS,
     CHATBOT_DB_NAME,
     ELASTICSEARCH_HOST,
     ELASTICSEARCH_INDEX,
-    ELASTICSEARCH_USERNAME,
     ELASTICSEARCH_PASSWORD,
+    ELASTICSEARCH_USERNAME,
+    FS_ACCESS_KEY,
+    FS_BUCKET,
+    FS_ENDPOINT,
+    FS_SECRET_KEY,
+    MONGO_URL,
     OPENAI_API_KEY,
 )
-import traceback
-import requests
-
+from kafka import KafkaConsumer
+from models.auto_quotation import AutoQuotation
+from models.elastic_search import ELCSearch
+from motor.motor_asyncio import AsyncIOMotorClient
+from mq import AbstractConsumer
+from openai import OpenAI
+from PIL import Image
+from pymongo import MongoClient
 
 s3_client = boto3.client(
     "s3",

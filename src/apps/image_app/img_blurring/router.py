@@ -1,24 +1,23 @@
 import asyncio
-from datetime import datetime
-from io import BytesIO
 import json
 import time
+from datetime import datetime
+from io import BytesIO
 from uuid import uuid4
-from fastapi import BackgroundTasks
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
-from .api_models import ImageBlurInput
-from misc import redis_client
-from misc import db
-from misc import s3_client
-from misc import mq_factory
-from ._utils import get_redis_result
+
 from const import (
     BLURRING_CONSUMER_QUEUE,
-    FS_BUCKET,
     FASTAPI_BLUR_WEBHOOK_URL,
+    FS_BUCKET,
     IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from misc import db, mq_factory, redis_client, s3_client
+
+from ._utils import get_redis_result
+from .api_models import ImageBlurInput
 
 router = APIRouter(prefix="/img_blur", tags=["BLURRING"])
 # Constants
