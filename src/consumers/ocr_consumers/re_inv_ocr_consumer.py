@@ -2,34 +2,29 @@ import pandas as pd
 import traceback
 from mq import AbstractConsumer
 from kafka import KafkaConsumer
-import boto3
 from io import BytesIO
 import json
 from ultralytics import YOLO
-from motor.motor_asyncio import AsyncIOMotorClient
 from azure.ai.formrecognizer import DocumentAnalysisClient
 from azure.core.credentials import AzureKeyCredential
 import torch
 import httpx
 from const import (
-    MONGO_URL,
     BOOTSTRAP_SERVERS,
     RE_INV_OCR_CONSUMER_QUEUE,
-    IMG_API_DB_NAME,
     DI_KEY,
     DI_ENDPOINT,
     JP_DRIVER_LICENSE_ENDPOINT,
     JP_DRIVER_LICENSE_KEY,
-    FS_ENDPOINT,
-    FS_ACCESS_KEY,
-    FS_SECRET_KEY,
     FS_BUCKET,
-    MODEL_LINK,
+    YOLO_MODEL,
     DEVICE,
     MAPPING_FILE,
     IMG_API_DB_UPLOAD_COLLECTION_NAME,
 )
 
+from logs import logger
+from misc import s3_client, mongo_db
 if MAPPING_FILE:
     try:
         MAPPING_INVOICE = pd.read_excel(MAPPING_FILE, header=0, sheet_name="Invoice")
@@ -46,10 +41,10 @@ else:
     MAPPING_RECEIPT = pd.DataFrame()
 if DEVICE == "cuda" and torch.cuda.is_available():
     torch.cuda.set_device(0)
-    MODEL = YOLO(MODEL_LINK)
+    MODEL = YOLO(YOLO_MODEL)
     MODEL.to(device=DEVICE)
 else:
-    MODEL = YOLO(MODEL_LINK)
+    MODEL = YOLO(YOLO_MODEL)
 
 
 DI_CLIENT = DocumentAnalysisClient(
@@ -66,18 +61,7 @@ from ocr_utils.api_utils import (
     make_ocr_url,
 )
 
-# MongoDB configuration
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[IMG_API_DB_NAME]  # Database name
 
-s3_client = boto3.client(
-    "s3",
-    endpoint_url=f"http://{FS_ENDPOINT}",
-    aws_access_key_id=FS_ACCESS_KEY,
-    aws_secret_access_key=FS_SECRET_KEY,
-    config=boto3.session.Config(signature_version="s3v4"),
-    # region_name="us-east-1"
-)
 
 
 # Kafka consumer configuration
@@ -116,9 +100,10 @@ class REINVOCRConsumer(AbstractConsumer):
         image_id = data.get("image_id")
         image_url = data.get("image_url")  # Check for image_url in the incoming message
         language = data["language"]
-
+        
         # Check if the image source is a URL or an ID
         if image_url:
+            logger.info(f"Processing image from URL: {image_url}")
             with httpx.Client() as client:
                 response = client.get(image_url)
                 response.raise_for_status()  # Raise an error for bad responses
@@ -171,24 +156,9 @@ class REINVOCRConsumer(AbstractConsumer):
                 "description": "OCR result JSON file",
             }
 
-            # Upload the processed JSON to MinIO (S3)
-            s3_client.upload_fileobj(
-                ocr_json_stream,
-                FS_BUCKET,
-                processed_ocr_path,
-                ExtraArgs={"Metadata": ocr_metadata},
-            )
-            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].insert_one(
-                {
-                    "image_id": image_id,
-                    "ocr_result": {
-                        "re_inv_ocr_path": processed_ocr_path,  # Path of the uploaded OCR JSON file
-                        "re_inv_ocr_status": "processed",  # Set the status to pending for new entries
-                    },
-                }
-            )
 
         elif image_id:
+            logger.info(f"Processing image with ID: {image_id}")
             # Image processing for image_id (existing logic)
             s3_path = data["s3_path"]
 
@@ -240,23 +210,31 @@ class REINVOCRConsumer(AbstractConsumer):
             }
 
             # Upload the processed JSON to MinIO (S3)
-            s3_client.upload_fileobj(
-                ocr_json_stream,
-                FS_BUCKET,
-                processed_ocr_path,
-                ExtraArgs={"Metadata": ocr_metadata},
-            )
-            db[IMG_API_DB_UPLOAD_COLLECTION_NAME].update_one(
-                {"image_id": image_id},  # Find the document with this image_id
-                {
-                    "$set": {
-                        "ocr_result": {
-                            "re_inv_ocr_path": processed_ocr_path,  # Path of the uploaded OCR JSON file
-                            "re_inv_ocr_status": "processed",  # Set the status to "processed"
-                        }
+        s3_client.upload_fileobj(
+            ocr_json_stream,
+            FS_BUCKET,
+            processed_ocr_path,
+            ExtraArgs={"Metadata": ocr_metadata},
+        )
+        logger.info(f"Processed OCR result uploaded to MinIO: {processed_ocr_path}")
+
+        
+        # Update the MongoDB document with the OCR result path and status
+        mongo_db[IMG_API_DB_UPLOAD_COLLECTION_NAME].update_one(
+            {"image_id": image_id},  # Find the document with this image_id
+            {
+                "$set": {
+                    "ocr_result": {
+                        "re_inv_ocr_path": processed_ocr_path,  # Path of the uploaded OCR JSON file
+                        "re_inv_ocr_status": "processed",  # Set the status to "processed"
                     }
-                },
-            )
+                }
+            },
+            upsert=True,
+        )
+        logger.info(
+            f"Updated image {image_id} with OCR result path and status in MongoDB"
+        )
 
 
 # Function to download image from MinIO
@@ -291,4 +269,5 @@ def download_image_from_s3(s3_path):
 
 if __name__ == "__main__":
     consumer = REINVOCRConsumer(BOOTSTRAP_SERVERS, RE_INV_OCR_CONSUMER_QUEUE)
+    logger.info("Consumer starting...")
     consumer.start()

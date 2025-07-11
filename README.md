@@ -12,7 +12,7 @@
 - Run minio + mongodb + kafka
 
     ```bash
-    docker-compose -f docker-compose.network.yaml -f docker-compose.redis.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.image_api.yaml up --scale image_api=0
+    docker compose -f docker-compose.network.yaml -f docker-compose.redis.yaml -f docker-compose.kafka.yaml -f docker-compose.mongodb.yaml -f docker-compose.minio.yaml -f docker-compose.elastic.yaml -f docker-compose.postgres.yaml -f docker-compose.traefik.yaml up 
     ```
 
 - Run traefik [NOT DONE YET - DO NOT RUN IT]

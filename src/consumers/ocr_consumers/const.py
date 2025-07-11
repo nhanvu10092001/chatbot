@@ -1,5 +1,6 @@
 import os
-
+from dotenv import load_dotenv
+load_dotenv()
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
 BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
 UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
@@ -22,7 +23,7 @@ DI_KEY = os.getenv("DI_KEY")
 DI_ENDPOINT = os.getenv("DI_ENDPOINT")
 JP_DRIVER_LICENSE_ENDPOINT = os.getenv("JP_DRIVER_LICENSE_ENDPOINT")
 JP_DRIVER_LICENSE_KEY = os.getenv("JP_DRIVER_LICENSE_KEY")
-MODEL_LINK = os.getenv("YOLO_MODEL")
+YOLO_MODEL = os.getenv("YOLO_MODEL")
 DEVICE = os.getenv("DEVICE")
 MAPPING_FILE = os.getenv("MAPPING_FILE")
 JP_DRIVER_LICENSE_MODEL_ID = os.getenv(

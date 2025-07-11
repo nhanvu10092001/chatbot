@@ -18,7 +18,7 @@ from misc import db, mq_factory, redis_client, s3_client
 
 from ._utils import get_redis_result
 from .api_models import ImageBlurInput
-
+from logs import logger
 router = APIRouter(prefix="/img_blur", tags=["BLURRING"])
 # Constants
 producer = mq_factory.create_producer(queue_name=BLURRING_CONSUMER_QUEUE)
@@ -47,6 +47,7 @@ async def send_image_for_processing(
     image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
         {"image_id": img_blur_inp.image_id}
     )
+    logger.info("Blurring Image ID: %s", img_blur_inp.image_id)
     # Generate a unique request ID from image ID and time
     request_id = f"{str(uuid4())}-{time.time()}"
     image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
@@ -70,9 +71,11 @@ async def send_image_for_processing(
         payload["webhook"] = FASTAPI_BLUR_WEBHOOK_URL
     producer.send(value=payload)
 
+    logger.info("Image was sent for processing")
     if img_blur_inp.syn:
         # Wait for the result for up to 60 seconds
         for _ in range(60):
+            logger.info(f"Waiting for response from Redis with request_id: {request_id}")
             res = await get_redis_result(request_id)
             if res:
                 return res
