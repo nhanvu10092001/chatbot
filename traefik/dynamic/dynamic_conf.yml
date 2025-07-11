@@ -1,0 +1,45 @@
+http:
+  middlewares:
+    redirect-to-http:
+      redirectScheme:
+        scheme: http  # Redirect to HTTP
+        permanent: true  # Use a permanent redirect (301)
+  
+    dashboard-auth:
+      basicAuth:
+        users:
+          - "admin:$2y$05$hXPbjFXXTBKBuON0jPgsuuYBZ4CmvYGugzt.dmPN0s0BBlsUHPjkm" # admin:admin
+          
+  routers:
+    https-to-http-router:
+      entryPoints:
+        - websecure   # Listen on HTTPS entry point (port 443)
+      rule: "Host(`localhost`)"   # This rule applies to requests coming to 'localhost'
+      middlewares:
+        - redirect-to-http    # Apply the middleware that redirects to HTTP
+      service: noop-service  # Use a dummy service (we only care about the redirect)
+      
+
+    whoami-router:
+      rule: "Host(`localhost`) && Path(`/whoami`)"  # Define the route for the whoami service
+      entryPoints:
+        - web  # Only listen on HTTP (port 80)
+      service: whoami-service
+    
+    dashboard-router: 
+      rule: "PathPrefix(`/dashboard`) || PathPrefix(`/api`)"
+      service: api@internal
+      entryPoints:
+        - dashboard-entry
+      middlewares:
+        - dashboard-auth   # Apply basic auth middleware 
+
+  services:
+    whoami-service:
+      loadBalancer:
+        servers:
+          - url: "http://whoami:80"   # whoami service running on port 80
+
+    noop-service:
+      loadBalancer:
+        servers: []   # A dummy service for the redirection router

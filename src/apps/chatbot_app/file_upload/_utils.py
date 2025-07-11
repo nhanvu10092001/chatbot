@@ -1,10 +1,10 @@
-from io import BytesIO
 import json
+import os
+from io import BytesIO
 
 from fastapi.responses import StreamingResponse
-from misc.redis import redis_client
 from misc.file_storage import s3_client
-from const import FS_BUCKET
+from misc.redis import redis_client
 
 
 async def get_redis_result(request_id):
@@ -15,7 +15,7 @@ async def get_redis_result(request_id):
             img_path = result.get("quotation_s3_path", None)
             # Download the processed image from MinIO
             image_stream = BytesIO()
-            s3_client.download_fileobj(FS_BUCKET, img_path, image_stream)
+            s3_client.download_fileobj(os.getenv("FS_BUCKET"), img_path, image_stream)
             image_stream.seek(0)
 
             # Stream the processed image back to the user

@@ -3,10 +3,10 @@ import os
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
-
 from misc.redis import redis_client
-
-router = APIRouter(tags=["WEBHOOK"])
+from logging import getLogger
+logger = getLogger(__name__)
+router = APIRouter(prefix="/chatbot_app", tags=["WEBHOOK"])
 @router.post("/webhook")
 async def webhook(data: dict):
     """
@@ -23,7 +23,7 @@ async def webhook(data: dict):
     """
     request_id = data.get("request_id")
     result = data.get("result")
-
+    
     if not request_id or not result:
         raise HTTPException(status_code=400, detail="Invalid data received")
 
@@ -38,6 +38,5 @@ async def webhook(data: dict):
         request_id, json.dumps(result_with_timestamp), ex=os.getenv("RESULT_EXPIRY_TIME")
     )  # Store for 10 minutes
 
-    print("SUCCESSFUL SEND TO THE WEB HOOK")
-    
+    logger.info("Stored result in Redis: %s", request_id)
     return {"status": "success", "request_id": request_id}

@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
 from img_upload.router import router as upload_router
@@ -23,3 +24,9 @@ app.include_router(webhook_router)
 @app.get("/healthcheck/")
 async def healthcheck():
     return {"status": "Server is running"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=8000)

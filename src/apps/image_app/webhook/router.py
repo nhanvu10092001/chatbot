@@ -1,10 +1,14 @@
+import json
+import os
+from datetime import datetime
+from fastapi import APIRouter, HTTPException
+from misc.redis import redis_client
 from datetime import datetime
 import json
-from fastapi import APIRouter, HTTPException
 from const import RESULT_EXPIRY_TIME
-from misc.redis import redis_client
 
-router = APIRouter(tags=["WEBHOOK"])
+
+router = APIRouter(prefix = "/image_app", tags=["WEBHOOK"])
 @router.post("/webhook")
 async def webhook(data: dict):
     """

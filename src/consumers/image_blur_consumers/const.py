@@ -1,5 +1,6 @@
 import os
-
+from dotenv import load_dotenv
+load_dotenv()
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
 BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
 UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")

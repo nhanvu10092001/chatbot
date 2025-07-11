@@ -1,47 +1,18 @@
-from dotenv import load_dotenv
-
-load_dotenv()
 import json
 import os
 import traceback
-from io import BytesIO
-
-import boto3
 import requests
-from const import (
-    AUTO_QUOTATION_CONSUMER_QUEUE,
-    BOOTSTRAP_SERVERS,
-    CHATBOT_DB_NAME,
-    ELASTICSEARCH_HOST,
-    ELASTICSEARCH_INDEX,
-    ELASTICSEARCH_PASSWORD,
-    ELASTICSEARCH_USERNAME,
-    FS_ACCESS_KEY,
-    FS_BUCKET,
-    FS_ENDPOINT,
-    FS_SECRET_KEY,
-    MONGO_URL,
-    OPENAI_API_KEY,
-)
-from kafka import KafkaConsumer
-from models.auto_quotation import AutoQuotation
-from models.elastic_search import ELCSearch
-from motor.motor_asyncio import AsyncIOMotorClient
-from mq import AbstractConsumer
-from openai import OpenAI
-from PIL import Image
-from pymongo import MongoClient
+from dotenv import load_dotenv
 
-s3_client = boto3.client(
-    "s3",
-    endpoint_url=f"http://{FS_ENDPOINT}",
-    aws_access_key_id=FS_ACCESS_KEY,
-    aws_secret_access_key=FS_SECRET_KEY,
-    config=boto3.session.Config(signature_version="s3v4"),
-    # region_name="us-east-1"
-)
-client = MongoClient(MONGO_URL)
-# db = client[CHATBOT_DB_NAME]
+load_dotenv()
+from kafka import KafkaConsumer
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.postgres.shallow import AsyncShallowPostgresSaver
+from langgraph.prebuilt import create_react_agent
+from mq import AbstractConsumer
+from const import BOOTSTRAP_SERVERS, AUTO_QUOTATION_CONSUMER_QUEUE, MCP_SEVER_URL, DATA_BASE_URL
+from logs import logger
 
 
 class AutoQuotationConsumer(AbstractConsumer):
@@ -55,63 +26,105 @@ class AutoQuotationConsumer(AbstractConsumer):
             auto_offset_reset="earliest",
             group_id="my-consumer-group",
         )
-        
-        self._auto_quotation = AutoQuotation(openai_api_key=OPENAI_API_KEY)
-        self._search_engine = ELCSearch(
-            port=ELASTICSEARCH_HOST,
-            auth=(ELASTICSEARCH_USERNAME, ELASTICSEARCH_PASSWORD),
-            embedding_api_key = OPENAI_API_KEY
+
+    async def start(self, **kwargs):
+        """
+        Starts the consumer and processes messages from the Kafka topic.
+
+        Args:
+            **kwargs: Additional keyword arguments to be passed to the process method.
+
+        Returns:
+            None
+
+        Raises:
+            Exception: If an error occurs during processing.
+
+        Notes:
+            This method is abstract and must be implemented by subclasses.
+
+        """
+        try:
+            for message in self.consumer:
+                try:
+                    print("Receive a message from Kafka:", message)
+                    await self._process(message, **kwargs)
+                    print("Done processing message")
+                except Exception as e:
+                    print(f"Consumer error: {traceback.format_exc()}")
+                finally:
+                    self.consumer.commit()
+        finally:
+            self.consumer.close()
+
+    @classmethod
+    async def create(cls, bootstrap_servers, queue_name):
+        self = cls(bootstrap_servers, queue_name)
+        await self.init_consumer()
+        return self
+
+    async def init_consumer(self):
+        client = MultiServerMCPClient(
+            {
+                "create_estimation_file": {
+                    "url": MCP_SEVER_URL,
+                    "transport": "sse",
+                }
+            }
+        )
+        logger.info(f"Connected to MCP server at {MCP_SEVER_URL}")
+        tools = await client.get_tools()
+        logger.info(f"Got tools from MCP server: {tools}")
+        llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+        self.checkpointer = AsyncShallowPostgresSaver.from_conn_string(
+            DATA_BASE_URL
+        )
+        self.memory = await self.checkpointer.__aenter__()
+        await self.memory.setup()
+
+        self.agent = create_react_agent(
+            model=llm,
+            tools=tools,
+            prompt="""Your name is BobyBeull. You work for an IT company, where your main role is Assistance Engineer.
+            Your task is answering questions and providing information about the company's services, products, and policies. You are also responsible for creating estimation files based on user requests.
+            You will receive a request to create an estimation file. The request will contain the necessary information to generate the file, such as the type of service, product details, and any specific requirements from the user. Your job is to process this request and create an estimation file in Excel format. After creating the file, provide the URL to the user and instruct them to access it via the /get_estimation_file API: :8001/get_estimation_file?url=<url>.""",
+            checkpointer=self.memory,
         )
 
-    def _process(self, message, **kwargs):
-
+    async def _process(self, message, **kwargs):
         data = json.loads(message.value.decode("utf-8"))
-        # user_id = data["user_id"]
-        query = data["query"]
+        webhook = data.get("webhook_url", None)
+        input_message = data["message"]
+        config = data["config"]
         request_id = data["request_id"]
-        processed_s3_path = data["processed_s3_path"]
-        webhook = data.get("webhook", None)
 
-        
-        search_result = self._search_engine.process(query)
+        try:
+            # Get LLM result
+            llm_response = await self.agent.ainvoke(
+                input={"messages": input_message}, config=config
+            )
 
-        response = self._auto_quotation.process(
-            query, search_result=search_result, **kwargs
-        )
-
-        processed_auto_quotation = {
-            "query": query,
-            "response": response,
-        }
-
-        quotation_json_stream = BytesIO(
-            json.dumps(processed_auto_quotation, indent=4).encode("utf-8")
-        )
-        quotation_json_stream.seek(0)
-
-        metadata = {
-            "Content-Type": "json",
-            "description": "The response for auto create quotation",
-        }
-        s3_client.upload_fileobj(
-            quotation_json_stream,
-            FS_BUCKET,
-            processed_s3_path,
-            ExtraArgs={"Metadata": metadata},
-        )
-
-        if webhook is not None:
-            print("Sending webhook")
             response = requests.post(
                 webhook,
                 json={
                     "request_id": request_id,
-                    "result": {"quotation_s3_path": processed_s3_path},
+                    "result": llm_response["messages"][-1].content,
                 },
             )
-            print(f"Send done: {response}")
+            logger.info(f"Sent response to webhook with ID: {request_id}")
+        except Exception as e:
+            logger.error(f"Error processing message: {e}")
+
+
+async def main():
+    logger.info("Consumer starting...")
+    consumer = await AutoQuotationConsumer.create(
+        BOOTSTRAP_SERVERS, AUTO_QUOTATION_CONSUMER_QUEUE
+    )
+    await consumer.start()
 
 
 if __name__ == "__main__":
-    consumer = AutoQuotationConsumer(BOOTSTRAP_SERVERS, AUTO_QUOTATION_CONSUMER_QUEUE)
-    consumer.start()
+    import asyncio
+
+    asyncio.run(main())
