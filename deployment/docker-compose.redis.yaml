@@ -14,4 +14,3 @@ volumes:
 
 networks:
   my_shared_network:
-    driver: bridge  # Optional, default is bridge

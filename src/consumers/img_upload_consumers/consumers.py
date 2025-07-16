@@ -1,7 +1,5 @@
-import os
 from kafka import KafkaConsumer
 import json
-from motor.motor_asyncio import AsyncIOMotorClient
 from mq import AbstractConsumer
 from const import (
     BOOTSTRAP_SERVERS,

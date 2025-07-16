@@ -1,0 +1,14 @@
+services:
+  mcp_sever:
+    image: mcp_sever:latest
+    container_name: mcp_sever
+    build:
+      context: ../../
+      dockerfile: src/mcp_sever/DockerFile
+    env_file: mcp_sever.env
+    networks:
+      - my_shared_network
+    # network_mode: host
+networks:
+  my_shared_network:
+    external: true

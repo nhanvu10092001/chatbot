@@ -2,7 +2,8 @@ import json
 from typing import Annotated
 
 import openpyxl
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
+# load_dotenv()
 from langchain.tools import BaseTool
 from langchain_core.messages import SystemMessage
 from langchain_core.tools import tool
@@ -17,7 +18,7 @@ from structs import FunctionListEST
 from typing_extensions import TypedDict
 from utils import flatten_quotation_response
 
-load_dotenv("./.env")
+
 
 @tool
 def multiply(a: int, b: int) -> int:

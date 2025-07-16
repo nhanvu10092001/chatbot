@@ -1,6 +1,6 @@
 import os
-from dotenv import load_dotenv
-load_dotenv()
+# from dotenv import load_dotenv
+# load_dotenv()
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
 UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
 BLURRING_CONSUMER_QUEUE = os.getenv("BLURRING_CONSUMER_QUEUE")
@@ -24,3 +24,5 @@ IMG_API_DB_UPLOAD_COLLECTION_NAME = os.getenv("IMG_API_DB_UPLOAD_COLLECTION_NAME
 # webhook
 FASTAPI_BLUR_WEBHOOK_URL = os.getenv("FASTAPI_BLUR_WEBHOOK_URL")
 RESULT_EXPIRY_TIME = os.getenv("RESULT_EXPIRY_TIME", 600)
+
+

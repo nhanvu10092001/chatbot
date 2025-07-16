@@ -1,0 +1,14 @@
+services:
+  ri_ocr_consumer:
+    image: ri_ocr_consumer:latest
+    container_name: ri_ocr_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/ocr_consumers/RI.DockerFile
+    env_file: env/ri_ocr_consumer.env
+    networks:
+      - my_shared_network
+    # network_mode: host
+networks:
+  my_shared_network:
+    external: true

@@ -2,16 +2,21 @@ import json
 import os
 import traceback
 import requests
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
 
-load_dotenv()
+# load_dotenv()
 from kafka import KafkaConsumer
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres.shallow import AsyncShallowPostgresSaver
 from langgraph.prebuilt import create_react_agent
 from mq import AbstractConsumer
-from const import BOOTSTRAP_SERVERS, AUTO_QUOTATION_CONSUMER_QUEUE, MCP_SEVER_URL, DATA_BASE_URL
+from const import (
+    BOOTSTRAP_SERVERS,
+    AUTO_QUOTATION_CONSUMER_QUEUE,
+    MCP_SEVER_URL,
+    DATA_BASE_URL,
+)
 from logs import logger
 
 
@@ -76,9 +81,7 @@ class AutoQuotationConsumer(AbstractConsumer):
         tools = await client.get_tools()
         logger.info(f"Got tools from MCP server: {tools}")
         llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
-        self.checkpointer = AsyncShallowPostgresSaver.from_conn_string(
-            DATA_BASE_URL
-        )
+        self.checkpointer = AsyncShallowPostgresSaver.from_conn_string(DATA_BASE_URL)
         self.memory = await self.checkpointer.__aenter__()
         await self.memory.setup()
 
@@ -97,13 +100,14 @@ class AutoQuotationConsumer(AbstractConsumer):
         input_message = data["message"]
         config = data["config"]
         request_id = data["request_id"]
-
+        logger.info(f"Config {config} Received message with request_id: {request_id}")
         try:
             # Get LLM result
+            logger.info(f"Input message: {input_message}")
             llm_response = await self.agent.ainvoke(
                 input={"messages": input_message}, config=config
             )
-
+            logger.info(f"LLM response: {llm_response}")
             response = requests.post(
                 webhook,
                 json={

@@ -71,48 +71,18 @@ python-multipart==0.0.12
 redis==6.2.0
 requests==2.32.3
 s3transfer==0.10.3
-scikit-learn==1.6.1
+# scikit-learn==1.6.1
 scipy==1.15.2
 starlette==0.39.2
-tenacity==9.0.0
-tiktoken==0.9.0
-torch==2.4.1
-transformers==4.50.3
+# tenacity==9.0.0
+# tiktoken==0.9.0
+# torch==2.4.1
+# transformers==4.50.3
 typing_extensions==4.12.2
 uvicorn==0.31.1
 watchfiles==1.0.4
 websockets==15.0.1
-langchain==0.3.22
-langchain-chroma==0.2.2
-langchain-community==0.3.20
-langchain-core==0.3.49
-langchain-elasticsearch==0.3.2
-langchain-google-community==2.0.7
-langchain-mcp-adapters==0.1.0
-langchain-openai==0.3.8
-langchain-tavily==0.2.1
-langchain-text-splitters==0.3.7
-langgraph==0.3.21
-langgraph-checkpoint==2.0.23
-langgraph-checkpoint-postgres==2.0.21
-langgraph-prebuilt==0.1.7
-langgraph-sdk==0.1.60
-langsmith==0.3.21
-llama-cloud==0.1.17
-llama-cloud-services==0.6.9
-llama-index==0.12.29
-llama-index-agent-openai==0.4.6
-llama-index-cli==0.4.1
-llama-index-core==0.12.29
-llama-index-embeddings-openai==0.3.1
-llama-index-indices-managed-llama-cloud==0.6.11
-llama-index-llms-openai==0.3.30
-llama-index-multi-modal-llms-openai==0.4.3
-llama-index-program-openai==0.3.1
-llama-index-question-gen-openai==0.3.0
-llama-index-readers-file==0.4.7
-llama-index-readers-llama-parse==0.4.0
-llama-parse==0.6.4.post1
 openpyxl
 pytz
 requests
+langchain_core

@@ -1,3 +1,5 @@
+# from dotenv import load_dotenv
+# load_dotenv()
 import json
 import os
 from io import BytesIO
@@ -8,7 +10,6 @@ import boto3
 import fitz
 import openpyxl
 import requests
-from dotenv import load_dotenv
 from elasticsearch import Elasticsearch
 from kafka import KafkaConsumer
 from langchain_core.documents import Document
@@ -18,21 +19,14 @@ from PIL import Image
 from pptx import Presentation
 from sentence_transformers import SentenceTransformer
 from transformers import pipeline
-
+from misc import s3_client
 from .context_extractor import AutoDataExtraction
 
-load_dotenv()
 
-s3 = boto3.client(
-    "s3",
-    endpoint_url=os.getenv("FS_ENDPOINT"),  # API port, not web UI
-    aws_access_key_id=os.getenv("FS_ACCESS_KEY"),
-    aws_secret_access_key=os.getenv("FS_SECRET_KEY"),
-    region_name="us-east-1",
-)
+
 
 def read_file_from_minio(key: str) -> BytesIO:
-    response = s3.get_object(Bucket = os.getenv("FS_BUCKET"), Key = key)
+    response = s3_client.get_object(Bucket = os.getenv("FS_BUCKET"), Key = key)
     
     return BytesIO(response["Body"].read())
 

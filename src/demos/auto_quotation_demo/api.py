@@ -1,9 +1,9 @@
 import os
 
 import uvicorn
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
 
-load_dotenv()
+# load_dotenv()
 # from langchain_postgres.chat_message_histories import PostgresChatMessageHistory
 # import psycopg
 import asyncio

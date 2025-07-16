@@ -1,0 +1,16 @@
+services:
+  image_app_api:
+    image: imageapp:latest
+    container_name: image_app_api
+    build:
+      context: ../../
+      dockerfile: src/apps/image_app/Dockerfile
+    env_file: env/imageapp.env
+    ports:
+      - 2001:8000
+    networks:
+      - my_shared_network
+      
+networks:
+  my_shared_network:
+    external: true

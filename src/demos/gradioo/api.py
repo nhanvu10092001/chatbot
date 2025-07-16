@@ -2,8 +2,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .langchain_openai_agent import LangChainOpenAIAgent
 import os
-from dotenv import load_dotenv
-load_dotenv("/home/vupcln//consumers/auto_quotation_consumers/.env")
+# from dotenv import load_dotenv
+# load_dotenv()
 app = FastAPI()
 
 # Define a Pydantic model for the input message

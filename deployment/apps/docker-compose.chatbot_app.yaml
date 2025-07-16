@@ -1,0 +1,16 @@
+services:
+  chatbot_app_api:
+    image: chatbot_app:latest
+    container_name: chatbot_app_api
+    build:
+      context: ../../
+      dockerfile: src/apps/chatbot_app/DockerFile
+    env_file: env/chatbotapp.env
+    ports:
+      - 2000:8000
+    networks:
+      - my_shared_network
+      
+networks:
+  my_shared_network:
+    external: true

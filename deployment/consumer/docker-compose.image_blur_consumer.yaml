@@ -1,0 +1,14 @@
+services:
+  image_blur_consumer:
+    image: image_blur_consumer:latest
+    container_name: image_blur_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/image_blur_consumers/DockerFile
+    env_file: env/image_blur_consumer.env
+    networks:
+      - my_shared_network
+    # network_mode: host
+networks:
+  my_shared_network:
+    external: true
