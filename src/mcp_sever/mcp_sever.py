@@ -1,12 +1,9 @@
-from dotenv import load_dotenv
-load_dotenv()
 import io
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from typing import Annotated, Optional
-import boto3
 import openpyxl
 import pytz
 import requests
@@ -17,7 +14,7 @@ from langchain_openai import ChatOpenAI
 from langchain_tavily import TavilySearch
 from mcp.server.fastmcp import FastMCP
 from structs import DateTimeResponse, FunctionGroupEST, WeatherResponse
-from const import FASTAPI_HOST, FASTAPI_PORT, FS_BUCKET, AUTO_QUOTATION_BUCKET_PATH
+from const import FASTAPI_HOST, FASTAPI_PORT, FS_BUCKET, AUTO_QUOTATION_BUCKET_PATH, SAMPLE_EST_FILE_PATH, WEATHER_API_KEY
 from misc import s3_client, elastic_retrieve_embedding
 from logs import logger
 mcp = FastMCP("Auto Create Quotation", version="0.1.0", host="0.0.0.0", port=2211)
@@ -290,7 +287,7 @@ def create_estimation_file(
         rows_to_paste.extend(flatten_quotation_response(fg, level=0))
 
     # Path to the original file
-    original_file_path = os.getenv("SAMPLE_EST_FILE_PATH", "data/est_template.xlsx")
+    original_file_path =SAMPLE_EST_FILE_PATH
 
     # Open the Excel file
     wb = openpyxl.load_workbook(original_file_path)
@@ -380,7 +377,7 @@ def get_weather(city: str) -> WeatherResponse:
     """
     url = "http://api.weatherapi.com/v1/current.json"
     params = {
-        "key": os.getenv("WEATHER_API_KEY"),
+        "key": WEATHER_API_KEY,
         "q": city,
         "lang": "en",  # "vi" for Vietnamese
         "aqi": "no",

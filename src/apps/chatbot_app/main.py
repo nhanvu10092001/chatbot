@@ -1,6 +1,6 @@
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
 
-load_dotenv()
+# load_dotenv()
 import os
 from const import AUTO_QUOTATION_PORT, AUTO_QUOTATION_BUCKET_PATH, FS_BUCKET
 from fastapi import FastAPI, Query
@@ -71,4 +71,4 @@ async def healthcheck():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=AUTO_QUOTATION_PORT)
+    uvicorn.run(app, host="0.0.0.0", port=int(AUTO_QUOTATION_PORT))

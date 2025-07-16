@@ -1,0 +1,14 @@
+services:
+  dl_ocr_consumer:
+    image: dl_ocr_consumer:latest
+    container_name: dl_ocr_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/ocr_consumers/DL.DockerFile
+    env_file: env/dl_ocr_consumer.env
+    networks:
+      - my_shared_network
+    # network_mode: host
+networks:
+  my_shared_network:
+    external: true

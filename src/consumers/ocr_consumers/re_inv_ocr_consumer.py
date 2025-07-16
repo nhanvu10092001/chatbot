@@ -14,8 +14,6 @@ from const import (
     RE_INV_OCR_CONSUMER_QUEUE,
     DI_KEY,
     DI_ENDPOINT,
-    JP_DRIVER_LICENSE_ENDPOINT,
-    JP_DRIVER_LICENSE_KEY,
     FS_BUCKET,
     YOLO_MODEL,
     DEVICE,
@@ -50,10 +48,7 @@ else:
 DI_CLIENT = DocumentAnalysisClient(
     endpoint=DI_ENDPOINT, credential=AzureKeyCredential(DI_KEY)
 )
-JP_DRIVER_LICENSE_CLIENT = DocumentAnalysisClient(
-    endpoint=JP_DRIVER_LICENSE_ENDPOINT,
-    credential=AzureKeyCredential(JP_DRIVER_LICENSE_KEY),
-)
+
 from ocr_utils.api_utils import (
     get_image_class_name,
     get_in4_from_fields,

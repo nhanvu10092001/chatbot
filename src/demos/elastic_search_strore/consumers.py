@@ -1,6 +1,6 @@
-from dotenv import load_dotenv
+# from dotenv import load_dotenv
 
-load_dotenv()
+# load_dotenv()
 from models.auto_quotation import AutoQuotation
 from models.elastic_search import ELCSearch
 import os

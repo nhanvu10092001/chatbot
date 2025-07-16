@@ -17,4 +17,4 @@ console_handler.setFormatter(formatter)
 # Gắn handler vào logger (chỉ gắn nếu chưa gắn)
 if not logger.hasHandlers():
     logger.addHandler(console_handler)
-
+ 

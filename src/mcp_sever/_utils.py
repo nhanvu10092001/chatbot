@@ -1,12 +1,6 @@
 import json
-
 from structs import FunctionGroupEST
-from dotenv import load_dotenv
-from fastapi.responses import StreamingResponse
 
-
-
-load_dotenv()
 
 
 

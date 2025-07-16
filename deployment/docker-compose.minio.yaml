@@ -14,3 +14,6 @@ services:
     restart: always
     networks:
       - my_shared_network
+
+networks:
+  my_shared_network:

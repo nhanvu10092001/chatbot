@@ -23,3 +23,5 @@ services:
       ME_CONFIG_BASICAUTH: "false"
     networks:
       - my_shared_network
+networks:
+  my_shared_network:

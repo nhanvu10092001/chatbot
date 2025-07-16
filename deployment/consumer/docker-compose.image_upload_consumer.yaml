@@ -1,0 +1,14 @@
+services:
+  imageupload_consumer:
+    image: imageupload_consumer:latest
+    container_name: imageupload_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/img_upload_consumers/DockerFile
+    env_file: env/image_upload_consumer.env
+    networks:
+      - my_shared_network
+    # network_mode: host
+networks:
+  my_shared_network:
+    external: true

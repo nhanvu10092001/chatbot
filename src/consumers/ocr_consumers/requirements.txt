@@ -26,7 +26,7 @@ urllib3==2.2.3
 uvicorn==0.31.1
 pillow
 boto3
-torch
+
 torchvision
 numpy<2.0
 azure-ai-documentintelligence==1.0.0b2
@@ -38,3 +38,4 @@ opencv-python==4.9.0.80
 pandas==2.0.3
 openpyxl==3.1.2
 requests
+torch==2.1.0

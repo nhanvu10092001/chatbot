@@ -1,17 +1,12 @@
 import asyncio
-import os
-import tempfile
 import time
 from uuid import uuid4
 
-import boto3
 from .api_utils import get_redis_result
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, HTTPException
 from langchain_core.messages import AIMessage
 from langchain_core.runnables.config import RunnableConfig
-from langgraph.graph.state import CompiledStateGraph
-from misc import mq_factory, s3_client
+from misc import mq_factory
 from .api_models import ChatRequest
 from const import (
     FASTAPI_QUOTATION_WEBHOOK_URL,
@@ -21,14 +16,14 @@ from logs import logger
 router = APIRouter(prefix="/auto_quotation", tags=["AUTO_QUOTATION"])
 # Constants
 producer = mq_factory.create_producer(queue_name="auto_quotation")
-print(producer.bootstrap_servers, producer.queue_name)
+logger.info("Producer created with queue name: auto_quotation")
 
 
 @router.post("/chat_with_agent")
 async def chat_with_agent(request: ChatRequest):
     config = RunnableConfig(configurable={"thread_id": request.session_id})
     request_id = f"{str(uuid4())}-{time.time()}"
-    logger.info(f"Chat api request_id: {request_id}\n Message: {request.message}")
+    logger.info(f"Chat api request_id: {request_id} Message: {request.message}")
     payload = {
         "config": config,
         "message": request.message,
