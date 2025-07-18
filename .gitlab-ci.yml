@@ -28,15 +28,15 @@ pipe-check:
     - echo CI_MERGE_REQUEST_TARGET_BRANCH_NAME $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
 
-build-job:       # This job runs in the build stage, which runs first.
+build-chatbot-api:       # This job runs in the build stage, which runs first.
   stage: build
   script:
-    - echo "Compiling the code..."
-    - echo "Compile complete."
+    - echo "ENV_FILE=$CHATBOT_API_ENV" 
+    - 'export $(grep -v "^#" "$CHATBOT_API_ENV" | grep -v "^\s*$" | xargs -d "\n")'
+    - echo $FS_ENDPOINT
 
-
-deploy-job:      # This job runs in the deploy stage.
-  stage: deploy  # It only runs when *both* jobs in the test stage complete successfully.
+build-image-api:
+  stage: build
   script:
-    - echo "Deploying application..."
-    - echo "Application successfully deployed."
+    - 
+
