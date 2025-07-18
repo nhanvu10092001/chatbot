@@ -19,18 +19,22 @@ stages: # List of stages for jobs, and their order of execution
   - deploy
 
 # ✅ MR-check job to satisfy GitLab MR requirement
-pipe-check:
-  stage: pipe-check
-  script:
-    - echo "Pipeline check ran"
-    - echo CI_COMMIT_BRANCH $CI_COMMIT_BRANCH
-    - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
-    - echo CI_MERGE_REQUEST_TARGET_BRANCH_NAME $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
+# pipe-check:
+#   stage: pipe-check
+#   script:
+#     - echo "Pipeline check ran"
+#     - echo CI_COMMIT_BRANCH $CI_COMMIT_BRANCH
+#     - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
+#     - echo CI_MERGE_REQUEST_TARGET_BRANCH_NAME $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+#     - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
 
 build-chatbot-api:       # This job runs in the build stage, which runs first.
   stage: build
   script:
+    - echo "ENV_FILE = $CHATBOT_API_ENV"
+    - ls -l "$CHATBOT_API_ENV" || echo "❌ File không tồn tại"
+    - cat "$CHATBOT_API_ENV" || echo "❌ Không đọc được file"
+
     - echo "ENV_FILE=$CHATBOT_API_ENV" 
     - 'export $(grep -v "^#" "$CHATBOT_API_ENV" | grep -v "^\s*$" | xargs -d "\n")'
     - echo $FS_ENDPOINT
