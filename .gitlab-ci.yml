@@ -35,8 +35,5 @@ build-chatbot-api:       # This job runs in the build stage, which runs first.
     - 'export $(grep -v "^#" "$CHATBOT_API_ENV" | grep -v "^\s*$" | xargs -d "\n")'
     - echo $FS_ENDPOINT
 
-build-image-api:
-  stage: build
-  script:
-    - 
+
 
