@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y \
 # Copy the source code for the Python package to the container
 # ADD ./mq_packages /mq_packages
 ADD ./src/mcp_sever /mcp_sever
-ADD ./deployment/mcp_sever/ca.crt /mcp_sever/ca.crt
+# ADD ./deployment/mcp_sever/ca.crt /mcp_sever/ca.crt
 WORKDIR /mcp_sever
 
 RUN pip install -r requirements.txt
