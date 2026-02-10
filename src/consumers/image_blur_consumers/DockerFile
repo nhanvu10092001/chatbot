@@ -1,5 +1,6 @@
 FROM  python:3.11.10 AS builder
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive 
+
 # Install necessary build tools and dependencies for building the package
 RUN apt-get update && apt-get install ffmpeg libsm6 libxext6 -y \
     python3 python3-pip python3-dev \
@@ -11,11 +12,38 @@ RUN apt-get update && apt-get install ffmpeg libsm6 libxext6 -y \
 # ADD ./mq_packages /mq_packages
 ADD ./src/consumers/image_blur_consumers /image_blur_consumers
 ADD ./mq_packages /mq_packages
-RUN pip install -e mq_packages
 
-WORKDIR /image_blur_consumers
+RUN pip install -e mq_packages
+WORKDIR /image_blur_consumers 
 
 RUN pip install -r requirements.txt
-RUN pip3 install torch torchvision torchaudio
-CMD ["python3", "consumer.py"]
+RUN mkdir -p /image_blur_consumers/data
+
+ENTRYPOINT ["/bin/sh", "-c", "\
+    wget https://dl.min.io/client/mc/release/linux-amd64/mc -O /usr/bin/mc && chmod +x /usr/bin/mc; \
+    pip install torch torchvision torchaudio; \
+    set -e; \
+    echo '🔧 Checking MinIO env...'; \
+    if [ -z \"$FS_ENDPOINT\" ] || [ -z \"$FS_ACCESS_KEY\" ] || [ -z \"$FS_SECRET_KEY\" ] || [ -z \"$FS_BUCKET\" ]; then \
+    echo '❌ Missing MinIO env variables'; exit 1; \
+    fi; \
+    echo '✅ MinIO config OK'; \
+    echo '📡 Setting up mc alias'; \
+    mc alias set minio \"$FS_ENDPOINT\" \"$FS_ACCESS_KEY\" \"$FS_SECRET_KEY\"; \
+    echo '📂 Checking if model exists...'; \
+    if [ ! -f /image_blur_consumers/data/ego_blur_face.jit ]; then \
+    echo '⬇️ Downloading model from MinIO...'; \
+    mc cp minio/$FS_BUCKET/data/ego_blur_face.jit /image_blur_consumers/data/ego_blur_face.jit; \
+    mc cp minio/$FS_BUCKET/data/ego_blur_lp.jit /image_blur_consumers/data/ego_blur_lp.jit; \
+    else \
+    echo '✅ Model already exists.'; \
+    fi; \
+    echo '🚀 Done. Holding container...'; \
+    python3 consumer.py  \
+    "]
+
+
+
+
+# CMD ["python3", "consumer.py"]
 

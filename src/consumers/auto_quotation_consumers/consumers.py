@@ -69,17 +69,21 @@ class AutoQuotationConsumer(AbstractConsumer):
         return self
 
     async def init_consumer(self):
-        client = MultiServerMCPClient(
-            {
-                "create_estimation_file": {
-                    "url": MCP_SEVER_URL,
-                    "transport": "sse",
+        try:
+            client = MultiServerMCPClient(
+                {
+                    "create_estimation_file": {
+                        "url": MCP_SEVER_URL,
+                        "transport": "sse",
+                    }
                 }
-            }
-        )
-        logger.info(f"Connected to MCP server at {MCP_SEVER_URL}")
-        tools = await client.get_tools()
-        logger.info(f"Got tools from MCP server: {tools}")
+            )
+            logger.info(f"Connected to MCP server at {MCP_SEVER_URL}")
+            tools = await client.get_tools()
+            logger.info(f"Got tools from MCP server: {tools}")
+        except Exception as E:
+            logger.error(f"Error when get tools from MCP sever at {MCP_SEVER_URL} with error: {E}")
+            tools=[]
         llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
         self.checkpointer = AsyncShallowPostgresSaver.from_conn_string(DATA_BASE_URL)
         self.memory = await self.checkpointer.__aenter__()
