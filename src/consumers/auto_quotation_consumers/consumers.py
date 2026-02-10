@@ -5,32 +5,28 @@ import requests
 # from dotenv import load_dotenv
 
 # load_dotenv()
-from kafka import KafkaConsumer
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.postgres.shallow import AsyncShallowPostgresSaver
 from langgraph.prebuilt import create_react_agent
 from mq import AbstractConsumer
+from mq import create_consumer
 from const import (
-    BOOTSTRAP_SERVERS,
+    MQ_BROKER_URL,
     AUTO_QUOTATION_CONSUMER_QUEUE,
     MCP_SEVER_URL,
     DATA_BASE_URL,
+    MQ_TYPE
 )
 from logs import logger
 
 
 class AutoQuotationConsumer(AbstractConsumer):
-    def __init__(self, bootstrap_servers, queue_name):
-        self.bootstrap_servers = bootstrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=bootstrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="my-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
 
     async def start(self, **kwargs):
         """
@@ -123,7 +119,7 @@ class AutoQuotationConsumer(AbstractConsumer):
 async def main():
     logger.info("Consumer starting...")
     consumer = await AutoQuotationConsumer.create(
-        BOOTSTRAP_SERVERS, AUTO_QUOTATION_CONSUMER_QUEUE
+        MQ_BROKER_URL, AUTO_QUOTATION_CONSUMER_QUEUE
     )
     await consumer.start()
 

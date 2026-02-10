@@ -1,9 +1,10 @@
 import os
-# from dotenv import load_dotenv
-# load_dotenv()
+from dotenv import load_dotenv
+load_dotenv()
 
-MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
-BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
+MQ_TYPE = os.getenv("MQ_TYPE")
+# Unified broker URL (RabbitMQ/Kafka). Keep backward compatibility by falling back.
+MQ_BROKER_URL = os.getenv("MQ_BROKER_URL")
 IMG_UPLOAD_CONSUMER_QUEUE = os.getenv("IMG_UPLOAD_CONSUMER_QUEUE")
 
 

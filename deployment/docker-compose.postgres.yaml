@@ -27,8 +27,10 @@ services:
     image: adminer
     restart: always
     ports:
-      - 9999:8080
-  
+      - 18080:8080
+    networks:
+      - my_shared_network
+
 networks:
   my_shared_network:
 

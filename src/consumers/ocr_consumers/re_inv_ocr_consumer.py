@@ -1,7 +1,7 @@
 import pandas as pd
 import traceback
 from mq import AbstractConsumer
-from kafka import KafkaConsumer
+from mq import create_consumer
 from io import BytesIO
 import json
 from ultralytics import YOLO
@@ -10,7 +10,8 @@ from azure.core.credentials import AzureKeyCredential
 import torch
 import httpx
 from const import (
-    BOOTSTRAP_SERVERS,
+    MQ_TYPE,
+    MQ_BROKER_URL,
     RE_INV_OCR_CONSUMER_QUEUE,
     DI_KEY,
     DI_ENDPOINT,
@@ -61,16 +62,11 @@ from ocr_utils.api_utils import (
 
 # Kafka consumer configuration
 class REINVOCRConsumer(AbstractConsumer):
-    def __init__(self, bootstrap_servers, queue_name):
-        self.bootstrap_servers = bootstrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=bootstrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="my-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
 
     def _process(self, message, **kwargs):
         """
@@ -263,6 +259,6 @@ def download_image_from_s3(s3_path):
 
 
 if __name__ == "__main__":
-    consumer = REINVOCRConsumer(BOOTSTRAP_SERVERS, RE_INV_OCR_CONSUMER_QUEUE)
+    consumer = REINVOCRConsumer(MQ_BROKER_URL, RE_INV_OCR_CONSUMER_QUEUE)
     logger.info("Consumer starting...")
     consumer.start()

@@ -107,14 +107,14 @@ async def get_processed_image(image_id: str):
         raise HTTPException(status_code=404, detail="Image ID not found")
 
     # Ensure the image has been processed
-    if (
-        image_metadata.get("ocr_result", None)
-        and image_metadata["ocr_result"].get("re_inv_ocr_status", "") != "processed"
-    ):
+    ocr_result = image_metadata.get("ocr_result") or {}
+    if not ocr_result:
+        raise HTTPException(status_code=400, detail="Image has not been processed yet")
+    if ocr_result.get("re_inv_ocr_status", "") != "processed":
         raise HTTPException(status_code=400, detail="Image has not been processed yet")
 
     # Get the S3 path of the processed image
-    processed_s3_path = image_metadata["ocr_result"].get("re_inv_ocr_path")
+    processed_s3_path = ocr_result.get("re_inv_ocr_path")
 
     if not processed_s3_path:
         raise HTTPException(status_code=404, detail="Processed image path not found")
@@ -213,14 +213,14 @@ async def get_processed_image(image_id: str):
         raise HTTPException(status_code=404, detail="Image ID not found")
 
     # Ensure the image has been processed
-    if (
-        image_metadata.get("ocr_result", None)
-        and image_metadata["ocr_result"].get("dl_ocr_status", "") != "processed"
-    ):
+    ocr_result = image_metadata.get("ocr_result") or {}
+    if not ocr_result:
+        raise HTTPException(status_code=400, detail="Image has not been processed yet")
+    if ocr_result.get("dl_ocr_status", "") != "processed":
         raise HTTPException(status_code=400, detail="Image has not been processed yet")
 
     # Get the S3 path of the processed image
-    processed_s3_path = image_metadata["ocr_result"].get("dl_ocr_path")
+    processed_s3_path = ocr_result.get("dl_ocr_path")
 
     if not processed_s3_path:
         raise HTTPException(status_code=404, detail="Processed image path not found")

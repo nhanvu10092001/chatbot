@@ -1,31 +1,45 @@
 import os
-# from dotenv import load_dotenv
-# load_dotenv()
-MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
-BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
-UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
-RE_INV_OCR_CONSUMER_QUEUE = os.getenv("RE_INV_OCR_CONSUMER_QUEUE")
-DL_OCR_CONSUMER_QUEUE = os.getenv("DL_OCR_CONSUMER_QUEUE")
+from dotenv import load_dotenv
+load_dotenv()
 
-# load fife server environment variables
-FS_ENDPOINT = os.getenv("FS_ENDPOINT")
-FS_ACCESS_KEY = os.getenv("FS_ACCESS_KEY")
-FS_SECRET_KEY = os.getenv("FS_SECRET_KEY")
-FS_BUCKET = os.getenv("FS_BUCKET")
+MQ_TYPE=os.getenv("MQ_TYPE")
 
-# DB
-MONGO_URL = os.getenv("MONGO_URL")
-IMG_API_DB_NAME = os.getenv("IMG_API_DB_NAME")
-IMG_API_DB_UPLOAD_COLLECTION_NAME = os.getenv("IMG_API_DB_UPLOAD_COLLECTION_NAME")
+MQ_BROKER_URL=os.getenv("MQ_BROKER_URL")
 
-# OCR
-DI_KEY = os.getenv("DI_KEY")
-DI_ENDPOINT = os.getenv("DI_ENDPOINT")
-JP_DRIVER_LICENSE_ENDPOINT = os.getenv("JP_DRIVER_LICENSE_ENDPOINT")
-JP_DRIVER_LICENSE_KEY = os.getenv("JP_DRIVER_LICENSE_KEY")
-YOLO_MODEL = os.getenv("YOLO_MODEL")
-DEVICE = os.getenv("DEVICE")
-MAPPING_FILE = os.getenv("MAPPING_FILE")
-JP_DRIVER_LICENSE_MODEL_ID = os.getenv(
-    "JP_DRIVER_LICENSE_MODEL_ID", "jp-driver-license"
-)
+REDIS_CONSUMER_NAME=os.getenv("REDIS_CONSUMER_NAME")
+
+GROUP_ID=os.getenv("GROUP_ID")
+
+MONGO_URL=os.getenv("MONGO_URL")
+
+IMG_API_DB_NAME=os.getenv("IMG_API_DB_NAME")
+
+IMG_API_DB_UPLOAD_COLLECTION_NAME=os.getenv("IMG_API_DB_UPLOAD_COLLECTION_NAME")
+
+DL_OCR_CONSUMER_QUEUE=os.getenv("DL_OCR_CONSUMER_QUEUE")
+
+JP_DRIVER_LICENSE_ENDPOINT=os.getenv("JP_DRIVER_LICENSE_ENDPOINT")
+
+JP_DRIVER_LICENSE_KEY=os.getenv("JP_DRIVER_LICENSE_KEY")
+
+JP_DRIVER_LICENSE_MODEL_ID=os.getenv("JP_DRIVER_LICENSE_MODEL_ID")
+
+FS_ENDPOINT=os.getenv("FS_ENDPOINT")
+
+FS_ACCESS_KEY=os.getenv("FS_ACCESS_KEY")
+
+FS_SECRET_KEY=os.getenv("FS_SECRET_KEY")
+
+FS_BUCKET=os.getenv("FS_BUCKET")
+
+RE_INV_OCR_CONSUMER_QUEUE=os.getenv("RE_INV_OCR_CONSUMER_QUEUE")
+
+DI_KEY=os.getenv("DI_KEY")
+
+DI_ENDPOINT=os.getenv("DI_ENDPOINT")
+
+YOLO_MODEL=os.getenv("YOLO_MODEL")
+
+DEVICE=os.getenv("DEVICE")
+
+MAPPING_FILE=os.getenv("MAPPING_FILE")

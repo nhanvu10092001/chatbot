@@ -1,22 +1,19 @@
 from concurrent.futures import ThreadPoolExecutor
-import pandas as pd
 import traceback
 from mq import AbstractConsumer
-from kafka import KafkaConsumer
-import boto3
+from mq import create_consumer
 from io import BytesIO
 import json
-from motor.motor_asyncio import AsyncIOMotorClient
 from azure.ai.formrecognizer import DocumentAnalysisClient
 from azure.core.credentials import AzureKeyCredential
-import torch
 
 # Function to download image from MinIO
 import numpy as np
 import cv2
 from io import BytesIO
 from const import (
-    BOOTSTRAP_SERVERS,
+    MQ_TYPE,
+    MQ_BROKER_URL,
     DL_OCR_CONSUMER_QUEUE,
     JP_DRIVER_LICENSE_ENDPOINT,
     JP_DRIVER_LICENSE_KEY,
@@ -30,16 +27,11 @@ from logs import logger
 
 
 class DLOCRConsumer(AbstractConsumer):
-    def __init__(self, bootstrap_servers, queue_name):
-        self.bootstrap_servers = bootstrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=bootstrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="my-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self._driver_license_ocr = DocumentAnalysisClient(
             endpoint=JP_DRIVER_LICENSE_ENDPOINT,
@@ -188,7 +180,7 @@ def download_image_from_s3(s3_path):
 
 
 if __name__ == "__main__":
-    consumer = DLOCRConsumer(BOOTSTRAP_SERVERS, DL_OCR_CONSUMER_QUEUE)
+    consumer = DLOCRConsumer(MQ_BROKER_URL, DL_OCR_CONSUMER_QUEUE)
     logger.info("Driver's license OCR consumer started")
     consumer.start()
     
