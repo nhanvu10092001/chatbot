@@ -3,18 +3,12 @@ import os
 import re
 import shutil
 import subprocess
-from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Any, Dict, Literal, Optional, Union
+from typing import Any, Dict, Optional
 
-import cv2
 import dotenv
 import numpy as np
 import openpyxl
-import sentence_transformers
-from langchain.chains.combine_documents import create_stuff_documents_chain
-from langchain.chat_models import init_chat_model
-from langchain.schema import Document
 from langchain_community.document_loaders.image import UnstructuredImageLoader
 from llama_index.core.schema import ImageDocument
 from llama_index.multi_modal_llms.openai import OpenAIMultiModal

@@ -1,5 +1,5 @@
 from kafka import KafkaProducer
-from .abs_interface.producer_interface import ProducerInterface
+from mq.abs_interface.producer_interface import ProducerInterface
 import json
 
 class FusiKafkaProducer(ProducerInterface):

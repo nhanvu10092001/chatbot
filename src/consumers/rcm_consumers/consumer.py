@@ -1,11 +1,6 @@
-import os
 from mq import AbstractConsumer
 from kafka import KafkaConsumer
-import boto3
-from PIL import Image
-from io import BytesIO
 import json
-from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import MongoClient
 import torch
 from consumer_models import FactorizationMachine
@@ -49,7 +44,7 @@ class RCMConsumer(AbstractConsumer):
             bootstrap_servers=bootstrap_servers,
             enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
             auto_offset_reset="earliest",
-            group_id="my-consumer-group",
+            group_id="rcm-consumer-group",
         )
         self.__initmodel__()
 

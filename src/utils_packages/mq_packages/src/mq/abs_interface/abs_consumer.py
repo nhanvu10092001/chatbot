@@ -3,11 +3,9 @@ import traceback
 from .consumer_interface import ConsumerInterface
 
 
-class AbstractConsumer(ConsumerInterface):
-    @abstractmethod
-    def _process(message, **kwargs):
-        """process message"""
-        raise NotImplementedError
+class AbstractConsumer(ABC):
+    def __init__(self, consumer: ConsumerInterface):
+        self.consumer = consumer
 
     def start(self, **kwargs):
         """
@@ -27,16 +25,21 @@ class AbstractConsumer(ConsumerInterface):
 
         """
         try:
-            for message in self.consumer:
-                try:
-                    print("Receive a message from Kafka: ", message)
-                    self._process(message, **kwargs)
-                    print("Done processing message")
-                except Exception as e:
-                    print(f"Consumer interrupted with error {traceback.format_exc()}")
-                finally:
-                    # Manually commit the offset after processing the message
-                    self.consumer.commit()
-        finally:
-            # Close the consumer connection
+            while True:
+                message = self.consumer.get_message()
+                if message is None:
+                    continue
+                self._process(message, **kwargs)
+                self.consumer.commit()
+
+        
+        except Exception as e:
+            print(f"Consumer interrupted with error {e}")
+
+        finally:    
             self.consumer.close()
+
+    @abstractmethod
+    def _process(self, message, **kwargs):
+        """process message"""
+        raise NotImplementedError

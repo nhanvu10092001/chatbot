@@ -53,7 +53,7 @@ class FileUploadConsumer(AbstractConsumer):
             bootstrap_servers=bootstrap_servers,
             enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
             auto_offset_reset="earliest",
-            group_id="my-consumer-group",
+            group_id="file-upload-consumer-group",
         )
     def _process(self, message, **kwargs):
         # Decode and process the message

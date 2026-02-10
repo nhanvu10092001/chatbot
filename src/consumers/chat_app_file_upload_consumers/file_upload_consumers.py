@@ -3,25 +3,17 @@
 import json
 import os
 from io import BytesIO
-from typing import List
-from uuid import uuid4
 
-import boto3
-import fitz
-import openpyxl
 import requests
-from elasticsearch import Elasticsearch
-from kafka import KafkaConsumer
 from langchain_core.documents import Document
-from motor.motor_asyncio import AsyncIOMotorClient
 from mq import AbstractConsumer
-from PIL import Image
-from pptx import Presentation
-from sentence_transformers import SentenceTransformer
-from transformers import pipeline
+from mq import create_consumer
 from misc import s3_client
 from .context_extractor import AutoDataExtraction
-
+from const import (
+    MQ_TYPE,
+    CHAT_APP_FILE_UPLOAD_CONSUMER_QUEUE,
+)
 
 
 
@@ -31,16 +23,12 @@ def read_file_from_minio(key: str) -> BytesIO:
     return BytesIO(response["Body"].read())
 
 class ElasticEmbeddingConsumer(AbstractConsumer):
-    def __init__(self, bootstrap_servers, queue_name):
-        self.bootstrap_servers = bootstrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=bootstrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="my-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
+    
     def _process(self, message, **kwargs):
         # Decode and process the message
         data = json.loads(message.value.decode("utf-8"))
@@ -62,7 +50,7 @@ class ElasticEmbeddingConsumer(AbstractConsumer):
                 excel_file_bytes=excel_bytes,
                 pdf_file_bytes=pdf_bytes,
                 pptx_file_bytes=pptx_bytes,
-                save_dir="./src/consumers/chat_app_file_upload_consumers/tmp",  
+                save_dir="./chat_app_file_upload_consumers/tmp",  
                 use_open_ai=True,
                 is_summary=False
             )
@@ -86,5 +74,5 @@ class ElasticEmbeddingConsumer(AbstractConsumer):
             
 if __name__ == "__main__":
     print("Consumer starting...") 
-    consumer = ElasticEmbeddingConsumer(os.getenv("BOOTSTRAP_SERVERS"), os.getenv("AUTO_QUOTATION_UPLOAD_QUEUE"))
+    consumer = ElasticEmbeddingConsumer(MQ_TYPE, CHAT_APP_FILE_UPLOAD_CONSUMER_QUEUE)
     consumer.start()

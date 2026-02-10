@@ -224,7 +224,8 @@ services:
       interval: 10s
       timeout: 10s
       retries: 120
-    
+    networks:
+      - my_shared_network
 
 volumes:
   certs:

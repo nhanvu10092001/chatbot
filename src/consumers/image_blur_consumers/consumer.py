@@ -1,13 +1,14 @@
 from mq import AbstractConsumer
-from kafka import KafkaConsumer
+from mq import create_consumer
 from PIL import Image
 from io import BytesIO
 import json
 from const import (
-    BOOTSTRAP_SERVERS,
+    MQ_BROKER_URL,
     BLURRING_CONSUMER_QUEUE,
     FS_BUCKET,
     IMG_API_DB_UPLOAD_COLLECTION_NAME,
+    MQ_TYPE,
 )
 from misc import s3_client, mongo_db
 import requests
@@ -17,16 +18,11 @@ from logs import logger
 
 # Kafka consumer configuration
 class BlurringConsumer(AbstractConsumer):
-    def __init__(self, bootstrap_servers, queue_name):
-        self.bootstrap_servers = bootstrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=bootstrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="my-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
 
     def _process(self, message, **kwargs):
         # Decode and process the message
@@ -100,6 +96,6 @@ def download_image_from_s3(s3_path):
 
 
 if __name__ == "__main__":
-    consumer = BlurringConsumer(BOOTSTRAP_SERVERS, BLURRING_CONSUMER_QUEUE)
+    consumer = BlurringConsumer(MQ_BROKER_URL, BLURRING_CONSUMER_QUEUE)
     logger.info("Consumer starting...")
     consumer.start()

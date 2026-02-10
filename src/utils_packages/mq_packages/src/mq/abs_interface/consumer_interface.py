@@ -2,12 +2,18 @@ from abc import ABC, abstractmethod
 
 
 class ConsumerInterface(ABC):
+    
     @abstractmethod
-    def _process(message, **kwargs):
-        """process message"""
+    def get_message(self):
+        """Start consuming messages"""
         raise NotImplementedError
 
     @abstractmethod
-    def start(self, **kwargs):
-        """Get any data from a queue."""
+    def commit(self):
+        """Commit the current offset"""
+        raise NotImplementedError
+    
+    @abstractmethod
+    def close(self):
+        """Close the consumer connection"""
         raise NotImplementedError

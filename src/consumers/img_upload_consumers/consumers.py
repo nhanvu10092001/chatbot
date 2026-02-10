@@ -1,25 +1,21 @@
-from kafka import KafkaConsumer
 import json
 from mq import AbstractConsumer
+from mq import create_consumer
 from const import (
-    BOOTSTRAP_SERVERS,
+    MQ_BROKER_URL,
     IMG_UPLOAD_CONSUMER_QUEUE,
     IMG_API_DB_UPLOAD_COLLECTION_NAME,
+    MQ_TYPE,
 )
 from misc import  mongo_db
 from logs import logger
 
 class UploadConsumer(AbstractConsumer):
-    def __init__(self, boostrap_servers, queue_name):
-        self.boostrap_servers = boostrap_servers
+    def __init__(self, mq_broker_url, queue_name):
+        self.mq_broker_url = mq_broker_url
         self.queue_name = queue_name
-        self.consumer = KafkaConsumer(
-            queue_name,
-            bootstrap_servers=boostrap_servers,
-            enable_auto_commit=False,  # Disable auto commit to manually control when offsets are committed
-            auto_offset_reset="earliest",
-            group_id="db-consumer-group",
-        )
+        self.consumer = create_consumer(mq_type=MQ_TYPE, mq_broker_url=mq_broker_url, queue_name=self.queue_name)
+        super().__init__(self.consumer)
 
     def _process(self, message, **kwargs):
         # Process the message (print the message content)
@@ -35,6 +31,6 @@ class UploadConsumer(AbstractConsumer):
 
 
 if __name__ == "__main__":
-    consumer = UploadConsumer(BOOTSTRAP_SERVERS, IMG_UPLOAD_CONSUMER_QUEUE)
+    consumer = UploadConsumer(MQ_BROKER_URL, IMG_UPLOAD_CONSUMER_QUEUE)
     logger.info("Consumer starting...")
     consumer.start()

@@ -1,7 +1,7 @@
 import os
 
-MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
-BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
+MQ_TYPE = os.getenv("MQ_TYPE")
+MQ_BROKER_URL = os.getenv("MQ_BROKER_URL")
 FILE_UPLOAD_CONSUMER_QUEUE = os.getenv("FILE_UPLOAD_CONSUMER_QUEUE")
 
 # load fife server environment variables

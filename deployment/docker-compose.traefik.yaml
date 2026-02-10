@@ -19,5 +19,7 @@ services:
     container_name: whoami
     labels:
       - "traefik.enable=true"  # Enable Traefik for this container
+    networks:
+      - my_shared_network
 networks:
   my_shared_network:
