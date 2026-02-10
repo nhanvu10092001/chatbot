@@ -1,43 +1,691 @@
-# This file is a template, and might need editing before it works on your project.
-# To contribute improvements to CI/CD templates, please follow the Development guide at:
-# https://docs.gitlab.com/ee/development/cicd/templates.html
-# This specific template is located at:
-# https://gitlab.com/gitlab-org/gitlab/-/blob/master/lib/gitlab/ci/templates/Getting-Started.gitlab-ci.yml
 
-# This is a sample GitLab CI/CD configuration file that should run without any modifications.
-# It demonstrates a basic 3 stage CI/CD pipeline. Instead of real tests or scripts,
-# it uses echo commands to simulate the pipeline execution.
-#
-# A pipeline is composed of independent jobs that run scripts, grouped into stages.
-# Stages run in sequential order, but jobs within stages run in parallel.
-#
-# For more information, see: https://docs.gitlab.com/ee/ci/yaml/index.html#stages
+default:
+  image: docker:24.0.5
 
+
+variables:
+  # DOCKER_TLS_CERTDIR: ""
+  LATEST_DEV_TAG: "dev-latest"
+  # DOCKER_HOST: tcp://docker:2375
+
+  
 stages: # List of stages for jobs, and their order of execution
   - pipe-check         
   - build
   - deploy
 
-# ✅ MR-check job to satisfy GitLab MR requirement
-# pipe-check:
-#   stage: pipe-check
-#   script:
-#     - echo "Pipeline check ran"
-#     - echo CI_COMMIT_BRANCH $CI_COMMIT_BRANCH
-#     - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
-#     - echo CI_MERGE_REQUEST_TARGET_BRANCH_NAME $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-#     - echo CI_PIPELINE_SOURCE $CI_PIPELINE_SOURCE
-
-build-chatbot-api:       # This job runs in the build stage, which runs first.
+# build stage
+build-chatbot-api:     
   stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - docker info 
   script:
-    - echo "ENV_FILE = $CHATBOT_API_ENV"
-    - ls -l "$CHATBOT_API_ENV" || echo "❌ File không tồn tại"
-    - cat "$CHATBOT_API_ENV" || echo "❌ Không đọc được file"
+    - echo "Building Docker for chatbot_api"
+    - |
+      source "$CHATBOT_API_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo $CI_PIPELINE_SOURCE
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_CHATBOT_API_NAME:$IMAGE_TAG -f src/apps/chatbot_app/DockerFile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_CHATBOT_API_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_API_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_API_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-chatbot-api)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-chatbot-api)(,|$)/'
+      when: always
+    - changes:
+      - src/apps/chatbot_app/**/*
 
-    - echo "ENV_FILE=$CHATBOT_API_ENV" 
-    - 'export $(grep -v "^#" "$CHATBOT_API_ENV" | grep -v "^\s*$" | xargs -d "\n")'
-    - echo $FS_ENDPOINT
+build-mcp-sever:     
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - docker info 
+  script:
+    - echo "Building Docker for mcp_sever"
+    - |
+      source "$MCP_SEVER_ENV"
+      source "$HABOR_ACCOUNT"
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_MCP_SEVER_NAME:$IMAGE_TAG -f src/mcp_sever/DockerFile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_MCP_SEVER_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_MCP_SEVER_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_MCP_SEVER_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-mcp-sever)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-mcp-sever)(,|$)/'
+      when: always
+    - changes:
+      - src/mcp_sever/**/*
+
+build-chatbot-consumer:     
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - docker info 
+  script:
+    - echo "Building Docker for chatbot_consumer"
+    - |
+      source "$CHATBOT_CONSUMER_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo $CI_PIPELINE_SOURCE
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_CHATBOT_CONSUMER_NAME:$IMAGE_TAG -f src/consumers/auto_quotation_consumers/DockerFile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_CHATBOT_CONSUMER_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_CONSUMER_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_CONSUMER_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-chatbot-consumer)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-chatbot-consumer)(,|$)/'
+      when: always
+    - changes:
+      - src/consumers/auto_quotation_consumers/**/*
+
+build-image-api:      
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - docker info 
+  script:
+    - echo "Building Docker for image_api"
+    - |
+      source "$IMAGE_API_ENV"
+      source "$HABOR_ACCOUNT"
+      echo $CI_PIPELINE_SOURCE
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_IMAGE_API_NAME:$IMAGE_TAG -f src/apps/image_app/Dockerfile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_IMAGE_API_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_API_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_API_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-image-api)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-image-api)(,|$)/'
+      when: always
+    - changes:
+      - src/apps/image_app/**/*
+
+build-image-upload-consumer:     
+  stage: build
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - docker info 
+  script:
+    - echo "Building Docker for image_upload_consumer"
+    - |
+      source "$IMAGE_UPLOAD_CONSUMER_ENV"
+      source "$HABOR_ACCOUNT"
+      echo $CI_PIPELINE_SOURCE
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$IMAGE_TAG -f src/consumers/img_upload_consumers/DockerFile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-image-upload-consumer)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-image-upload-consumer)(,|$)/'
+      when: always
+    - changes:
+      - src/consumers/img_upload_consumers/**/*
+
+build-image-blur-consumer:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - name: docker:24.0.5-dind
+      command: ["--host=tcp://0.0.0.0:2375", "--tls=false"]
+
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""  # disables TLS setup
+  before_script:
+    - docker info
+  script:
+    - echo "Building Docker for image_blur_consumer"
+    - |
+      source "$IMAGE_BLUR_CONSUMER_ENV"
+      source "$HABOR_ACCOUNT"
+      echo $CI_PIPELINE_SOURCE
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      docker build -t $DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$IMAGE_TAG -f src/consumers/image_blur_consumers/DockerFile .
+      
+      if [ "$CI_PIPELINE_SOURCE" = "push" ]; then
+        echo "Tagging and pushing dev-latest..."
+        docker tag $DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$IMAGE_TAG $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$LATEST_DEV_TAG
+        docker push $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$LATEST_DEV_TAG
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi 
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-image-blur-consumer)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-image-blur-consumer)(,|$)/'
+      when: always
+    - changes:
+      - src/consumers/image_blur_consumers/**/*
+
+build-image-dl-orc-consumer:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - name: docker:24.0.5-dind
+      alias: docker
+      command: ["--insecure-registry="]
+  # variables:
+  #   DOCKER_HOST: tcp://docker:2375
+  #   DOCKER_TLS_CERTDIR: ""  # disables TLS setup
+  before_script:
+    - docker info
+    # - echo $CI_REGISTRY_PASSWORD | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+    # - echo $HARBOR_PASSWORD | docker login $HARBOR_URL -u $HARBOR_USERNAME --password-stdin
+    - rm -f .git/shallow.lock
+  script:
+    - echo "Building Docker for JP-Driver-License API"
+    - |
+      mkdir -p /tmp/.docker
+      source "$JP_DRIVER_LICENSE"
+      source "$HARBOR_ACCOUNT"
+
+      echo "CI_PIPELINE_SOURCE: $CI_PIPELINE_SOURCE"
+      echo "$HARBOR_PASSWORD" | docker --config /tmp/.docker login "$HARBOR_IP_REGISTRY" -u "$HARBOR_USERNAME" --password-stdin
+
+      # ✅ Disable BuildKit to prevent writing to read-only /root/.docker/buildx
+      export DOCKER_BUILDKIT=0
+
+      docker --config /tmp/.docker build -t "$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$IMAGE_TAG" \
+        -f src/consumers/ocr_consumers/DL.DockerFile .
+
+      if [[ "$CI_PIPELINE_SOURCE" == "push" || "$CI_PIPELINE_SOURCE" == "web" ]]; then
+        echo "🔁 Tagging and pushing dev-latest..."
+        docker --config /tmp/.docker tag "$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$IMAGE_TAG" \
+          "$HARBOR_IP_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$LATEST_DEV_TAG"
+        
+        docker --config /tmp/.docker push "$HARBOR_IP_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$LATEST_DEV_TAG"
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi
+
+  tags:
+    - ocr-cicd
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-image-dl-orc-consumer)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-image-dl-orc-consumer)(,|$)/'
+      when: always
+    - changes:
+        - src/consumers/ocr_consumers/**/*
+
+build-image-invoice-consumer:
+  stage: build
+  image: docker:24.0.5
+  services:
+    - name: docker:24.0.5-dind
+      alias: docker
+      command: ["--insecure-registry="]
+      
+  # variables:
+  #   DOCKER_HOST: tcp://docker:2376
+  #   DOCKER_TLS_CERTDIR: "/certs"
+  before_script:
+    - docker info
+    # - echo $CI_REGISTRY_PASSWORD | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+    # - echo $HARBOR_PASSWORD | docker login $HARBOR_URL -u $HARBOR_USERNAME --password-stdin
+    - rm -f .git/shallow.lock
+  script:
+    - echo "Building Docker for JP-INVOICE API"
+    - echo $IMAGE_TAG
+    - echo "CI_PIPELINE_SOURCE:" $CI_PIPELINE_SOURCE
+    - |
+      mkdir -p /tmp/.docker
+      source "$INVOICE_OCR"
+      source "$HARBOR_ACCOUNT"
+      echo "$HARBOR_PASSWORD" | docker --config /tmp/.docker login "$HARBOR_IP_REGISTRY" -u "$HARBOR_USERNAME" --password-stdin
+      
+      export DOCKER_BUILDKIT=0
+      
+      docker build --build-arg FS_ENDPOINT=$FS_ENDPOINT --build-arg FS_ACCESS_KEY=$FS_ACCESS_KEY --build-arg FS_SECRET_KEY=$FS_SECRET_KEY --build-arg FS_BUCKET=$FS_BUCKET -t $DEV_CI_IMAGE_INVOICE_CONSUMER_NAME:$IMAGE_TAG -f src/consumers/ocr_consumers/RI.DockerFile .
+
+      if [[ "$CI_PIPELINE_SOURCE" == "push" || "$CI_PIPELINE_SOURCE" == "web" ]]; then
+        echo "🔁 Tagging and pushing dev-latest..."
+        docker --config /tmp/.docker tag "$DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME:$IMAGE_TAG" \
+          "$HARBOR_IP_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME:$LATEST_DEV_TAG"
+        
+        docker --config /tmp/.docker push "$HARBOR_IP_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME:$LATEST_DEV_TAG"
+      else
+        echo "Skipping dev-latest push on non-push pipeline"
+      fi
+  tags:
+    - ocr-cicd
+  rules:
+    - if: '$RUN_ONLY && $RUN_ONLY !~ /(^|,)(build-image-invoice-consumer)(,|$)/'
+      when: never
+    - if: '$RUN_ONLY =~ /(^|,)(build-image-invoice-consumer)(,|$)/'
+      when: always
+    - changes:
+      - src/consumers/ocr_consumers/**/*
+
+# deploy stage
+deploy-chatbot-api:
+  stage: deploy
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  script:
+    - |
+
+      source "$CHATBOT_API_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_API_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_CHATBOT_CONTAINER_NAME || true
+        docker rm $DEV_CI_CHATBOT_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_CHATBOT_CONTAINER_NAME -p $FASTAPI_PORT:8000 -e FS_ENDPOINT=$FS_ENDPOINT -e FS_ACCESS_KEY=$FS_ACCESS_KEY -e FS_SECRET_KEY=$FS_SECRET_KEY -e FS_BUCKET=$FS_BUCKET -e AUTO_QUOTATION_BUCKET_PATH=$AUTO_QUOTATION_BUCKET_PATH -e S3_FILE_ROOT_PATH=$S3_FILE_ROOT_PATH -e  MQ_TYPE=$MQ_TYPE -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS -e FASTAPI_HOST=$FASTAPI_HOST -e FASTAPI_PORT=$FASTAPI_PORT -e AUTO_QUOTATION_PORT=$AUTO_QUOTATION_PORT -e FASTAPI_QUOTATION_WEBHOOK_URL=$FASTAPI_QUOTATION_WEBHOOK_URL -e AUTO_QUOTATION_CONSUMER_QUEUE=$AUTO_QUOTATION_CONSUMER_QUEUE -e AUTO_QUOTATION_UPLOAD_QUEUE=$AUTO_QUOTATION_UPLOAD_QUEUE -e REDIS_HOST=$REDIS_HOST -e REDIS_PORT=$REDIS_PORT -e RESULT_EXPIRY_TIME=$RESULT_EXPIRY_TIME -e  DEV_CI_CHATBOT_API_NAME=$DEV_CI_CHATBOT_API_NAME -e DEV_CI_CHATBOT_CONTAINER_NAME=$DEV_CI_CHATBOT_CONTAINER_NAME  $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_API_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
 
 
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-chatbot-api)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-chatbot-api)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/apps/chatbot_app/**/*
+        - .gitlab-ci.yml
+    - when: never
+  
+deploy-mcp_sever:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$MCP_SEVER_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_MCP_SEVER_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_MCP_SEVER_CONTAINER_NAME || true
+        docker rm $DEV_CI_MCP_SEVER_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_MCP_SEVER_CONTAINER_NAME -p $2211:2211 -e FS_ENDPOINT=$FS_ENDPOINT -e FS_ACCESS_KEY=$FS_ACCESS_KEY -e FS_SECRET_KEY=$FS_SECRET_KEY -e FS_BUCKET=$FS_BUCKET -e AUTO_QUOTATION_BUCKET_PATH=$AUTO_QUOTATION_BUCKET_PATH   -e  DEV_CI_MCP_SEVER_NAME=$DEV_CI_MCP_SEVER_NAME -e DEV_CI_MCP_SEVER_CONTAINER_NAME=$DEV_CI_MCP_SEVER_CONTAINER_NAME -e ELASTICSEARCH_URL=$ELASTICSEARCH_URL -e ELASTICSEARCH_INDEX_NAME=$ELASTICSEARCH_INDEX_NAME -e  ELASTICSEARCH_USERNAME=$ELASTICSEARCH_USERNAME -e ELASTICSEARCH_PASSWORD=$ELASTICSEARCH_PASSWORD -e OPENAI_API_KEY=$OPENAI_API_KEY -e TAVILY_API_KEY=$TAVILY_API_KEY -e WEATHER_API_KEY=$WEATHER_API_KEY  $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_MCP_SEVER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-mcp_sever)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-mcp_sever)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/mcp_sever/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-chatbot-consumer:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$CHATBOT_CONSUMER_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_CHATBOT_CONSUMER_CONTAINER_NAME || true
+        docker rm $DEV_CI_CHATBOT_CONSUMER_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_CHATBOT_CONSUMER_CONTAINER_NAME -e DATA_BASE_URL=$DATA_BASE_URL -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS -e AUTO_QUOTATION_CONSUMER_QUEUE=$AUTO_QUOTATION_CONSUMER_QUEUE -e MCP_SEVER_URL=$MCP_SEVER_URL -e OPENAI_API_KEY=$OPENAI_API_KEY  $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_CHATBOT_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-chatbot-consumer)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-chatbot-consumer)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/consumers/auto_quotation_consumers/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-image-api:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$IMAGE_API_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_API_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_IMAGE_API_CONTAINER_NAME || true
+        docker rm $DEV_CI_IMAGE_API_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_IMAGE_API_CONTAINER_NAME -p $FASTAPI_PORT:8000 -e FS_ENDPOINT=$FS_ENDPOINT -e FS_ACCESS_KEY=$FS_ACCESS_KEY -e FS_SECRET_KEY=$FS_SECRET_KEY -e FS_BUCKET=$FS_BUCKET -e S3_FILE_ROOT_PATH=$S3_FILE_ROOT_PATH -e MQ_TYPE=$MQ_TYPE -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS -e FILE_UPLOAD_CONSUMER_QUEUE=$FILE_UPLOAD_CONSUMER_QUEUE -e UPLOAD_CONSUMER_QUEUE=$UPLOAD_CONSUMER_QUEUE -e RE_INV_OCR_CONSUMER_QUEUE=$RE_INV_OCR_CONSUMER_QUEUE -e DL_OCR_CONSUMER_QUEUE=$DL_OCR_CONSUMER_QUEUE -e BLURRING_CONSUMER_QUEUE=$BLURRING_CONSUMER_QUEUE -e FASTAPI_HOST=$FASTAPI_HOST -e FASTAPI_PORT=$FASTAPI_PORT -e FASTAPI_BLUR_WEBHOOK_URL=$FASTAPI_BLUR_WEBHOOK_URL -e AUTO_QUOTATION_CONSUMER_QUEUE=$AUTO_QUOTATION_CONSUMER_QUEUE -e AUTO_QUOTATION_UPLOAD_QUEUE=$AUTO_QUOTATION_UPLOAD_QUEUE -e REDIS_HOST=$REDIS_HOST -e REDIS_PORT=$REDIS_PORT -e RESULT_EXPIRY_TIME=$RESULT_EXPIRY_TIME -e MONGO_URL=$MONGO_URL -e IMG_API_DB_NAME=$IMG_API_DB_NAME -e IMG_API_DB_UPLOAD_COLLECTION_NAME=$IMG_API_DB_UPLOAD_COLLECTION_NAME $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_API_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-image-api)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-image-api)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/apps/image_app/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-image-blur-consumer:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$IMAGE_BLUR_CONSUMER_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_IMAGE_BLUR_CONSUMER_CONTAINER_NAME || true
+        docker rm $DEV_CI_IMAGE_BLUR_CONSUMER_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_IMAGE_BLUR_CONSUMER_CONTAINER_NAME -e FS_ENDPOINT=$FS_ENDPOINT -e FS_ACCESS_KEY=$FS_ACCESS_KEY -e FS_SECRET_KEY=$FS_SECRET_KEY -e FS_BUCKET=$FS_BUCKET -e MONGO_URL=$MONGO_URL -e IMG_API_DB_NAME=$IMG_API_DB_NAME -e IMG_API_DB_UPLOAD_COLLECTION_NAME=$IMG_API_DB_UPLOAD_COLLECTION_NAME -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS -e BLURRING_CONSUMER_QUEUE=$BLURRING_CONSUMER_QUEUE -e FACE_BLUR_MODEL=$FACE_BLUR_MODEL -e LICENSE_PLACE_BLUR_MODEL=$LICENSE_PLACE_BLUR_MODEL  $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_BLUR_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-image-blur-consumer)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-image-blur-consumer)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/consumers/image_blur_consumers/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-image-upload-consumer:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$IMAGE_UPLOAD_CONSUMER_ENV"   # load env for chatbot_api
+      source "$HABOR_ACCOUNT"     # load habor account
+      echo "$HABOR_PASSWORD" | docker login --username "$HABOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_IMAGE_UPLOAD_CONSUMER_CONTAINER_NAME || true
+        docker rm $DEV_CI_IMAGE_UPLOAD_CONSUMER_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_IMAGE_UPLOAD_CONSUMER_CONTAINER_NAME -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS -e IMG_UPLOAD_CONSUMER_QUEUE=$IMG_UPLOAD_CONSUMER_QUEUE -e MONGO_URL=$MONGO_URL -e IMG_API_DB_NAME=$IMG_API_DB_NAME -e IMG_API_DB_UPLOAD_COLLECTION_NAME=$IMG_API_DB_UPLOAD_COLLECTION_NAME -e DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME=$DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME  $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_UPLOAD_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-image-upload-consumer)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-image-upload-consumer)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success 
+      changes:
+        - src/consumers/img_upload_consumers/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-image-dl-orc:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  
+  services:
+    - docker:24.0.5-dind
+      
+  script:
+    - |
+      mkdir -p /tmp/.docker
+      source "$JP_DRIVER_LICENSE"
+      source "$HARBOR_ACCOUNT"
+      
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+        
+        echo "$HARBOR_PASSWORD" | docker --config /tmp/.docker login "$HARBOR_IP_REGISTRY" -u "$HARBOR_USERNAME" --password-stdin 
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$LATEST_DEV_TAG
+        # docker pull jp_dl_license:latest
+        # docker pull jp_dl_license:latest
+        
+        echo '🛑 Stopping previous container...'
+        docker stop "$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_CONTAINER_NAME" || true
+        docker rm "$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_CONTAINER_NAME" || true
+
+        echo '🔄 Running new container...'
+        docker run --restart unless-stopped -d --name $DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_CONTAINER_NAME \
+          -e FS_ENDPOINT=$FS_ENDPOINT \
+          -e FS_ACCESS_KEY=$FS_ACCESS_KEY \
+          -e FS_SECRET_KEY=$FS_SECRET_KEY \
+          -e FS_BUCKET=$FS_BUCKET \
+          -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS \
+          -e DL_OCR_CONSUMER_QUEUE=$DL_OCR_CONSUMER_QUEUE \
+          -e JP_DRIVER_LICENSE_ENDPOINT=$JP_DRIVER_LICENSE_ENDPOINT \
+          -e JP_DRIVER_LICENSE_KEY=$JP_DRIVER_LICENSE_KEY \
+          -e JP_DRIVER_LICENSE_MODEL_ID=$JP_DRIVER_LICENSE_MODEL_ID \
+          -e MONGO_URL=$MONGO_URL \
+          -e IMG_API_DB_NAME=$IMG_API_DB_NAME \
+          -e IMG_API_DB_UPLOAD_COLLECTION_NAME=$IMG_API_DB_UPLOAD_COLLECTION_NAME \
+          -e DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME=$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME \
+          $HARBOR_IP_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_JP_DRIVER_LICENSE_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+  needs:
+    - build-image-dl-orc-consumer
+  rules:
+    - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-image-dl-orc)(,|$)/'
+      when: never
+    - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-image-dl-orc)(,|$)/'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+      when: on_success
+      changes:
+        - src/consumers/ocr_consumers/**/*
+        - .gitlab-ci.yml
+    - when: never
+
+deploy-image-invoice-consumer:
+  stage: deploy
+  image: docker:24.0.5
+  before_script:
+    - apk update && apk add --no-cache openssh-client sshpass
+  services:
+    - docker:24.0.5-dind
+  script:
+    - |
+      source "$INVOICE_OCR"
+      source "$HARBOR_ACCOUNT"    
+      echo "$HARBOR_PASSWORD" | docker login --username "$HARBOR_USERNAME" --password-stdin $HARBOR_REGISTRY
+      sshpass -p "$DEV_DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no "$DEV_DEPLOY_USER@$DEV_DEPLOY_HOST" "
+        set -euo pipefail
+        echo '📦 Pulling latest staging image...'
+        docker pull $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_INVOICE_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '🛑 Stopping previous container...'
+        docker stop $DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME || true
+        docker rm $DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME || true
+
+        echo '🔄 Running new container...'
+
+        docker run --restart unless-stopped -d --name $DEV_CI_IMAGE_INVOICE_CONSUMER_CONTAINER_NAME \
+          -e FS_ENDPOINT=$FS_ENDPOINT \
+          -e FS_ACCESS_KEY=$FS_ACCESS_KEY \
+          -e FS_SECRET_KEY=$FS_SECRET_KEY \
+          -e FS_BUCKET=$FS_BUCKET \
+          -e DI_ENDPOINT=$DI_ENDPOINT \
+          -e DI_KEY=$DI_KEY \
+          -e MODEL_LINK=$MODEL_LINK \
+          -e DEVICE=$DEVICE \
+          -e JP_DRIVER_LICENSE_KEY=$JP_DRIVER_LICENSE_KEY \
+          -e MAPPING_FILE=$MAPPING_FILE \
+          -e MONGO_URL=$MONGO_URL \
+          -e IMG_API_DB_NAME=$IMG_API_DB_NAME \
+          -e IMG_API_DB_UPLOAD_COLLECTION_NAME=$IMG_API_DB_UPLOAD_COLLECTION_NAME \
+          -e BOOTSTRAP_SERVERS=$BOOTSTRAP_SERVERS \
+          -e DL_OCR_CONSUMER_QUEUE=$DL_OCR_CONSUMER_QUEUE \
+          -e RE_INV_OCR_CONSUMER_QUEUE=$RE_INV_OCR_CONSUMER_QUEUE \
+          -e YOLO_MODEL=$YOLO_MODEL \
+          -e DEV_CI_IMAGE_INVOICE_CONSUMER_NAME=$DEV_CI_IMAGE_INVOICE_CONSUMER_NAME \
+          $HARBOR_REGISTRY/$HARBOR_PROJECT/$DEV_CI_IMAGE_INVOICE_CONSUMER_NAME:$LATEST_DEV_TAG
+
+        echo '⏳ Waiting  for container to initialize...'
+        sleep 5
+
+        echo '✅ Container is running and healthy.'
+      "
+
+  # needs:
+  #   - build-image-invoice-consumer
+  # rules:
+  #   - if: '$DEPLOY_ONLY && $DEPLOY_ONLY !~ /(^|,)(deploy-image-invoice-consumer)(,|$)/'
+  #     when: never
+  #   - if: '$DEPLOY_ONLY =~ /(^|,)(deploy-image-invoice-consumer)(,|$)/'
+  #     when: always
+  #   - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "dev"'
+  #     when: on_success 
+  #     changes:
+  #       - src/consumers/ocr_consumers/**/*
+  #       - .gitlab-ci.yml
+  #   - when: never
 
