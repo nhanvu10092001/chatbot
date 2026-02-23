@@ -96,7 +96,7 @@ class AutoQuotationConsumer(AbstractConsumer):
 
     async def _process(self, message, **kwargs):
         data = json.loads(message.value.decode("utf-8"))
-        webhook = data.get("webhook_url", None)
+        webhook = data.get("webhook_url", None) # callback
         input_message = data["message"]
         config = data["config"]
         request_id = data["request_id"]

@@ -5,6 +5,9 @@ from img_upload.router import router as upload_router
 from img_blurring.router import router as blur_router
 from img_ocr.router import router as ocr_router
 from webhook.router import router as webhook_router
+from hybrid_ocr.router import router as hybrid_router
+
+
 app = FastAPI()
 
 @asynccontextmanager
@@ -19,6 +22,7 @@ app.include_router(upload_router)
 app.include_router(blur_router)
 app.include_router(ocr_router)
 app.include_router(webhook_router)
+app.include_router(hybrid_router)
 
 # Health check
 @app.get("/healthcheck/")

@@ -1,0 +1,22 @@
+[project]
+name = "hybrid-ocr-consumers"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "boto3==1.35.40",
+    "kafka-python==2.0.2",
+    "numpy==1.26.4",
+    "openai==2.20.0",
+    "paddleocr==3.4.0",
+    "paddlepaddle-gpu==3.2.0",
+    "pillow==11.1.0",
+    "pymongo==4.9.2",
+    "pymupdf==1.27.1",
+    "python-dotenv==1.0.1",
+    "requests==2.32.5",
+]
+
+[tool.uv]
+find-links = [
+    "https://www.paddlepaddle.org.cn/packages/stable/cu118/",
+]
