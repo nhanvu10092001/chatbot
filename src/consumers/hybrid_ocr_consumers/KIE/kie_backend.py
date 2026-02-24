@@ -3,6 +3,7 @@ Base class for KIE (Key Information Extraction) backends
 """
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
+
 import numpy as np
 
 
@@ -19,7 +20,6 @@ class KIEBackend(ABC):
         """Initialize the KIE backend"""
         raise NotImplementedError("Subclass must implement initialize()")
 
-    @abstractmethod
     def extract_with_schema(
         self,
         image: np.ndarray,
@@ -44,7 +44,6 @@ class KIEBackend(ABC):
         """
         raise NotImplementedError("Subclass must implement extract_with_schema()")
 
-    @abstractmethod
     def normalize_output_result(
         self,
         extraction_result: Dict[str, Any],
@@ -62,7 +61,7 @@ class KIEBackend(ABC):
         """
         raise NotImplementedError("Subclass must implement normalize_output_result()")
 
-    @abstractmethod
+
     def save_debug_and_visualization(
         self,
         result: Dict[str, Any],

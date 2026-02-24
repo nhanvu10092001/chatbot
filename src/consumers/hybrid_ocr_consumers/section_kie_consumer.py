@@ -72,9 +72,9 @@ class SectionKIEConsumer(AbstractConsumer):
         """Lazy-init pipeline per backend type."""
         if backend not in self._pipelines:
             cfg = SECTION_KIE_CONFIG
-            ocr_cfg = cfg.get("ocr", {})
-            ocr_backend_name = cfg.get("ocr_backend", list(ocr_cfg.keys())[0])
-            ocr_backend_config = ocr_cfg.get(ocr_backend_name, {})
+            ocr_algo = cfg.get("ocr_algorithm_config", {})
+            ocr_backend_name = ocr_algo.get("provider", "paddleocr")
+            ocr_backend_config = ocr_algo.get(ocr_backend_name, {})
 
             # Override backend in kie config from message
             kie_cfg = dict(cfg.get("kie", {}))

@@ -1,27 +1,80 @@
 pipeline_type: section_kie
 
 # ── line division + layoutxlm_multi_method ────────────────────────────────────
-# Section division: Hough line transform (strict, full-width separators only)
-# KIE: layoutxlm_multi_method (detect_actual_section=False, sequential [S0x])
-# ─────────────────────────────────────────────────────────────────────────────
+# Section: Hough line transform (strict, full-width separators)
+# KIE: layoutxlm_multi_method, detect_actual_section=False
+# Eval (14 images): Entity F1=0.709, COCO AP50:95=0.595, AP50=0.748
+# ──────────────────────────────────────────────────────────────────────────────
 
-ocr:
+ocr_algorithm_config:
+  provider: "easyocr"   # paddleocr | easyocr | tesseract | surya | doctr_trocr
+
   paddleocr:
+    description: "PaddleOCR Japanese/English (recommended for production)"
     language: "japan"
-    device: "gpu"
+    use_gpu: true
     models:
       detection:
-        model_type: null
-      recognition:
-        model_name: null
+        use_angle_cls: true
+      recognition: {}
+    processing:
+      confidence_threshold: 0.3
 
-ocr_backend: paddleocr
+  easyocr:
+    description: "EasyOCR English/Japanese"
+    languages: ["en", "ja"]
+    use_gpu: true
+    processing:
+      confidence_threshold: 0.3
+      batch_size: 1
+      paragraph: false
+      x_ths: 1.0
+      y_ths: 0.5
+      width_ths: 0.5
+
+  tesseract:
+    description: "Tesseract OCR Japanese/English"
+    language: "jpn+eng"
+    oem: 1
+    psm: 6
+    processing:
+      confidence_threshold: 0.1
+      custom_config: "--oem 1 --psm 6"
+
+  surya:
+    description: "Surya Detection + OCR Recognition"
+    models:
+      detection:
+        architecture: "surya"
+        use_pretrained: true
+      recognition:
+        batch_size: 8
+    processing:
+      confidence_threshold: 0.3
+      languages: ["ja", "en"]
+
+  doctr_trocr:
+    description: "DocTR + TrOCR"
+    models:
+      detection:
+        architecture: "db_resnet50"
+        use_pretrained: true
+        postprocessor:
+          bin_thresh: 0.3
+          box_thresh: 0.3
+          unclip_ratio: 0.5
+      recognition:
+        model_name: "microsoft/trocr-base-printed"
+        batch_size: 16
+        max_length: 64
+    processing:
+      confidence_threshold: 0.5
 
 kie:
   backend: layoutxlm          # layoutxlm | lilt | ensemble
   use_section_context: true
   section_context_type: number
-  detect_actual_section: false  # sequential: [S01], [S02], ...
+  detect_actual_section: false
 
   layoutxlm:
     model_name: "${LAYOUTXLM_MODEL_DIR}"
@@ -40,14 +93,55 @@ kie:
       confidence_threshold: 0.5
       max_sequence_length: 512
 
+  ensemble:
+    models:
+      - name: layoutxlm
+        type: layoutxlm
+        model_name: "${LAYOUTXLM_MODEL_DIR}"
+        label_mapping_path: "${LAYOUTXLM_MODEL_DIR}/label_mapping.json"
+      - name: lilt
+        type: lilt
+        model_name: "${LILT_MODEL_DIR}"
+        label_mapping_path: "${LILT_MODEL_DIR}/label_mapping.json"
+        tokenizer_model: "microsoft/layoutxlm-base"
+    strategy: confidence_voting
+    weights:
+      layoutxlm: 1.0
+      lilt: 1.0
+    confidence_threshold: 0.5
+    model_preferences: {}
+
 section:
-  method: line              # line (Hough) | paragraph (relaxed line + whitespace)
-  min_line_length: 800      # minimum px length of a horizontal divider (Hough)
-  max_gap: 20               # max gap within a line
-  min_section_height: 20    # discard sections shorter than this
-  margin: 10                # px to trim from each side of divider
+  method: line   # line | paragraph | model | yolo — change to switch divider
+
+  line:
+    description: "Hough line transform — strict full-width separators (mirrors eval)"
+    min_line_length: 800      # minimum px length of a horizontal divider
+    max_gap: 20               # max gap within a line
+    min_section_height: 20    # discard sections shorter than this (px)
+    margin: 10                # px to trim from each side of divider
+
+  paragraph:
+    description: "Relaxed morphological line detection + whitespace fallback"
+    min_line_length: 600      # shorter/thinner separators also detected
+    min_section_height: 100   # merge sections smaller than this
+    merge_distance: 20        # max row gap to treat as one line
+    line_gap_threshold: 30    # min distance between two detected lines
+    min_gap_height: 30        # min whitespace gap for fallback mode
+
+  model:
+    description: "LayoutParser deep learning model (PubLayNet)"
+    model_type: "layoutparser"
+    confidence_threshold: 0.5
+    merge_close_sections: true
+    min_section_distance: 30
+
+  yolo:
+    description: "YOLOv10 Document Layout Analysis (DocLayNet)"
+    model_variant: "yolov10x"
+    confidence_threshold: 0.5
 
 debug:
   enabled: false
   folder_path: ./debug
-  date_format: "%d-%m-%Y"
+  date_format: "%d-%m-%Y" 
