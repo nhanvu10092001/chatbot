@@ -1,0 +1,54 @@
+pipeline_type: section_kie
+
+# ── paragraph division + layoutxlm_multi_method ───────────────────────────────
+# Section division: relaxed morphological line detection + whitespace fallback
+# KIE: layoutxlm_multi_method (detect_actual_section=False, sequential [S0x])
+# ─────────────────────────────────────────────────────────────────────────────
+
+ocr:
+  paddleocr:
+    language: "japan"
+    device: "gpu"
+    models:
+      detection:
+        model_type: null
+      recognition:
+        model_name: null
+
+ocr_backend: paddleocr
+
+kie:
+  backend: layoutxlm          # layoutxlm | lilt | ensemble
+  use_section_context: true
+  section_context_type: number
+  detect_actual_section: false  # sequential: [S01], [S02], ...
+
+  layoutxlm:
+    model_name: "${LAYOUTXLM_MODEL_DIR}"
+    label_mapping_path: "${LAYOUTXLM_MODEL_DIR}/label_mapping.json"
+    processing:
+      confidence_threshold: 0.5
+      max_sequence_length: 512
+
+  lilt:
+    model:
+      base_model: "${LILT_MODEL_DIR}"
+      tokenizer_model: "microsoft/layoutxlm-base"
+    dataset:
+      label_mapping_path: "${LILT_MODEL_DIR}/label_mapping.json"
+    processing:
+      confidence_threshold: 0.5
+      max_sequence_length: 512
+
+section:
+  method: paragraph         # line (Hough) | paragraph (relaxed line + whitespace)
+  min_line_length: 600      # relaxed threshold (shorter separators also detected)
+  min_section_height: 100   # merge sections smaller than this
+  merge_distance: 20        # max row gap to treat as one line
+  line_gap_threshold: 30    # min distance between two detected lines
+  min_gap_height: 30        # min whitespace gap for fallback mode
+
+debug:
+  enabled: false
+  folder_path: ./debug
+  date_format: "%d-%m-%Y"

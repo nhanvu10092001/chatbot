@@ -142,6 +142,126 @@ def detect_section_boundaries(
     return sections if sections else [(0, height)]
 
 
+def detect_section_boundaries_paragraph(
+    image: np.ndarray,
+    min_line_length: int = 600,
+    min_section_height: int = 100,
+    merge_distance: int = 20,
+    line_gap_threshold: int = 30,
+    min_gap_height: int = 30,
+    **kwargs,
+) -> List[Tuple[int, int]]:
+    """
+    Paragraph-based section boundary detection.
+
+    Strategy (mirrors ParagraphDivider):
+      1. Morphological horizontal line extraction with relaxed min_line_length
+         (catches shorter/thinner separators than the strict Hough approach)
+      2. Whitespace-gap fallback when no lines are found
+
+    Args:
+        image: BGR numpy array
+        min_line_length: minimum continuous horizontal ink run (px) to count as a line
+        min_section_height: sections shorter than this (px) are merged with neighbours
+        merge_distance: max gap between rows to treat as the same line
+        line_gap_threshold: minimum distance between two detected lines
+        min_gap_height: minimum whitespace gap height for fallback mode
+
+    Returns:
+        List of (y_start, y_end) tuples — one per section
+    """
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image.copy()
+    height, width = gray.shape[:2]
+
+    # ── Step 1: morphological line detection ──────────────────────────
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (min_line_length, 1))
+    h_lines = cv2.erode(binary, h_kernel, iterations=1)
+    h_lines = cv2.dilate(h_lines, h_kernel, iterations=1)
+
+    row_sums = np.sum(h_lines, axis=1)
+    line_rows = np.where(row_sums > width * 255 * 0.3)[0]
+
+    if len(line_rows) > 0:
+        # Merge consecutive rows into single y coordinate
+        y_coords: List[int] = []
+        group_start = int(line_rows[0])
+        prev = int(line_rows[0])
+        for y in line_rows[1:]:
+            y = int(y)
+            if y - prev > merge_distance:
+                y_coords.append((group_start + prev) // 2)
+                group_start = y
+            prev = y
+        y_coords.append((group_start + prev) // 2)
+
+        # Keep lines spaced at least line_gap_threshold apart
+        filtered = [y_coords[0]]
+        for y in y_coords[1:]:
+            if y - filtered[-1] >= line_gap_threshold:
+                filtered.append(y)
+
+        sections = _sections_from_boundaries(height, filtered)
+        sections = _merge_small_sections(sections, min_section_height)
+        logger.debug(f"[paragraph] line mode: {len(filtered)} separators → {len(sections)} sections")
+        return sections
+
+    # ── Step 2: whitespace fallback ──────────────────────────────────
+    _, binary2 = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    projection = np.sum(binary2, axis=1).astype(float)
+    k = np.ones(3) / 3
+    projection = np.convolve(projection, k, mode='same')
+    threshold = float(np.percentile(projection, 10))
+    is_white = projection < threshold
+
+    gaps: List[Tuple[int, int]] = []
+    in_gap, gap_start = False, 0
+    for y, white in enumerate(is_white):
+        if white and not in_gap:
+            gap_start, in_gap = y, True
+        elif not white and in_gap:
+            if y - gap_start >= min_gap_height:
+                gaps.append((gap_start, y))
+            in_gap = False
+
+    if not gaps:
+        return [(0, height)]
+
+    sections2: List[Tuple[int, int]] = []
+    current_y = 0
+    for g_start, g_end in gaps:
+        if g_start - current_y >= min_section_height:
+            sections2.append((current_y, g_start))
+        current_y = g_end
+    if height - current_y >= min_section_height:
+        sections2.append((current_y, height))
+
+    logger.debug(f"[paragraph] whitespace mode: {len(sections2)} sections")
+    return sections2 if sections2 else [(0, height)]
+
+
+def _sections_from_boundaries(height: int, lines: List[int]) -> List[Tuple[int, int]]:
+    boundaries = [0] + lines + [height]
+    return [(boundaries[i], boundaries[i + 1])
+            for i in range(len(boundaries) - 1)
+            if boundaries[i + 1] > boundaries[i]]
+
+
+def _merge_small_sections(
+    sections: List[Tuple[int, int]], min_height: int
+) -> List[Tuple[int, int]]:
+    if not sections:
+        return sections
+    result = [sections[0]]
+    for y1, y2 in sections[1:]:
+        prev_y1, prev_y2 = result[-1]
+        if (y2 - y1 < min_height) or (prev_y2 - prev_y1 < min_height):
+            result[-1] = (prev_y1, y2)
+        else:
+            result.append((y1, y2))
+    return result
+
+
 def adjust_entity_y(entity: Dict[str, Any], y_offset: int) -> Dict[str, Any]:
     """Add y_offset to bbox y-coordinates to convert section-relative → full-image."""
     e = dict(entity)
@@ -260,9 +380,14 @@ class SectionKIEPipeline(BasePipeline):
         total_start = time.time()
 
         t0 = time.time()
-        sections = detect_section_boundaries(image, **self.section_config)
+        section_method = self.section_config.get("method", "line")
+        section_cfg = {k: v for k, v in self.section_config.items() if k != "method"}
+        if section_method == "paragraph":
+            sections = detect_section_boundaries_paragraph(image, **section_cfg)
+        else:
+            sections = detect_section_boundaries(image, **section_cfg)
         self.timing["section_detection"] = time.time() - t0
-        logger.info(f"[{self.name}] {len(sections)} sections detected")
+        logger.info(f"[{self.name}] {len(sections)} sections detected (method={section_method})")
 
         t0 = time.time()
         full_ocr_words, ocr_conf, ocr_timing = self.ocr_backend.detect_and_recognize(
