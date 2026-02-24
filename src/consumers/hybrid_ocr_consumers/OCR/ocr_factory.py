@@ -6,6 +6,10 @@ from typing import Any, Callable, Dict, List
 
 from .ocr_backend import OCRBackend
 from .paddleocr_backend import PaddleOCRBackend
+from .Tesseract_backend import TesseractBackend
+from .Surya_backend import SuryaBackend
+from .EasyOCR_backend import EasyOCRBackend
+from .DocTRTrOCR_backend import DocTRTrOCRBackend
 
 
 class OCRFactory:
@@ -68,9 +72,33 @@ class OCRFactory:
 
     @classmethod
     def _try_register_common_providers(cls):
-        """Register PaddleOCR provider."""
+        """Register all available OCR providers."""
         if "paddleocr" not in cls._providers:
             def create_paddleocr(config: Dict[str, Any] = None, **kwargs) -> OCRBackend:
                 return PaddleOCRBackend(config or {})
 
             cls.register_provider("paddleocr", create_paddleocr)
+
+        if "tesseract" not in cls._providers:
+            def create_tesseract(config: Dict[str, Any] = None, **kwargs) -> OCRBackend:
+                return TesseractBackend(config or {})
+
+            cls.register_provider("tesseract", create_tesseract)
+
+        if "surya" not in cls._providers:
+            def create_surya(config: Dict[str, Any] = None, **kwargs) -> OCRBackend:
+                return SuryaBackend(config or {})
+
+            cls.register_provider("surya", create_surya)
+
+        if "easyocr" not in cls._providers:
+            def create_easyocr(config: Dict[str, Any] = None, **kwargs) -> OCRBackend:
+                return EasyOCRBackend(config or {})
+
+            cls.register_provider("easyocr", create_easyocr)
+
+        if "doctr_trocr" not in cls._providers:
+            def create_doctr_trocr(config: Dict[str, Any] = None, **kwargs) -> OCRBackend:
+                return DocTRTrOCRBackend(config or {})
+
+            cls.register_provider("doctr_trocr", create_doctr_trocr)

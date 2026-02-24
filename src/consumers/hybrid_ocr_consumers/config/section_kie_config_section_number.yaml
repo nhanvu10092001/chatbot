@@ -1,0 +1,75 @@
+pipeline_type: section_kie
+
+# ── Model: layoutxlm_section_number (v1/v2/v3) ────────────────────────────────
+# Trained with detect_actual_section=True (reads actual number from OCR header)
+# e.g. 【3.設計者】 → "section 3:", 【1.建築主】 → "section 1:"
+#
+# Performance (easyocr, 14 images):
+#   section_number v1 → Entity F1=0.656, COCO AP50:95=0.485
+#   section_number v2 → Entity F1=0.648, COCO AP50:95=0.495
+#   section_number v3 → Entity F1=0.626, COCO AP50:95=0.506
+# ──────────────────────────────────────────────────────────────────────────────
+
+ocr:
+  paddleocr:
+    language: "japan"
+    device: "gpu"
+    models:
+      detection:
+        model_type: null
+      recognition:
+        model_name: null
+
+ocr_backend: paddleocr
+
+kie:
+  backend: layoutxlm          # layoutxlm | lilt | ensemble
+  use_section_context: true
+  section_context_type: number
+  detect_actual_section: true   # reads section number from OCR text (e.g. 【3.設計者】→ 3)
+
+  layoutxlm:
+    model_name: "${LAYOUTXLM_MODEL_DIR}"
+    label_mapping_path: "${LAYOUTXLM_MODEL_DIR}/label_mapping.json"
+    processing:
+      confidence_threshold: 0.5
+      max_sequence_length: 512
+
+  lilt:
+    model:
+      base_model: "${LILT_MODEL_DIR}"
+      tokenizer_model: "microsoft/layoutxlm-base"
+    dataset:
+      label_mapping_path: "${LILT_MODEL_DIR}/label_mapping.json"
+    processing:
+      confidence_threshold: 0.5
+      max_sequence_length: 512
+
+  ensemble:
+    models:
+      - name: layoutxlm
+        type: layoutxlm
+        model_name: "${LAYOUTXLM_MODEL_DIR}"
+        label_mapping_path: "${LAYOUTXLM_MODEL_DIR}/label_mapping.json"
+      - name: lilt
+        type: lilt
+        model_name: "${LILT_MODEL_DIR}"
+        label_mapping_path: "${LILT_MODEL_DIR}/label_mapping.json"
+        tokenizer_model: "microsoft/layoutxlm-base"
+    strategy: confidence_voting
+    weights:
+      layoutxlm: 1.0
+      lilt: 1.0
+    confidence_threshold: 0.5
+    model_preferences: {}
+
+section:
+  min_line_length: 800      # minimum px length of a horizontal divider (Hough)
+  max_gap: 20               # max gap within a line
+  min_section_height: 20    # discard sections shorter than this
+  margin: 10                # px to trim from each side of divider
+
+debug:
+  enabled: false
+  folder_path: ./debug
+  date_format: "%d-%m-%Y"
