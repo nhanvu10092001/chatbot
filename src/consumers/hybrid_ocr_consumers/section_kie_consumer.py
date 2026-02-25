@@ -63,31 +63,39 @@ class SectionKIEConsumer(AbstractConsumer):
             queue_name=self.queue_name,
         )
 
-        # Pipeline map: backend name → lazy-initialized pipeline
+        # Pipeline map: backend name → initialized pipeline
         self._pipelines: dict = {}
+
+        # Eagerly load the default backend so model is ready before first request
+        default_backend = SECTION_KIE_CONFIG.get("kie", {}).get("backend", "layoutxlm")
+        logger.info(f"Pre-loading default backend '{default_backend}' at startup...")
+        self._get_pipeline(default_backend)
+        logger.info(f"Default backend '{default_backend}' ready.")
 
         super().__init__(self.consumer)
 
     def _get_pipeline(self, backend: str = "layoutxlm") -> SectionKIEPipeline:
-        """Lazy-init pipeline per backend type."""
+        """Init pipeline per backend type (eager on first call, cached after)."""
         if backend not in self._pipelines:
             cfg = SECTION_KIE_CONFIG
             ocr_algo = cfg.get("ocr_algorithm_config", {})
             ocr_backend_name = ocr_algo.get("provider", "paddleocr")
             ocr_backend_config = ocr_algo.get(ocr_backend_name, {})
 
-            # Override backend in kie config from message
             kie_cfg = dict(cfg.get("kie", {}))
             kie_cfg["backend"] = backend
 
-            self._pipelines[backend] = SectionKIEPipeline(
+            pipeline = SectionKIEPipeline(
                 ocr_config=ocr_backend_config,
                 kie_config=kie_cfg,
                 section_config=cfg.get("section", {}),
                 ocr_backend_name=ocr_backend_name,
                 debug_config=cfg.get("debug", {}),
             )
-            logger.info(f"SectionKIEPipeline initialized with backend={backend}")
+            # Load OCR + KIE models now, not on first request
+            pipeline._init_backends()
+            self._pipelines[backend] = pipeline
+            logger.info(f"SectionKIEPipeline ready: backend={backend}")
 
         return self._pipelines[backend]
 

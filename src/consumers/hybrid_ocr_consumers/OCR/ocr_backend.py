@@ -50,3 +50,13 @@ class OCRBackend:
             image_name: Name of the image
         """
         raise NotImplementedError
+
+    def _save_debug_visualization(
+        self,
+        image: np.ndarray,
+        words: List[Dict],
+        image_name: str,
+        enable_debug: bool = None,
+    ) -> Dict[str, Any]:
+        """Save debug visualization if enabled. No-op in base — debug infra not available."""
+        return {}

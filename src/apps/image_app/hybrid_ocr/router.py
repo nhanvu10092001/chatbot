@@ -1,12 +1,12 @@
-from fastapi import APIRouter, HTTPException
-from .api_models import HybridOCRInput
-from misc import db, mq_factory, redis_client
-from logs import logger
-from uuid import uuid4
-import asyncio
-import json
 import time
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
+
+from .api_models import HybridOCRInput
+from misc import db, mq_factory
+from logs import logger
 
 from const import (
     IMG_API_DB_UPLOAD_COLLECTION_NAME,
@@ -41,24 +41,11 @@ async def send_image_for_processing(hybrid_ocr_input: HybridOCRInput):
     producer.send(value=payload)
     logger.info("Payload sent to queue: %s", payload)
 
-    # Poll Redis chờ consumer gọi webhook xong
-    for _ in range(120):
-        await asyncio.sleep(1)
-        raw = redis_client.get(request_id)
-        if raw:
-            result = json.loads(raw).get("result")
-            logger.info("OCR result ready for image_id=%s", hybrid_ocr_input.image_id)
-            return JSONResponse(content={
-                "status": "completed",
-                "request_id": request_id,
-                "result": result,
-            }, status_code=200)
-
-    # Timeout
     return JSONResponse(content={
-        "status": "timeout",
-        "message": "Processing took too long, use GET /hybrid_ocr/result/{image_id} to check later",
+        "status":     "processing",
+        "message":    "Job queued. Poll GET /hybrid_ocr/result/{image_id} for the result.",
         "request_id": request_id,
+        "image_id":   hybrid_ocr_input.image_id,
     }, status_code=202)
 
 

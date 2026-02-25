@@ -1,7 +1,11 @@
 import os
 import yaml
 from dotenv import load_dotenv
-load_dotenv()
+
+# Load from example.env in this directory (handles both terminal and VSCode debug).
+# override=False → already-exported shell vars are not overwritten.
+_ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "example.env")
+load_dotenv(_ENV_FILE, override=False)
 
 MQ_TYPE = os.getenv("MQ_TYPE")
 MQ_BROKER_URL = os.getenv("MQ_BROKER_URL")

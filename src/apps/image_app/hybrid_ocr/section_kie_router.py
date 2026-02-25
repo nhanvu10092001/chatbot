@@ -1,5 +1,3 @@
-import asyncio
-import json
 import time
 
 from fastapi import APIRouter, HTTPException
@@ -44,22 +42,11 @@ async def section_kie_extract(body: SectionKIEInput):
     producer.send(value=payload)
     logger.info("SectionKIE payload sent: %s", payload)
 
-    for _ in range(120):
-        await asyncio.sleep(1)
-        raw = redis_client.get(request_id)
-        if raw:
-            result = json.loads(raw).get("result")
-            logger.info("SectionKIE result ready for image_id=%s", body.image_id)
-            return JSONResponse(content={
-                "status": "completed",
-                "request_id": request_id,
-                "result": result,
-            }, status_code=200)
-
     return JSONResponse(content={
-        "status": "timeout",
-        "message": "Processing took too long, use GET /section_kie/result/{image_id}",
+        "status":     "processing",
+        "message":    "Job queued. Poll GET /section_kie/result/{image_id} for the result.",
         "request_id": request_id,
+        "image_id":   body.image_id,
     }, status_code=202)
 
 

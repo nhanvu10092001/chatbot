@@ -24,7 +24,6 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-import cv2
 import numpy as np
 from OCR import OCRFactory
 from SectionDivision import SectionFactory
@@ -69,78 +68,6 @@ def detect_actual_section_number(ocr_words: List[Dict]) -> Optional[int]:
                     continue
     return None
 
-
-def detect_section_boundaries(
-    image: np.ndarray,
-    min_line_length: int = 800,
-    max_gap: int = 20,
-    min_section_height: int = 20,
-    margin: int = 10,
-) -> List[Tuple[int, int]]:
-    """
-    Detect horizontal section boundaries using Hough line transform.
-
-    Mirrors section_based_ocr_backend.py used in evaluation (F1=0.712).
-
-    Args:
-        image: BGR numpy array
-        min_line_length: minimum pixel length of a horizontal divider line
-        max_gap: maximum gap allowed within a line
-        min_section_height: sections shorter than this (px) are discarded
-        margin: pixels to trim from each side of a detected line
-
-    Returns:
-        List of (y_start, y_end) tuples — one per section
-    """
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image.copy()
-    height = gray.shape[0]
-
-    # Otsu threshold + morphological ops to isolate horizontal lines
-    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (min_line_length // 10, 1))
-    h_lines_img = cv2.morphologyEx(binary, cv2.MORPH_OPEN, h_kernel, iterations=2)
-
-    lines = cv2.HoughLinesP(
-        h_lines_img,
-        rho=1,
-        theta=np.pi / 180,
-        threshold=100,
-        minLineLength=min_line_length,
-        maxLineGap=max_gap,
-    )
-
-    if lines is None:
-        return [(0, height)]
-
-    # Collect y-coords of nearly-horizontal lines
-    y_coords = []
-    for line in lines:
-        x1, y1, x2, y2 = line[0]
-        if abs(y2 - y1) < 5:
-            y_coords.append((y1 + y2) // 2)
-
-    if not y_coords:
-        return [(0, height)]
-
-    # Merge nearby lines (min 20px apart)
-    y_coords = sorted(set(y_coords))
-    merged = [y_coords[0]]
-    for y in y_coords[1:]:
-        if y - merged[-1] > 20:
-            merged.append(y)
-
-    # Build sections between dividers
-    boundaries = [0] + merged + [height]
-    sections: List[Tuple[int, int]] = []
-    for i in range(len(boundaries) - 1):
-        y_start = boundaries[i] + margin
-        y_end = boundaries[i + 1] - margin
-        y_start = max(0, y_start)
-        y_end = min(height, y_end)
-        if y_end - y_start >= min_section_height:
-            sections.append((y_start, y_end))
-
-    return sections if sections else [(0, height)]
 
 
 def adjust_entity_y(entity: Dict[str, Any], y_offset: int) -> Dict[str, Any]:
@@ -267,38 +194,45 @@ class SectionKIEPipeline(BasePipeline):
             k: v for k, v in self.section_config.items()
             if k not in ("method", "line", "paragraph", "model", "yolo")
         }
-        if section_method == "line":
-            # Hough-based detection — mirrors eval's section_based_ocr_backend.py
-            sections = detect_section_boundaries(image, **section_cfg)
-        else:
-            # Delegate to SectionFactory (paragraph / model / yolo)
-            divider = SectionFactory.create_divider(section_method, section_cfg)
-            sections = divider.divide_sections(image)
+        divider  = SectionFactory.create_divider(section_method, section_cfg)
+        sections = divider.divide_sections(image)
         self.timing["section_detection"] = time.time() - t0
         logger.info(f"[{self.name}] {len(sections)} sections detected (method={section_method})")
 
-        t0 = time.time()
-        full_ocr_words, ocr_conf, ocr_timing = self.ocr_backend.detect_and_recognize(
-            image, image_name=image_name, enable_debug=self.debug
-        )
-        self.timing["ocr_full"] = time.time() - t0
-        logger.info(f"[{self.name}] Full-image OCR: {len(full_ocr_words)} words")
-
+        # Step 2+3: per-section OCR → KIE (mirrors eval pipeline — no redundant full-image OCR)
         t0 = time.time()
         all_entities: Dict[str, Any] = {}
+        all_ocr_words: List[Dict] = []
+        ocr_confidences: List[float] = []
+        img_height = image.shape[0]
 
         use_section_ctx = self.kie_config.get("use_section_context", False)
-        ctx_type = self.kie_config.get("section_context_type", "number")
         detect_actual = self.kie_config.get("detect_actual_section", False)
 
         for sec_idx, (y_start, y_end) in enumerate(sections, start=1):
             section_img = image[y_start:y_end, :]
 
-            sec_words, _, _ = self.ocr_backend.detect_and_recognize(
+            sec_words, sec_conf, _ = self.ocr_backend.detect_and_recognize(
                 section_img,
                 image_name=f"{image_name}_sec{sec_idx}",
                 enable_debug=False,
             )
+            ocr_confidences.append(sec_conf)
+
+            # Collect words with bbox adjusted to full-image coordinates
+            section_height = y_end - y_start
+            for w in sec_words:
+                bbox = w.get("bbox", [])
+                if len(bbox) == 4:
+                    x1, y1, x2, y2 = bbox
+                    all_ocr_words.append({**w, "bbox": [
+                        x1,
+                        (y1 * section_height + y_start) / img_height,
+                        x2,
+                        (y2 * section_height + y_start) / img_height,
+                    ]})
+                else:
+                    all_ocr_words.append(w)
 
             if use_section_ctx and sec_words:
                 # Determine 0-based template key (matches training: layoutlm_dataset_v2.py)
@@ -359,25 +293,25 @@ class SectionKIEPipeline(BasePipeline):
                 if existing is None or entity.get("confidence", 0) > existing.get("confidence", 0):
                     all_entities[label] = entity
 
-        self.timing["kie_sections"] = time.time() - t0
+        self.timing["ocr_and_kie_sections"] = time.time() - t0
 
         bbox_mapping = {
             label: {"value": e.get("value", ""), "bbox": e.get("bbox", [])}
             for label, e in all_entities.items()
         }
 
+        ocr_conf = float(np.mean(ocr_confidences)) if ocr_confidences else 0.0
         self.timing["total"] = time.time() - total_start
         logger.info(
             f"[{self.name}] Done: {len(bbox_mapping)} fields extracted in {self.timing['total']:.2f}s"
         )
 
-        return self._build_output(full_ocr_words, ocr_conf, ocr_timing, all_entities, bbox_mapping)
+        return self._build_output(all_ocr_words, ocr_conf, all_entities, bbox_mapping)
 
     def _build_output(
         self,
         ocr_words: List[Dict],
         ocr_conf: float,
-        ocr_timing: Dict,
         kie_entities: Dict[str, Any],
         bbox_mapping: Dict[str, Any],
     ) -> Dict[str, Any]:
@@ -385,7 +319,6 @@ class SectionKIEPipeline(BasePipeline):
             "ocr": {
                 "words": ocr_words,
                 "confidence": ocr_conf,
-                "timing": ocr_timing,
             },
             "kie": {
                 "result": kie_entities,

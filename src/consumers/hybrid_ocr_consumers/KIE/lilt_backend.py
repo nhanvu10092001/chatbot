@@ -364,9 +364,27 @@ class LiLTKIEBackend(KIEBackend):
         confidences = [e['confidence'] for e in entities]
         avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
 
-        result = {
-            'document': entities,
-        }
+        # Build result in the same field-keyed format as LayoutXLMBackend so that
+        # section_kie_pipeline.py can iterate result.items() uniformly.
+        # Multiple spans of the same label → list; single span → dict directly.
+        entities_by_type: Dict[str, list] = {}
+        for e in entities:
+            entities_by_type.setdefault(e['label'], []).append(e)
+
+        result: Dict[str, Any] = {}
+        for ent_type, ent_list in entities_by_type.items():
+            if len(ent_list) == 1:
+                e = ent_list[0]
+                result[ent_type] = {
+                    "value": e["text"],
+                    "bbox": e["box"],
+                    "confidence": e["confidence"],
+                }
+            else:
+                result[ent_type] = [
+                    {"value": e["text"], "bbox": e["box"], "confidence": e["confidence"]}
+                    for e in ent_list
+                ]
 
         return result, avg_conf, word_predictions
 

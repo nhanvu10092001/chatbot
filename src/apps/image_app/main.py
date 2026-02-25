@@ -7,6 +7,7 @@ from img_ocr.router import router as ocr_router
 from webhook.router import router as webhook_router
 from hybrid_ocr.router import router as hybrid_router
 from hybrid_ocr.section_kie_router import router as section_kie_router
+from pipeline.router import router as pipeline_router
 
 
 app = FastAPI()
@@ -25,6 +26,7 @@ app.include_router(ocr_router)
 app.include_router(webhook_router)
 app.include_router(hybrid_router)
 app.include_router(section_kie_router)
+app.include_router(pipeline_router)
 
 # Health check
 @app.get("/healthcheck/")
