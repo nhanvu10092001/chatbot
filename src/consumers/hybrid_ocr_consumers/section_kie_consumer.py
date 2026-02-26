@@ -165,6 +165,7 @@ class SectionKIEConsumer(AbstractConsumer):
             gc.collect()
 
         logger.info(f"Pipeline completed for image_id={image_id}, fields={len(all_ocr_output)}")
+        logger.info(f"Result: {json.dumps(all_ocr_output, ensure_ascii=False, indent=2)}")
 
         ocr_result = {"ocr_output": all_ocr_output}
         collection = mongo_db[IMG_API_DB_UPLOAD_COLLECTION_NAME]

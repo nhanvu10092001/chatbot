@@ -14,9 +14,14 @@ dependencies = [
     "pymupdf==1.27.1",
     "python-dotenv==1.0.1",
     "requests==2.32.5",
+    "torch==2.4.1",
+    "torchvision==0.19.1",
+    "transformers>=4.40.0",
+    "seqeval",
 ]
 
 [tool.uv]
 find-links = [
     "https://www.paddlepaddle.org.cn/packages/stable/cu118/",
+    "https://download.pytorch.org/whl/cu118",
 ]

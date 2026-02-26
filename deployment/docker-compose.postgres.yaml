@@ -3,7 +3,7 @@
 services:
 
   db:
-    image: postgres
+    image: postgres:17
     restart: always
     # set shared memory limit when using docker compose
     shm_size: 128mb
@@ -18,7 +18,7 @@ services:
       POSTGRES_PASSWORD: vupcln
       POSTGRES_DB: chatbot_db
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:

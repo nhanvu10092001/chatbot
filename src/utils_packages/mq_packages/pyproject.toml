@@ -22,7 +22,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-    "kafka-python==2.0.2",
+    "kafka-python-ng>=2.2.0",
     "pika==1.3.2",
     "redis==6.2.0",
 ]
@@ -44,4 +44,4 @@ packages = [
 ]
 
 [project.scripts]
-create-topic = "mq.kafka_topic_creator:main"
+create-topic = "mq.kafka.kafka_topic_creator:main"

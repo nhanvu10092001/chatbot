@@ -69,7 +69,7 @@ async def send_image_for_processing(
     if img_blur_inp.syn:
         # add webhook
         payload["webhook"] = FASTAPI_BLUR_WEBHOOK_URL
-    producer.send(value=payload)
+    producer.send(value=payload) 
 
     logger.info("Image was sent for processing")
     if img_blur_inp.syn:

@@ -1,0 +1,44 @@
+services:
+  hybrid_ocr_consumer:
+    image: hybrid_ocr_consumer:latest
+    container_name: hybrid_ocr_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/hybrid_ocr_consumers/Cuda.DockerFile
+    command: ["python", "consumers.py"]
+    env_file: ./env/hybrid_ocr_consumer.env
+    volumes:
+      - ../../src/consumers/hybrid_ocr_consumers/weights:/app/weights
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - my_shared_network
+
+  section_kie_consumer:
+    image: hybrid_ocr_consumer:latest
+    container_name: section_kie_consumer
+    build:
+      context: ../../
+      dockerfile: src/consumers/hybrid_ocr_consumers/Cuda.DockerFile
+    command: ["python", "section_kie_consumer.py"]
+    env_file: ./env/hybrid_ocr_consumer.env
+    volumes:
+      - ../../src/consumers/hybrid_ocr_consumers/weights:/app/weights
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - my_shared_network
+
+networks:
+  my_shared_network:
+    external: true
