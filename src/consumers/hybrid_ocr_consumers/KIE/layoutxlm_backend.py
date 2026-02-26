@@ -107,11 +107,7 @@ class LayoutLMKIEBackend(KIEBackend):
                 self.initialize()
 
             if not self.has_layoutlm or self.model is None or self.tokenizer is None:
-                return (
-                    {"error": "LayoutXLM model not available (check PyTorch version >= 2.4)"},
-                    0.0,
-                    {"extraction_time": time.time() - start_time, "total_time": time.time() - start_time},
-                )
+                return self._spatial_fallback_extraction(ocr_results, start_time)
 
             words, boxes = self._prepare_words_boxes(ocr_results)
             if not words:
@@ -167,11 +163,7 @@ class LayoutLMKIEBackend(KIEBackend):
         except Exception as e:
             import traceback
             traceback.print_exc()
-            return (
-                {"error": f"LayoutXLM extraction failed: {e}"},
-                0.0,
-                {"extraction_time": time.time() - start_time, "total_time": time.time() - start_time},
-            )
+            return self._spatial_fallback_extraction(ocr_results, start_time)
 
         total_time = time.time() - start_time
         timing_info = {"extraction_time": total_time, "total_time": total_time}
