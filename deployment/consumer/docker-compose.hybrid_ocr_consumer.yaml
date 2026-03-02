@@ -7,8 +7,6 @@ services:
       dockerfile: src/consumers/hybrid_ocr_consumers/Cuda.DockerFile
     command: ["python", "consumers.py"]
     env_file: ./env/hybrid_ocr_consumer.env
-    volumes:
-      - ../../src/consumers/hybrid_ocr_consumers/weights:/app/weights
     deploy:
       resources:
         reservations:
@@ -27,8 +25,6 @@ services:
       dockerfile: src/consumers/hybrid_ocr_consumers/Cuda.DockerFile
     command: ["python", "section_kie_consumer.py"]
     env_file: ./env/hybrid_ocr_consumer.env
-    volumes:
-      - ../../src/consumers/hybrid_ocr_consumers/weights:/app/weights
     deploy:
       resources:
         reservations:

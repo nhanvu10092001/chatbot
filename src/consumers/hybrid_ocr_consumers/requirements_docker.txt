@@ -1,0 +1,51 @@
+# ── Torch (CUDA 11.8) ──────────────────────────────────────────────
+--extra-index-url https://download.pytorch.org/whl/cu118
+torch==2.4.1+cu118
+torchvision==0.19.1+cu118
+
+# ── Transformers / KIE ─────────────────────────────────────────────
+transformers==5.2.0
+tokenizers==0.22.2
+safetensors==0.7.0
+sentencepiece==0.2.1
+einops==0.8.1
+# seqeval==1.2.2  # chỉ dùng cho eval, không cần ở production
+
+# ── PaddleOCR ──────────────────────────────────────────────────────
+paddleocr==3.3.1
+
+# ── YOLO ───────────────────────────────────────────────────────────
+ultralytics
+
+# ── EasyOCR ────────────────────────────────────────────────────────
+easyocr==1.7.2
+
+# ── Vision / Image ─────────────────────────────────────────────────
+opencv-python-headless==4.12.0.88
+Pillow==11.1.0
+PyMuPDF==1.27.1
+scikit-image==0.26.0
+shapely==2.1.2
+pyclipper==1.3.0.post6
+albumentations==2.0.8
+
+# ── Storage / DB ───────────────────────────────────────────────────
+boto3==1.35.40
+pymongo==4.9.2
+minio==7.2.20
+motor==3.6.0
+
+# ── LLM / OpenAI ───────────────────────────────────────────────────
+openai==2.7.2
+
+# ── Utils ──────────────────────────────────────────────────────────
+numpy>=2.0.0,<2.3.0
+PyYAML>=6.0
+python-dotenv==1.0.1
+rapidfuzz==3.14.3
+requests==2.32.5
+tqdm==4.67.3
+colorlog==6.10.1
+pydantic==2.9.2
+pydantic-settings==2.12.0
+huggingface_hub==1.4.1
