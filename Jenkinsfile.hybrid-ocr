@@ -1,0 +1,133 @@
+pipeline {
+    agent any
+
+    environment {
+        HARBOR_REGISTRY = ''
+        HARBOR_PROJECT  = ''
+        IMAGE_NAME      = 'hybrid_ocr_consumer'
+        LATEST_TAG      = 'dev-latest'
+        DOCKER_BUILDKIT = '0'
+        DEPLOY_HOST     = '172.16.6.xx'
+        CONTAINER_NAME  = 'hybrid-ocr-consumer'
+        WEIGHTS_VOLUME  = 'hybrid-ocr-weights'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build & Push') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'harbor-credentials',
+                        usernameVariable: 'HARBOR_USERNAME',
+                        passwordVariable: 'HARBOR_PASSWORD'
+                    )
+                ]) {
+                    sh '''
+                        mkdir -p /tmp/.docker
+                        HARBOR_AUTH=$(echo -n "${HARBOR_USERNAME}:${HARBOR_PASSWORD}" | base64 | tr -d '\\n')
+                        cat > /tmp/.docker/config.json <<EOF
+{
+  "auths": {
+    "${HARBOR_REGISTRY}": {
+      "auth": "${HARBOR_AUTH}"
+    }
+  }
+}
+EOF
+
+                        docker --config /tmp/.docker build \
+                            -t ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG} \
+                            -f src/consumers/hybrid_ocr_consumers/Cuda.DockerFile \
+                            .
+
+                        docker --config /tmp/.docker push \
+                            ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
+
+                        rm -rf /tmp/.docker
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'deploy-ssh-credentials',
+                        usernameVariable: 'DEPLOY_USER',
+                        passwordVariable: 'DEPLOY_PASSWORD'
+                    ),
+                    usernamePassword(
+                        credentialsId: 'harbor-credentials',
+                        usernameVariable: 'HARBOR_USERNAME',
+                        passwordVariable: 'HARBOR_PASSWORD'
+                    ),
+                    file(
+                        credentialsId: 'hybrid-ocr-env',
+                        variable: 'ENV_FILE'
+                    )
+                ]) {
+                    sh '''
+                        sed 's/^export //' "$ENV_FILE" > /tmp/hybrid_ocr_docker.env
+
+                        sshpass -p "$DEPLOY_PASSWORD" scp -o StrictHostKeyChecking=no \
+                            /tmp/hybrid_ocr_docker.env "$DEPLOY_USER@$DEPLOY_HOST:/tmp/hybrid_ocr.env"
+
+                        rm -f /tmp/hybrid_ocr_docker.env
+
+                        sshpass -p "$DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no \
+                            "$DEPLOY_USER@$DEPLOY_HOST" bash <<REMOTE
+                            set -euo pipefail
+
+                            mkdir -p /tmp/.docker_deploy
+                            HARBOR_AUTH=\$(echo -n "${HARBOR_USERNAME}:${HARBOR_PASSWORD}" | base64 | tr -d '\n')
+                            cat > /tmp/.docker_deploy/config.json <<DOCKERCFG
+{
+  "auths": {
+    "${HARBOR_REGISTRY}": {
+      "auth": "\${HARBOR_AUTH}"
+    }
+  }
+}
+DOCKERCFG
+
+                            docker --config /tmp/.docker_deploy pull \
+                                ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
+                            rm -rf /tmp/.docker_deploy
+
+                            docker stop ${CONTAINER_NAME} || true
+                            docker rm   ${CONTAINER_NAME} || true
+
+                            docker volume create ${WEIGHTS_VOLUME} || true
+
+                            docker run --restart unless-stopped -d \
+                                --name ${CONTAINER_NAME} \
+                                --gpus all \
+                                --env-file /tmp/hybrid_ocr.env \
+                                -v ${WEIGHTS_VOLUME}:/app/weights \
+                                ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
+
+                            rm -f /tmp/hybrid_ocr.env
+REMOTE
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Deployment of hybrid_ocr_consumer completed successfully. Build #${env.BUILD_NUMBER}"
+        }
+        failure {
+            echo "Pipeline failed on build #${env.BUILD_NUMBER}. Check logs for details."
+        }
+    }
+}
