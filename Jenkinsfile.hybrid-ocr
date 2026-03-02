@@ -8,7 +8,7 @@ pipeline {
         LATEST_TAG      = 'dev-latest'
         DOCKER_BUILDKIT = '0'
         DOCKER_HOST     = 'unix:///var/run/docker.sock'
-        DEPLOY_HOST     = '172.16.6.xx'
+        DEPLOY_HOST     = ''
         CONTAINER_NAME  = 'hybrid-ocr-consumer'
         WEIGHTS_VOLUME  = 'hybrid-ocr-weights'
     }
