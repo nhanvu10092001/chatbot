@@ -224,7 +224,7 @@ class SectionKIEPipeline(BasePipeline):
             for w in sec_words:
                 bbox = w.get("bbox", [])
                 if len(bbox) == 4:
-                    x1, y1, x2, y2 = bbox
+                    x1, y1, x2, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
                     all_ocr_words.append({**w, "bbox": [
                         x1,
                         (y1 * section_height + y_start) / img_height,

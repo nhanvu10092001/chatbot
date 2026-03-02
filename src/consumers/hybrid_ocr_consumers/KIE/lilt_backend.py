@@ -32,16 +32,23 @@ from .kie_backend import KIEBackend
 
 
 def normalize_box(box, width, height):
-    """Normalize bbox from pixel coordinates to [0, 1000] range."""
+    """Normalize bbox from pixel coordinates to [0, 1000] range (clamped).
+
+    Enforces x0 <= x1 and y0 <= y1 to prevent negative widths/heights,
+    which would cause invalid embedding indices in LiLT's layout embeddings.
+    """
     if width == 0 or height == 0:
         return [0, 0, 0, 0]
 
-    x0, y0, x1, y1 = box
+    x0, y0, x1, y1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
+    # Ensure proper ordering — OCR may return inverted coordinates
+    x0, x1 = min(x0, x1), max(x0, x1)
+    y0, y1 = min(y0, y1), max(y0, y1)
     return [
-        int(1000 * x0 / width),
-        int(1000 * y0 / height),
-        int(1000 * x1 / width),
-        int(1000 * y1 / height),
+        min(1000, max(0, int(1000 * x0 / width))),
+        min(1000, max(0, int(1000 * y0 / height))),
+        min(1000, max(0, int(1000 * x1 / width))),
+        min(1000, max(0, int(1000 * y1 / height))),
     ]
 
 
@@ -262,10 +269,35 @@ class LiLTKIEBackend(KIEBackend):
                 return_tensors='pt',
             )
 
+            vocab_size = self.model.config.vocab_size
+            max_2d_pos = getattr(self.model.config, 'max_2d_position_embeddings', 1024)
+
+            input_ids = encoding['input_ids']
+            if input_ids.max() >= vocab_size:
+                import warnings
+                warnings.warn(
+                    f"input_ids max value {input_ids.max().item()} >= vocab_size {vocab_size}. "
+                    "Clamping — check tokenizer/model vocab compatibility."
+                )
+                input_ids = input_ids.clamp(0, vocab_size - 1)
+
+            bbox = encoding['bbox'].long()
+            if bbox.max() >= max_2d_pos:
+                import warnings
+                warnings.warn(
+                    f"bbox max value {bbox.max().item()} >= max_2d_position_embeddings {max_2d_pos}. "
+                    "Clamping bbox coordinates."
+                )
+                bbox = bbox.clamp(0, max_2d_pos - 1)
+            # Ensure x1 >= x0 and y1 >= y0 so LiLT's width/height embeddings
+            # (bbox[:,.,2]-bbox[:,.,0] and bbox[:,.,3]-bbox[:,.,1]) are non-negative.
+            bbox[:, :, 2] = torch.maximum(bbox[:, :, 2], bbox[:, :, 0])
+            bbox[:, :, 3] = torch.maximum(bbox[:, :, 3], bbox[:, :, 1])
+
             inputs = {
-                'input_ids': encoding['input_ids'].to(self.device),
+                'input_ids': input_ids.to(self.device),
                 'attention_mask': encoding['attention_mask'].to(self.device),
-                'bbox': encoding['bbox'].long().to(self.device),
+                'bbox': bbox.to(self.device),
             }
 
             with torch.no_grad():
