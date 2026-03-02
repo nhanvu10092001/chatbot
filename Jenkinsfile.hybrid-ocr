@@ -78,11 +78,11 @@ pipeline {
                         printf '{"auths":{"%s":{"auth":"%s"}}}' "${HARBOR_REGISTRY}" "${HARBOR_AUTH}" \
                             > /tmp/.docker_deploy/config.json
 
-                        # SCP both files to deploy server
+                        # SCP files to deploy server
                         sshpass -p "$DEPLOY_PASSWORD" scp -o StrictHostKeyChecking=no \
                             /tmp/hybrid_ocr_docker.env "$DEPLOY_USER@$DEPLOY_HOST:/tmp/hybrid_ocr.env"
-                        sshpass -p "$DEPLOY_PASSWORD" scp -o StrictHostKeyChecking=no -r \
-                            /tmp/.docker_deploy "$DEPLOY_USER@$DEPLOY_HOST:/tmp/.docker_deploy"
+                        sshpass -p "$DEPLOY_PASSWORD" scp -o StrictHostKeyChecking=no \
+                            /tmp/.docker_deploy/config.json "$DEPLOY_USER@$DEPLOY_HOST:/tmp/harbor_config.json"
 
                         rm -f /tmp/hybrid_ocr_docker.env
                         rm -rf /tmp/.docker_deploy
@@ -90,6 +90,9 @@ pipeline {
                         sshpass -p "$DEPLOY_PASSWORD" ssh -o StrictHostKeyChecking=no \
                             "$DEPLOY_USER@$DEPLOY_HOST" bash <<REMOTE
                             set -euo pipefail
+
+                            mkdir -p /tmp/.docker_deploy
+                            mv /tmp/harbor_config.json /tmp/.docker_deploy/config.json
 
                             docker --config /tmp/.docker_deploy pull \
                                 ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
