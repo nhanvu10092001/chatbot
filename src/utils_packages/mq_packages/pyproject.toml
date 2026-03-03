@@ -44,4 +44,4 @@ packages = [
 ]
 
 [project.scripts]
-create-topic = "mq.kafka_topic_creator:main"
+create-topic = "mq.kafka.kafka_topic_creator:main"

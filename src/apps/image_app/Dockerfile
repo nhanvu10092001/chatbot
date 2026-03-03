@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y \
     libssl-dev \
     && pip3 install --upgrade pip setuptools wheel
 # Copy the source code for the Python package to the container
-ADD ./mq_packages /mq_packages
+ADD ./src/utils_packages/mq_packages /mq_packages
 ADD ./src/apps/image_app /image_app
 # WORKDIR /mq_packages
 # Install the package dependencies and build the package

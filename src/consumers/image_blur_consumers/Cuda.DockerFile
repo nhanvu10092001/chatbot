@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y \
 
 # Copy source vào container
 # WORKDIR /build
-COPY ./mq_packages ./mq_packages
+ADD ./src/utils_packages/mq_packages /mq_packages
 COPY ./src/consumers/image_blur_consumers ./image_blur_consumers
 
 # Cài pip & build package

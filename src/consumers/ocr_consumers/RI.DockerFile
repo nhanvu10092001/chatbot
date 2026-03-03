@@ -32,7 +32,7 @@ RUN sh -c "\
 # Copy the source code for the Python package to the container
 # ADD ./mq_packages /mq_packages
 ADD ./src/consumers/ocr_consumers /ocr_consumers
-ADD ./mq_packages /mq_packages
+ADD ./src/utils_packages/mq_packages /mq_packages
 RUN pip install -e mq_packages
 
 WORKDIR /ocr_consumers
