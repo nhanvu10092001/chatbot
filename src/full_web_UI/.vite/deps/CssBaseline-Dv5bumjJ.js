@@ -1,0 +1,83 @@
+import { r as __toESM } from "./chunk-CaR5F9JI.js";
+import { t as require_react } from "./react.js";
+import { kt as require_prop_types, ut as require_jsx_runtime } from "./styled-Dh0Y3BZ0.js";
+import { n as globalCss, t as useDefaultProps } from "./DefaultPropsProvider-BWF_42po.js";
+
+//#region node_modules/@mui/material/esm/CssBaseline/CssBaseline.js
+var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
+var import_prop_types = /* @__PURE__ */ __toESM(require_prop_types(), 1);
+var import_jsx_runtime = require_jsx_runtime();
+var isDynamicSupport = typeof globalCss({}) === "function";
+const html = (theme, enableColorScheme) => ({
+	WebkitFontSmoothing: "antialiased",
+	MozOsxFontSmoothing: "grayscale",
+	boxSizing: "border-box",
+	WebkitTextSizeAdjust: "100%",
+	...enableColorScheme && !theme.vars && { colorScheme: theme.palette.mode }
+});
+const body = (theme) => ({
+	color: (theme.vars || theme).palette.text.primary,
+	...theme.typography.body1,
+	backgroundColor: (theme.vars || theme).palette.background.default,
+	"@media print": { backgroundColor: (theme.vars || theme).palette.common.white }
+});
+const styles = (theme, enableColorScheme = false) => {
+	const colorSchemeStyles = {};
+	if (enableColorScheme && theme.colorSchemes && typeof theme.getColorSchemeSelector === "function") Object.entries(theme.colorSchemes).forEach(([key, scheme]) => {
+		const selector = theme.getColorSchemeSelector(key);
+		if (selector.startsWith("@")) colorSchemeStyles[selector] = { ":root": { colorScheme: scheme.palette?.mode } };
+		else colorSchemeStyles[selector.replace(/\s*&/, "")] = { colorScheme: scheme.palette?.mode };
+	});
+	let defaultStyles = {
+		html: html(theme, enableColorScheme),
+		"*, *::before, *::after": { boxSizing: "inherit" },
+		"strong, b": { fontWeight: theme.typography.fontWeightBold },
+		body: {
+			margin: 0,
+			...body(theme),
+			"&::backdrop": { backgroundColor: (theme.vars || theme).palette.background.default }
+		},
+		...colorSchemeStyles
+	};
+	const themeOverrides = theme.components?.MuiCssBaseline?.styleOverrides;
+	if (themeOverrides) defaultStyles = [defaultStyles, themeOverrides];
+	return defaultStyles;
+};
+var SELECTOR = "mui-ecs";
+var staticStyles = (theme) => {
+	const result = styles(theme, false);
+	const baseStyles = Array.isArray(result) ? result[0] : result;
+	if (!theme.vars && baseStyles) baseStyles.html[`:root:has(${SELECTOR})`] = { colorScheme: theme.palette.mode };
+	if (theme.colorSchemes) Object.entries(theme.colorSchemes).forEach(([key, scheme]) => {
+		const selector = theme.getColorSchemeSelector(key);
+		if (selector.startsWith("@")) baseStyles[selector] = { [`:root:not(:has(.${SELECTOR}))`]: { colorScheme: scheme.palette?.mode } };
+		else baseStyles[selector.replace(/\s*&/, "")] = { [`&:not(:has(.${SELECTOR}))`]: { colorScheme: scheme.palette?.mode } };
+	});
+	return result;
+};
+var GlobalStyles = globalCss(isDynamicSupport ? ({ theme, enableColorScheme }) => styles(theme, enableColorScheme) : ({ theme }) => staticStyles(theme));
+/**
+* Kickstart an elegant, consistent, and simple baseline to build upon.
+*/
+function CssBaseline(inProps) {
+	const { children, enableColorScheme = false } = useDefaultProps({
+		props: inProps,
+		name: "MuiCssBaseline"
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.Fragment, { children: [
+		isDynamicSupport && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(GlobalStyles, { enableColorScheme }),
+		!isDynamicSupport && !enableColorScheme && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+			className: SELECTOR,
+			style: { display: "none" }
+		}),
+		children
+	] });
+}
+CssBaseline.propTypes = {
+	children: import_prop_types.default.node,
+	enableColorScheme: import_prop_types.default.bool
+};
+
+//#endregion
+export { body as n, html as r, CssBaseline as t };
+//# sourceMappingURL=CssBaseline-Dv5bumjJ.js.map
