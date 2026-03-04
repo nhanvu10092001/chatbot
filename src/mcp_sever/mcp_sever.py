@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from typing import Annotated, Optional
@@ -13,11 +14,41 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langchain_tavily import TavilySearch
 from mcp.server.fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
 from structs import DateTimeResponse, FunctionGroupEST, WeatherResponse
 from const import FASTAPI_HOST, FASTAPI_PORT, FS_BUCKET, AUTO_QUOTATION_BUCKET_PATH, SAMPLE_EST_FILE_PATH, WEATHER_API_KEY
 from misc import s3_client, elastic_retrieve_embedding
 from logs import logger
 mcp = FastMCP("Auto Create Quotation", version="0.1.0", host="0.0.0.0", port=2211)
+
+
+# ── HTTP endpoint: download estimation file from S3 ──────────────────
+@mcp.custom_route("/get_estimation_file", methods=["GET"])
+async def get_estimation_file(request: Request):
+    url = request.query_params.get("url")
+    if not url:
+        return JSONResponse({"detail": "Missing 'url' query parameter"}, status_code=400)
+    try:
+        file_path = os.path.join(AUTO_QUOTATION_BUCKET_PATH, url)
+        obj = s3_client.get_object(Bucket=FS_BUCKET, Key=file_path)
+        file_bytes = obj["Body"].read()
+
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+        tmp.write(file_bytes)
+        tmp.close()
+
+        filename = os.path.splitext(url)[0] + ".xlsx"
+        return FileResponse(
+            tmp.name,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename=filename,
+        )
+    except s3_client.exceptions.NoSuchKey:
+        return JSONResponse({"detail": "File not found in MinIO"}, status_code=404)
+    except Exception as e:
+        logger.error(f"Error retrieving file: {e}")
+        return JSONResponse({"detail": f"Error: {e}"}, status_code=500)
 
 
 
@@ -309,9 +340,7 @@ def create_estimation_file(
         object_path=AUTO_QUOTATION_BUCKET_PATH,
     )
     file_key = f"{project_name}.xlsx"
-    host = FASTAPI_HOST
-    port = FASTAPI_PORT
-    return f"http://{host}:{port}/get_estimation_file?url={file_key}"
+    return f"http://{FASTAPI_HOST}:2211/get_estimation_file?url={file_key}"
 
 
 @mcp.tool()

@@ -33,8 +33,20 @@ class BlurringConsumer(AbstractConsumer):
         webhook = data.get("webhook", None)
         logger.info(f"Received message with image_id: {image_id}")
 
-        # Download the original image from S3
-        original_image = download_image_from_s3(s3_path)
+        try:
+            # Download the original image from S3
+            original_image = download_image_from_s3(s3_path)
+        except Exception as e:
+            logger.error(f"Failed to download image from S3 path '{s3_path}': {e}")
+            if webhook:
+                requests.post(
+                    webhook,
+                    json={
+                        "request_id": request_id,
+                        "result": {"error": f"Image not found in S3: {s3_path}"},
+                    },
+                )
+            return
 
         # Process the image by applying the blur
         processed_image = blur_image(original_image)

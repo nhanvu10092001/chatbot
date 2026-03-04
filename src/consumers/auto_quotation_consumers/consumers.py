@@ -29,24 +29,12 @@ class AutoQuotationConsumer(AbstractConsumer):
         super().__init__(self.consumer)
 
     async def start(self, **kwargs):
-        """
-        Starts the consumer and processes messages from the Kafka topic.
-
-        Args:
-            **kwargs: Additional keyword arguments to be passed to the process method.
-
-        Returns:
-            None
-
-        Raises:
-            Exception: If an error occurs during processing.
-
-        Notes:
-            This method is abstract and must be implemented by subclasses.
-
-        """
+        """Start consuming messages from the queue and process them."""
         try:
-            for message in self.consumer:
+            while True:
+                message = self.consumer.get_message()
+                if message is None:
+                    continue
                 try:
                     print("Receive a message from Kafka:", message)
                     await self._process(message, **kwargs)
@@ -55,6 +43,8 @@ class AutoQuotationConsumer(AbstractConsumer):
                     print(f"Consumer error: {traceback.format_exc()}")
                 finally:
                     self.consumer.commit()
+        except Exception as e:
+            print(f"Consumer interrupted: {e}")
         finally:
             self.consumer.close()
 
@@ -66,7 +56,7 @@ class AutoQuotationConsumer(AbstractConsumer):
 
     async def init_consumer(self):
         try:
-            client = MultiServerMCPClient(
+            self._mcp_client = MultiServerMCPClient(
                 {
                     "create_estimation_file": {
                         "url": MCP_SEVER_URL,
@@ -75,10 +65,11 @@ class AutoQuotationConsumer(AbstractConsumer):
                 }
             )
             logger.info(f"Connected to MCP server at {MCP_SEVER_URL}")
-            tools = await client.get_tools()
+            tools = await self._mcp_client.get_tools()
             logger.info(f"Got tools from MCP server: {tools}")
         except Exception as E:
             logger.error(f"Error when get tools from MCP sever at {MCP_SEVER_URL} with error: {E}")
+            self._mcp_client = None
             tools=[]
         llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
         self.checkpointer = AsyncShallowPostgresSaver.from_conn_string(DATA_BASE_URL)

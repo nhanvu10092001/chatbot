@@ -1,8 +1,10 @@
 import os
+from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 MQ_TYPE = os.getenv("MQ_TYPE", "kafka")
-BOOTSTRAP_SERVERS = os.getenv("BOOTSTRAP_SERVERS")
-UPLOAD_CONSUMER_QUEUE = os.getenv("UPLOAD_CONSUMER_QUEUE")
+MQ_BROKER_URL = os.getenv("MQ_BROKER_URL")
 AUTO_QUOTATION_CONSUMER_QUEUE = os.getenv("AUTO_QUOTATION_CONSUMER_QUEUE")
 
 # load fife server environment variables
