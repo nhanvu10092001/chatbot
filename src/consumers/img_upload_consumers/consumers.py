@@ -24,7 +24,7 @@ class UploadConsumer(AbstractConsumer):
         s3_path = data["s3_path"]
         logger.info(f"Received message with image_id: {image_id}")
         mongo_db[IMG_API_DB_UPLOAD_COLLECTION_NAME].insert_one({"image_id": image_id, "s3_path": s3_path})
-        
+        logger.info(f"Saved image_id: {image_id} with s3_path: {s3_path} to MongoDB collection: {IMG_API_DB_UPLOAD_COLLECTION_NAME}")
         logger.info("Processed message with image_id: %s", image_id)
         # Manually commit the offset after processing the message
         self.consumer.commit()

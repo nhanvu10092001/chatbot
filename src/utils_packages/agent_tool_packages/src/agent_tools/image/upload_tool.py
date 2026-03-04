@@ -1,35 +1,39 @@
-"""UploadImageTool — Upload an image to S3 and register in the system.
+"""UploadImageTool — Upload an image to the system via FastAPI.
 
-Wraps the pattern from image_app/img_upload/router.py:
-    - Uploads file to S3 (MinIO)
-    - Publishes metadata to UPLOAD_CONSUMER_QUEUE
-    - Consumer saves metadata to MongoDB
-    - Fire-and-forget: returns image_id + s3_path immediately
+Calls: POST /io/upload_file (multipart file upload)
+The FastAPI endpoint handles S3 upload + MQ dispatch to consumer.
+Returns image_id immediately (fire-and-forget on server side).
+
+Supports two input modes:
+  - image_url:  download from URL, then upload
+  - file_path:  read local file directly (e.g. from Gradio upload)
 """
 
 import os
 from io import BytesIO
-from typing import Any
-from uuid import uuid4
+from typing import Any, Optional
 
-import requests
+import httpx
 from pydantic import BaseModel, Field
 
-from ..abs_interface.result_strategy import ResultStrategy
-from ..abs_interface.service_tool import AbstractServiceTool
+from ..abs_interface.api_tool import AbstractApiTool
 from ..core.registry import ServiceToolRegistry
 
 
 class UploadImageInput(BaseModel):
-    image_url: str = Field(
-        description="URL of the image to download and upload to internal storage. "
-        "The image will be fetched from this URL and stored in S3/MinIO."
+    image_url: Optional[str] = Field(
+        default=None,
+        description="URL of the image to download and upload to internal storage.",
+    )
+    file_path: Optional[str] = Field(
+        default=None,
+        description="Local file path of the image to upload (e.g. from user upload).",
     )
 
 
 @ServiceToolRegistry.register
-class UploadImageTool(AbstractServiceTool):
-    """Upload an image from a URL to internal S3 storage."""
+class UploadImageTool(AbstractApiTool):
+    """Upload an image (from URL or local file) to internal S3 storage via FastAPI."""
 
     @property
     def name(self) -> str:
@@ -38,10 +42,10 @@ class UploadImageTool(AbstractServiceTool):
     @property
     def description(self) -> str:
         return (
-            "Upload an image from a URL to internal storage (S3/MinIO). "
+            "Upload an image to internal storage (S3/MinIO). "
+            "Accepts either image_url (remote) or file_path (local file from user upload). "
             "This is typically the FIRST step before using blur_image or OCR tools. "
-            "Input: image URL. "
-            "Returns: image_id and s3_path needed for subsequent processing tools."
+            "Returns: image_id needed for subsequent processing tools."
         )
 
     @property
@@ -49,56 +53,54 @@ class UploadImageTool(AbstractServiceTool):
         return UploadImageInput
 
     @property
-    def queue_name(self) -> str:
-        return os.getenv("UPLOAD_CONSUMER_QUEUE", "upload_queue")
+    def api_path(self) -> str:
+        return "/io/upload_file"
 
     @property
-    def result_strategy(self) -> ResultStrategy:
-        return ResultStrategy.FIRE_AND_FORGET
+    def is_multipart(self) -> bool:
+        return True
 
-    async def pre_dispatch(self, image_url: str, **_) -> dict:
-        """Download image from URL and upload to S3.
+    def build_request(
+        self,
+        image_url: str | None = None,
+        file_path: str | None = None,
+        **_,
+    ) -> dict:
+        """Build multipart upload request from URL or local file.
 
-        Same pattern as image_app/img_upload/router.py::upload_image
+        Priority: file_path > image_url.
+        The FastAPI endpoint expects: file: UploadFile
         """
-        from ..core.clients import get_s3_client, get_s3_bucket
+        if file_path and os.path.isfile(file_path):
+            # ── Local file ──────────────────────────────────────────
+            filename = os.path.basename(file_path)
+            content_type = "image/png" if filename.lower().endswith(".png") else "image/jpeg"
+            with open(file_path, "rb") as f:
+                file_bytes = f.read()
+            return {
+                "files": {"file": (filename, BytesIO(file_bytes), content_type)},
+            }
 
-        # Download image from URL
-        resp = requests.get(image_url, timeout=30)
-        resp.raise_for_status()
-        file_bytes = BytesIO(resp.content)
+        if image_url:
+            # ── Remote URL ──────────────────────────────────────────
+            try:
+                headers = {"User-Agent": "-Agent/1.0"}
+                resp = httpx.get(image_url, timeout=30, follow_redirects=True, headers=headers)
+                resp.raise_for_status()
+            except httpx.HTTPError as e:
+                raise ValueError(f"Failed to download image from {image_url}: {e}") from e
 
-        # Generate ID and upload to S3
-        image_id = str(uuid4())
-        s3_root = os.getenv("S3_FILE_ROOT_PATH", "img_upload")
-        s3_path = f"{s3_root}/{image_id}"
+            filename = image_url.split("/")[-1].split("?")[0] or "image.jpg"
+            return {
+                "files": {"file": (filename, BytesIO(resp.content), "image/jpeg")},
+            }
 
-        s3 = get_s3_client()
-        bucket = get_s3_bucket()
-        metadata = {
-            "Content-Type": "image/jpeg",
-            "description": "Image uploaded via agent tool",
-        }
-        s3.upload_fileobj(file_bytes, bucket, s3_path, ExtraArgs={"Metadata": metadata})
+        raise ValueError("Either image_url or file_path must be provided.")
 
-        return {"image_id": image_id, "s3_path": s3_path}
-
-    def build_payload(self, image_id: str, s3_path: str, **_) -> dict:
-        """Build payload matching UploadConsumer expected format.
-
-        See: consumers/img_upload_consumers/consumers.py::_process()
-        Expected keys: s3_path, image_id
-        """
-        return {
-            "s3_path": s3_path,
-            "image_id": image_id,
-        }
-
-    def parse_result(self, raw: dict) -> Any:
-        """Return the image_id and s3_path for use in subsequent tools."""
+    def parse_response(self, data: Any) -> Any:
+        """Parse upload response: {"image_id": "..."}"""
         return {
             "status": "uploaded",
-            "image_id": raw.get("image_id", ""),
-            "s3_path": raw.get("s3_path", ""),
-            "message": "Image uploaded successfully. Use image_id and s3_path with blur_image or OCR tools.",
+            "image_id": data.get("image_id", ""),
+            "message": "Image uploaded successfully. Use image_id with blur_image or OCR tools.",
         }

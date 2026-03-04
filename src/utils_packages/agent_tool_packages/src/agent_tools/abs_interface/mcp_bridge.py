@@ -2,6 +2,9 @@
 
 Wraps MCP server tools (FastMCP protocol) into the same ServiceToolRegistry
 so they sit alongside interface-based tools seamlessly.
+
+Compatible with langchain-mcp-adapters >=0.1.0 which removed the context
+manager API. Now uses ``await client.get_tools()`` directly.
 """
 
 from typing import Any
@@ -13,12 +16,15 @@ class MCPToolBridge:
     """Auto-wrap all MCP server tools into ServiceToolRegistry.
 
     Usage:
-        await MCPToolBridge.register_all(
+        tools = await MCPToolBridge.register_all(
             mcp_url="http://localhost:2211/sse",
             server_name="quotation",
         )
-        # All MCP tools now available via ServiceToolRegistry.get_all_langchain_tools()
+        # ... use tools ...
     """
+
+    # Class-level storage for live MCP clients
+    _clients: dict[str, Any] = {}
 
     @classmethod
     async def register_all(
@@ -39,12 +45,19 @@ class MCPToolBridge:
 
         from ..core.registry import ServiceToolRegistry
 
-        registered = []
-        async with MultiServerMCPClient(
+        client = MultiServerMCPClient(
             {server_name: {"url": mcp_url, "transport": "sse"}}
-        ) as client:
-            for tool in client.get_tools():
-                ServiceToolRegistry.register_raw(tool)
-                registered.append(tool)
+        )
+        cls._clients[server_name] = client
+
+        registered = []
+        for tool in await client.get_tools():
+            ServiceToolRegistry.register_raw(tool)
+            registered.append(tool)
 
         return registered
+
+    @classmethod
+    async def shutdown(cls):
+        """Clean up stored MCP client references."""
+        cls._clients.clear()

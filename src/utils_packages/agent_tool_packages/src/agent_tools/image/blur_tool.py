@@ -1,9 +1,12 @@
-"""BlurTool — Blur faces and license plates in an image.
+"""BlurTool — Blur faces and license plates in an image via FastAPI.
 
-Wraps the dispatch pattern from image_app/img_blurring/router.py:
-    - Publishes to BLURRING_CONSUMER_QUEUE
-    - Consumer processes ego_blur → webhooks result to Redis
-    - This tool polls Redis for result (REDIS_POLL strategy)
+Calls:
+    POST /img_blur/image_blur/ with syn=true
+    → FastAPI dispatches to Kafka, consumer processes, webhooks to Redis
+    → FastAPI polls Redis internally and returns blurred image
+
+After receiving the result, generates a presigned MinIO URL so the user
+can download the blurred image.
 """
 
 import os
@@ -11,19 +14,17 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from ..abs_interface.result_strategy import ResultStrategy
-from ..abs_interface.service_tool import AbstractServiceTool
+from ..abs_interface.api_tool import AbstractApiTool
 from ..core.registry import ServiceToolRegistry
 
 
 class BlurInput(BaseModel):
     image_id: str = Field(description="UUID of the uploaded image (from upload_image tool)")
-    s3_path: str = Field(description="S3 object key of the image (from upload_image tool)")
 
 
 @ServiceToolRegistry.register
-class BlurTool(AbstractServiceTool):
-    """Blur faces and license plates in an image using ego_blur models."""
+class BlurTool(AbstractApiTool):
+    """Blur faces and license plates in an image via FastAPI."""
 
     @property
     def name(self) -> str:
@@ -33,9 +34,9 @@ class BlurTool(AbstractServiceTool):
     def description(self) -> str:
         return (
             "Blur faces and license plates in an image for privacy protection. "
-            "Requires image_id and s3_path from a previous upload_image call. "
+            "Requires image_id from a previous upload_image call. "
             "Processing takes a few seconds. "
-            "Returns the S3 path of the blurred image."
+            "Returns a download URL for the blurred image."
         )
 
     @property
@@ -43,57 +44,68 @@ class BlurTool(AbstractServiceTool):
         return BlurInput
 
     @property
-    def queue_name(self) -> str:
-        return os.getenv("BLURRING_CONSUMER_QUEUE", "blurring_queue")
+    def api_path(self) -> str:
+        return "/img_blur/image_blur/"
 
-    @property
-    def result_strategy(self) -> ResultStrategy:
-        return ResultStrategy.REDIS_POLL
+    def build_request(self, image_id: str, **_) -> dict:
+        """Build JSON body matching ImageBlurInput schema.
 
-    @property
-    def webhook_url(self) -> str | None:
-        return os.getenv("FASTAPI_BLUR_WEBHOOK_URL")
-
-    @property
-    def timeout(self) -> int:
-        return 60
-
-    def build_payload(self, image_id: str, s3_path: str, **_) -> dict:
-        """Build payload matching BlurringConsumer expected format.
-
-        See: consumers/image_blur_consumers/consumer.py::_process()
-        Expected keys: s3_path, image_id, request_id (injected), webhook (injected)
+        syn=True so FastAPI waits for the result internally (polls Redis)
+        and returns the blurred image directly.
         """
         return {
-            "s3_path": s3_path,
-            "image_id": image_id,
+            "json": {"image_id": image_id, "syn": True},
         }
 
-    def parse_result(self, raw: dict) -> Any:
-        """Parse the blurred image result.
+    async def execute(self, **kwargs) -> Any:
+        """Override execute to generate presigned URL after blur completes.
 
-        Consumer webhooks: {"request_id": ..., "result": {"s3_blurred_path": "..."}}
-        After Redis poll, raw = {"s3_blurred_path": "..."}
+        The consumer saves blurred images at: blur_processed/{image_id}.jpeg
+        After the API call succeeds, we generate a presigned MinIO URL for download.
         """
-        from ..core.clients import get_s3_client, get_s3_bucket
+        result = await super().execute(**kwargs)
 
-        s3_blurred_path = raw.get("s3_blurred_path", "")
-        download_url = ""
-        if s3_blurred_path:
-            try:
-                s3 = get_s3_client()
-                bucket = get_s3_bucket()
-                download_url = s3.generate_presigned_url(
-                    "get_object",
-                    Params={"Bucket": bucket, "Key": s3_blurred_path},
-                    ExpiresIn=3600,
+        # If blur succeeded (binary image returned), generate download URL
+        image_id = kwargs.get("image_id", "")
+        if isinstance(result, dict) and result.get("status") == "completed" and image_id:
+            s3_blurred_path = f"blur_processed/{image_id}.jpeg"
+            download_url = self._generate_presigned_url(s3_blurred_path)
+            if download_url:
+                result["download_url"] = download_url
+                result["s3_blurred_path"] = s3_blurred_path
+                result["message"] = (
+                    f"Image blurred successfully. "
+                    f"Download the blurred image here: {download_url}"
                 )
-            except Exception:
-                download_url = ""
+
+        return result
+
+    def parse_response(self, data: Any) -> Any:
+        """Parse the blur result."""
+        if isinstance(data, dict) and data.get("status") == "timeout":
+            return {
+                "status": "timeout",
+                "message": data.get("message", "Blur processing timed out."),
+            }
 
         return {
             "status": "completed",
-            "s3_blurred_path": s3_blurred_path,
-            "download_url": download_url,
-            "message": "Image has been blurred successfully. Use the download_url to view/download the blurred image.",
+            "result": data,
+            "message": "Image has been blurred successfully.",
         }
+
+    @staticmethod
+    def _generate_presigned_url(s3_path: str) -> str:
+        """Generate a presigned MinIO URL for downloading the blurred image."""
+        try:
+            from ..core.clients import get_s3_client, get_s3_bucket
+
+            s3 = get_s3_client()
+            bucket = get_s3_bucket()
+            return s3.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": bucket, "Key": s3_path},
+                ExpiresIn=3600,
+            )
+        except Exception:
+            return ""

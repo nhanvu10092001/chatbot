@@ -71,6 +71,29 @@ class ServiceToolRegistry:
         return cls._tools.get(name)
 
     @classmethod
+    def get_tools_by_names(cls, names: list[str]) -> list[BaseTool]:
+        """Get a subset of registered tools as LangChain tools, filtered by name.
+
+        Args:
+            names: List of tool names to include.
+
+        Returns:
+            List of LangChain BaseTool instances matching the given names.
+        """
+        tools = []
+        for name in names:
+            tool = cls._tools.get(name)
+            if tool:
+                tools.append(tool.as_langchain_tool())
+            else:
+                # Check raw tools
+                for raw in cls._raw_tools:
+                    if raw.name == name:
+                        tools.append(raw)
+                        break
+        return tools
+
+    @classmethod
     def get_all_langchain_tools(cls) -> list[BaseTool]:
         """Export ALL tools as LangChain tools for Deep Agent registration.
 

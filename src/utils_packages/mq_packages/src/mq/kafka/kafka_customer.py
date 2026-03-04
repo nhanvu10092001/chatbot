@@ -17,6 +17,9 @@ class FusiKafkaConsumer(ConsumerInterface):
                 enable_auto_commit=False,
                 auto_offset_reset="earliest",
                 group_id=group_id,
+                max_poll_interval_ms=600000,    # 10 min — allow slow processing (blur, OCR)
+                session_timeout_ms=60000,       # 60s heartbeat timeout
+                consumer_timeout_ms=1000,       # 1s poll timeout so get_message() doesn't block forever
         )
 
     def get_message(self):

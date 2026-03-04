@@ -5,17 +5,24 @@ from langchain_openai import OpenAIEmbeddings
 from const import ELASTICSEARCH_URL, ELASTICSEARCH_INDEX, ELASTICSEARCH_USERNAME, ELASTICSEARCH_PASSWORD
 MODEL_NAMES = "text-embedding-3-small"
 
+# Lazy-initialized — only created on first call to elastic_retrieve_embedding()
+# so the MCP server can start even when Elasticsearch is not available yet.
+_elastic_vector_search = None
 
-embeddings = OpenAIEmbeddings(model=MODEL_NAMES)
 
-elastic_vector_search = ElasticsearchStore(
-    es_url=ELASTICSEARCH_URL,
-    index_name=ELASTICSEARCH_INDEX,
-    embedding=embeddings,
-    es_user=ELASTICSEARCH_USERNAME,
-    es_password=ELASTICSEARCH_PASSWORD,
-    es_params={"verify_certs": False},
-)
+def _get_elastic_store() -> ElasticsearchStore:
+    global _elastic_vector_search
+    if _elastic_vector_search is None:
+        embeddings = OpenAIEmbeddings(model=MODEL_NAMES)
+        _elastic_vector_search = ElasticsearchStore(
+            es_url=ELASTICSEARCH_URL,
+            index_name=ELASTICSEARCH_INDEX,
+            embedding=embeddings,
+            es_user=ELASTICSEARCH_USERNAME,
+            es_password=ELASTICSEARCH_PASSWORD,
+            es_params={"verify_certs": False},
+        )
+    return _elastic_vector_search
 
 
 def elastic_retrieve_embedding(query: str, k: int = 1) -> dict:
@@ -32,7 +39,7 @@ def elastic_retrieve_embedding(query: str, k: int = 1) -> dict:
     to the generated Excel file, with the specified media type and filename.
     """
 
-    result_query = elastic_vector_search.similarity_search(query=query, k=k)
+    result_query = _get_elastic_store().similarity_search(query=query, k=k)
 
     return {
         "message": "Extraction complete",
