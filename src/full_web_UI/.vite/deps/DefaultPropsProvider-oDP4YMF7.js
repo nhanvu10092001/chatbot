@@ -1,6 +1,6 @@
 import { r as __toESM } from "./chunk-CaR5F9JI.js";
+import { Ct as isPlainObject, Dt as require_prop_types, M as DefaultPropsProvider$1, N as useDefaultProps$1, a as identifier_default, et as GlobalStyles$1, ht as defaultSxConfig, o as defaultTheme, st as require_jsx_runtime } from "./styled-BcxrSeJX.js";
 import { t as require_react } from "./react.js";
-import { Et as isPlainObject, N as DefaultPropsProvider$1, P as useDefaultProps$1, a as identifier_default, kt as require_prop_types, o as defaultTheme, rt as GlobalStyles$1, ut as require_jsx_runtime, vt as defaultSxConfig } from "./styled-Dh0Y3BZ0.js";
 
 //#region node_modules/@mui/system/esm/styleFunctionSx/extendSxProp.js
 var splitProps = (props) => {
@@ -88,4 +88,4 @@ function useDefaultProps(params) {
 
 //#endregion
 export { extendSxProp as a, GlobalStyles as i, globalCss as n, internal_createExtendSxProp as r, useDefaultProps as t };
-//# sourceMappingURL=DefaultPropsProvider-BWF_42po.js.map
+//# sourceMappingURL=DefaultPropsProvider-oDP4YMF7.js.map

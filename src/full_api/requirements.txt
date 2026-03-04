@@ -98,3 +98,7 @@ passlib[bcrypt]
 bcrypt
 pydantic[email]
 alembic
+langgraph
+langchain-openai
+langgraph-checkpoint-postgres
+psycopg[binary]

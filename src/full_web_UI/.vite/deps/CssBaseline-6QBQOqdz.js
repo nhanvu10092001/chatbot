@@ -1,7 +1,7 @@
 import { r as __toESM } from "./chunk-CaR5F9JI.js";
+import { Dt as require_prop_types, st as require_jsx_runtime } from "./styled-BcxrSeJX.js";
 import { t as require_react } from "./react.js";
-import { kt as require_prop_types, ut as require_jsx_runtime } from "./styled-Dh0Y3BZ0.js";
-import { n as globalCss, t as useDefaultProps } from "./DefaultPropsProvider-BWF_42po.js";
+import { n as globalCss, t as useDefaultProps } from "./DefaultPropsProvider-oDP4YMF7.js";
 
 //#region node_modules/@mui/material/esm/CssBaseline/CssBaseline.js
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
@@ -80,4 +80,4 @@ CssBaseline.propTypes = {
 
 //#endregion
 export { body as n, html as r, CssBaseline as t };
-//# sourceMappingURL=CssBaseline-Dv5bumjJ.js.map
+//# sourceMappingURL=CssBaseline-6QBQOqdz.js.map

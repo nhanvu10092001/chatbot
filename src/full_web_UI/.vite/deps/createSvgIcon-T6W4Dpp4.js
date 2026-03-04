@@ -1,8 +1,12 @@
 import { r as __toESM } from "./chunk-CaR5F9JI.js";
+import { $ as generateUtilityClass, Dt as require_prop_types, Et as clsx, Ot as capitalize, Tt as composeClasses, k as unstable_memoTheme, st as require_jsx_runtime, t as styled } from "./styled-BcxrSeJX.js";
 import { t as require_react } from "./react.js";
-import { A as unstable_memoTheme, D as composeClasses, Ot as capitalize, et as generateUtilityClass, kt as require_prop_types, t as styled, tt as clsx, ut as require_jsx_runtime } from "./styled-Dh0Y3BZ0.js";
-import { t as useDefaultProps } from "./DefaultPropsProvider-BWF_42po.js";
+import { t as useDefaultProps } from "./DefaultPropsProvider-oDP4YMF7.js";
 
+//#region node_modules/@mui/material/esm/utils/capitalize.js
+var capitalize_default = capitalize;
+
+//#endregion
 //#region node_modules/@mui/utils/esm/generateUtilityClasses/generateUtilityClasses.js
 function generateUtilityClasses(componentName, slots, globalStatePrefix = "Mui") {
 	const result = {};
@@ -11,10 +15,6 @@ function generateUtilityClasses(componentName, slots, globalStatePrefix = "Mui")
 	});
 	return result;
 }
-
-//#endregion
-//#region node_modules/@mui/material/esm/utils/capitalize.js
-var capitalize_default = capitalize;
 
 //#endregion
 //#region node_modules/@mui/material/esm/utils/memoTheme.js
@@ -201,5 +201,5 @@ function createSvgIcon(path, displayName) {
 }
 
 //#endregion
-export { memoTheme as a, svgIconClasses as i, SvgIcon as n, capitalize_default as o, getSvgIconUtilityClass as r, generateUtilityClasses as s, createSvgIcon as t };
-//# sourceMappingURL=createSvgIcon-DqnvckFs.js.map
+export { memoTheme as a, svgIconClasses as i, SvgIcon as n, generateUtilityClasses as o, getSvgIconUtilityClass as r, capitalize_default as s, createSvgIcon as t };
+//# sourceMappingURL=createSvgIcon-T6W4Dpp4.js.map

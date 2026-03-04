@@ -1,5 +1,6 @@
 import os
 import tempfile
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
@@ -9,6 +10,8 @@ from fastapi.exceptions import HTTPException
 from services.chatbot_app.auto_quotation.router import router as auto_quotation_router
 from services.chatbot_app.file_upload.router import router as file_upload_router
 from services.chatbot_app.webhook.router import router as chatbot_webhook_router
+from services.chatbot_app.chat.router import router as chat_router
+from services.chatbot_app.chat.agent import chat_agent
 
 # Image app routers
 from services.image_app.img_upload.router import router as upload_router
@@ -32,7 +35,21 @@ from const import AUTO_QUOTATION_BUCKET_PATH, FS_BUCKET, AUTO_QUOTATION_PORT, FA
 from fastapi.middleware.cors import CORSMiddleware
 from const import CORS_ORIGINS
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app):
+    # Startup
+    logger.info("Starting up chatbot agent")
+    await chat_agent.setup()
+    logger.info("Chatbot agent started successfully")
+    yield
+    # Shutdown
+    logger.info("Shutting down chatbot agent")
+    await chat_agent.shutdown()
+    logger.info("Chatbot agent shutdown completed")
+
+
+app = FastAPI(lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -50,6 +67,7 @@ app.include_router(auth_router)
 app.include_router(auto_quotation_router)
 app.include_router(file_upload_router)
 app.include_router(chatbot_webhook_router)
+app.include_router(chat_router)
 
 # ==================== Image App Routes ====================
 app.include_router(upload_router)

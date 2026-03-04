@@ -1,6 +1,6 @@
 import { t as __commonJSMin } from "./chunk-CaR5F9JI.js";
 import { t as require_react } from "./react.js";
-import { t as require_react_dom } from "./react-dom-D7Mh0uQr.js";
+import { t as require_react_dom } from "./react-dom-DVUu02wu.js";
 
 //#region node_modules/scheduler/cjs/scheduler.development.js
 /**
