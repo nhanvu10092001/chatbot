@@ -10,6 +10,7 @@ from database import Base
 
 # Import all models để Alembic detect được
 from auth.models import Account  # noqa: F401
+from services.image_app.img_upload.models import UploadedFile  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
