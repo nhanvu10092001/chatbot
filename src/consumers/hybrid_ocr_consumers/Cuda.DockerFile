@@ -43,13 +43,13 @@ ENTRYPOINT ["/bin/sh", "-c", "\
     set -e; \
     echo '📡 Setting up MinIO alias...'; \
     mc alias set minio \"$FS_ENDPOINT\" \"$FS_ACCESS_KEY\" \"$FS_SECRET_KEY\" --quiet; \
-    if [ ! -f /app/weights/layoutxlm_multi_method/model.safetensors ]; then \
+    if [ ! -f /app/weights/layoutxlm_multi_method/final_model/model.safetensors ]; then \
     echo '⬇️ Downloading layoutxlm weights from MinIO...'; \
     mc cp --recursive minio/$FS_BUCKET/weights/layoutxlm_multi_method /app/weights/; \
     else \
     echo '✅ layoutxlm weights already exist.'; \
     fi; \
-    if [ ! -f /app/weights/lilt_multi_method/model.safetensors ]; then \
+    if [ ! -f /app/weights/lilt_multi_method/final_model/model.safetensors ]; then \
     echo '⬇️ Downloading lilt weights from MinIO...'; \
     mc cp --recursive minio/$FS_BUCKET/weights/lilt_multi_method /app/weights/; \
     else \
