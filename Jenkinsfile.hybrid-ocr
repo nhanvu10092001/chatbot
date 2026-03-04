@@ -2,15 +2,16 @@ pipeline {
     agent any
 
     environment {
-        HARBOR_REGISTRY = ''
-        HARBOR_PROJECT  = ''
-        IMAGE_NAME      = 'hybrid_ocr_consumer'
-        LATEST_TAG      = 'dev-latest'
-        DOCKER_BUILDKIT = '0'
-        DOCKER_HOST     = 'unix:///var/run/docker.sock'
-        DEPLOY_HOST     = ''
-        CONTAINER_NAME  = 'hybrid-ocr-consumer'
-        WEIGHTS_VOLUME  = 'hybrid-ocr-weights'
+        HARBOR_REGISTRY          = ''
+        HARBOR_PROJECT           = ''
+        IMAGE_NAME               = 'hybrid_ocr_consumer'
+        LATEST_TAG               = 'dev-latest'
+        DOCKER_BUILDKIT          = '0'
+        DOCKER_HOST              = 'unix:///var/run/docker.sock'
+        DEPLOY_HOST              = ''
+        CONTAINER_HYBRID_OCR     = 'hybrid_ocr_consumer'
+        CONTAINER_SECTION_KIE    = 'section_kie_consumer'
+        WEIGHTS_VOLUME           = 'hybrid-ocr-weights'
     }
 
     stages {
@@ -98,17 +99,31 @@ pipeline {
                                 ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
                             rm -rf /tmp/.docker_deploy
 
-                            docker stop ${CONTAINER_NAME} || true
-                            docker rm   ${CONTAINER_NAME} || true
-
                             docker volume create ${WEIGHTS_VOLUME} || true
 
+                            docker stop ${CONTAINER_HYBRID_OCR} || true
+                            docker rm   ${CONTAINER_HYBRID_OCR} || true
+
                             docker run --restart unless-stopped -d \
-                                --name ${CONTAINER_NAME} \
+                                --name ${CONTAINER_HYBRID_OCR} \
                                 --gpus all \
                                 --env-file /tmp/hybrid_ocr.env \
                                 -v ${WEIGHTS_VOLUME}:/app/weights \
-                                ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG}
+                                --network my_shared_network \
+                                ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG} \
+                                python consumers.py
+
+                            docker stop ${CONTAINER_SECTION_KIE} || true
+                            docker rm   ${CONTAINER_SECTION_KIE} || true
+
+                            docker run --restart unless-stopped -d \
+                                --name ${CONTAINER_SECTION_KIE} \
+                                --gpus all \
+                                --env-file /tmp/hybrid_ocr.env \
+                                -v ${WEIGHTS_VOLUME}:/app/weights \
+                                --network my_shared_network \
+                                ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${IMAGE_NAME}:${LATEST_TAG} \
+                                python section_kie_consumer.py
 
                             rm -f /tmp/hybrid_ocr.env
 REMOTE
@@ -120,7 +135,7 @@ REMOTE
 
     post {
         success {
-            echo "Deployment of hybrid_ocr_consumer completed successfully. Build #${env.BUILD_NUMBER}"
+            echo "Deployment of hybrid_ocr_consumer and section_kie_consumer completed successfully. Build #${env.BUILD_NUMBER}"
         }
         failure {
             echo "Pipeline failed on build #${env.BUILD_NUMBER}. Check logs for details."
