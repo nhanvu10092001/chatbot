@@ -1,0 +1,62 @@
+[project]
+name = "llm-utils-mcp-io"
+version = "0.1.0"
+description = "MCP IO tools package providing file system and data I/O operations"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "llm-utils-mcp",
+    "aiofiles>=23.0.0",
+    "pathlib>=1.0.0",
+    "typing-extensions>=4.0.0",
+]
+
+[tool.uv.sources]
+llm-utils-mcp = { workspace = true }
+
+[project.optional-dependencies]
+# Enhanced file operations
+enhanced = [
+    "watchdog>=3.0.0",
+    "chardet>=5.0.0",
+    "python-magic>=0.4.0",
+]
+# CSV and data processing
+data = [
+    "pandas>=2.0.0",
+    "openpyxl>=3.0.0",
+    "xlsxwriter>=3.0.0",
+]
+# Archive operations
+archive = [
+    "py7zr>=0.20.0",
+    "rarfile>=4.0",
+]
+# Full installation with all features
+full = [
+    "watchdog>=3.0.0",
+    "chardet>=5.0.0", 
+    "python-magic>=0.4.0",
+    "pandas>=2.0.0",
+    "openpyxl>=3.0.0",
+    "xlsxwriter>=3.0.0",
+    "py7zr>=0.20.0",
+    "rarfile>=4.0",
+]
+# Development dependencies
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.0.0",
+]
+
+[project.entry-points."llm_utils.plugins"]
+mcp_io_tools = "llm_utils_mcp_io:MCPIOToolsPlugin"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_utils_mcp_io"]
+

@@ -1,42 +1,54 @@
-# [build-system]
-# requires = ["hatchling", "hatch"]
-# build-backend = "hatchling.build"
-[build-system]
-requires = ["setuptools", "wheel"]
-build-backend = "setuptools.build_meta"
-
-[project]
-name = "hlg-rag-library"
-version = "0.0.3"
-authors = [
-  { name="", email="" },
-]
-description = "a small package to control message queue"
-readme = "README.md"
-license = { file = "LICENSE" }
-requires-python = ">=3.10"
-classifiers = [
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.10",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: POSIX :: Linux",
-]
-dependencies = [
-    "langchain==0.3.14", "openai==1.58.1", "langchain-openai==0.3.0", "elasticsearch==8.17.0", "nltk==3.9.1", "flashrank", "langchain-community==0.3.14"
+        [tool.uv.workspace]
+members = [
+    "packages/llm-utils-core",
+    "packages/llm-utils-llm",
+    "packages/llm-utils-rag", 
+    "packages/llm-utils-vector",
+    "packages/llm-utils-mcp",
+    "packages/llm-utils-mcp-io"
 ]
 
-[project.urls]
-homepage = ""
-issues = ""
-
-[project.optional-dependencies]
+# Development dependencies for the entire workspace
+[dependency-groups]
 dev = [
-    "pytest>=6.0",  # Testing framework
-    "black>=22.0",  # Code formatter~
-    "fire",         # Command-line interface
+    "black>=25.1.0",
+    "chardet>=5.2.0",
+    "fastapi>=0.116.1",
+    "mypy>=1.17.1",
+    "ruff>=0.12.9",
+    "uvicorn>=0.35.0",
+]
+# MCP with all features for demo (includes MCPO)
+mcp-full = [
+    { include-group = "dev" },
+    "llm-utils-mcp[full]"
+]
+# RAG with all features for demo (includes all vector stores and LLM providers)
+rag = [
+    { include-group = "dev" },
+    "llm-utils-rag[all]",
+    "llm-utils-llm[all]",
+    "llm-utils-vector[all]",
+    "python-dotenv>=1.0.0",
 ]
 
-[tool.hatch.build.targets.wheel]
-packages = [
-    "hlg_rag_utils",
-]
+[tool.uv.sources]
+llm-utils-mcp = { workspace = true }
+llm-utils-mcp-io = { workspace = true }
+llm-utils-rag = { workspace = true }
+llm-utils-llm = { workspace = true }
+llm-utils-vector = { workspace = true }
+llm-utils-core = { workspace = true }
+
+[tool.black]
+line-length = 88
+target-version = ['py39']
+
+[tool.ruff]
+line-length = 88
+target-version = "py39"
+
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true

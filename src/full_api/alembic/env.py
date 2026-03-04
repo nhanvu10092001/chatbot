@@ -9,7 +9,7 @@ from const import DATABASE_URL
 from database import Base
 
 # Import all models để Alembic detect được
-from auth.models import Account  # noqa: F401
+from auth.models import Account, UserSettings  # noqa: F401
 from services.image_app.img_upload.models import UploadedFile  # noqa: F401
 from services.chatbot_app.chat.models import ChatThread, ChatMessage, ThreadFile  # noqa: F401
 from services.chatbot_app.file_upload.models import ChatUploadedFile  # noqa: F401

@@ -50,3 +50,14 @@ class TokenResponse(BaseModel):
 
 class MessageResponse(BaseModel):
     message: str
+
+
+# ==================== User Settings Schemas ====================
+class UserSettingsUpdate(BaseModel):
+    openai_api_key: Optional[str] = None
+
+
+class UserSettingsResponse(BaseModel):
+    openai_api_key_masked: Optional[str] = None
+    has_openai_key: bool = False
+

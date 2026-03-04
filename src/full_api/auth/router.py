@@ -8,6 +8,7 @@ from auth.schemas import (
     AccountUpdate,
     AccountChangePassword,
     LoginRequest,
+    UserSettingsUpdate,
 )
 from auth.utils import gettoken
 
@@ -58,3 +59,18 @@ async def change_password(request: Request, account_id: str, passwords: AccountC
 async def delete_account(request: Request, account_id: str, db: Session = Depends(get_db)):
     token = gettoken(request)
     return await service.delete_account(token, account_id, db)
+
+
+# ==================== User Settings ====================
+@router.get("/settings")
+async def get_settings(request: Request, db: Session = Depends(get_db)):
+    """Get current user's settings (masked API key)."""
+    token = gettoken(request)
+    return await service.get_user_settings(token, db)
+
+
+@router.put("/settings")
+async def update_settings(request: Request, settings: UserSettingsUpdate, db: Session = Depends(get_db)):
+    """Update current user's settings (OpenAI API key)."""
+    token = gettoken(request)
+    return await service.update_user_settings(token, settings.model_dump(exclude_unset=True), db)

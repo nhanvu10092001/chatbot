@@ -114,3 +114,54 @@ async def delete_account(token: str, account_id: str, db: Session):
     db.delete(account)
     db.commit()
     return {"message": "Account deleted successfully"}
+
+
+async def get_user_settings(token: str, db: Session):
+    """Lấy settings của user hiện tại."""
+    from auth.models import UserSettings
+    from auth.crypto import mask_api_key, decrypt_api_key
+
+    user = get_user_from_token(token, db)
+    settings = db.query(UserSettings).filter(UserSettings.user_id == user.id).first()
+
+    if not settings or not settings.openai_api_key:
+        return {"openai_api_key_masked": None, "has_openai_key": False}
+
+    try:
+        plain_key = decrypt_api_key(settings.openai_api_key)
+        masked = mask_api_key(plain_key)
+    except Exception:
+        masked = "****"
+
+    return {"openai_api_key_masked": masked, "has_openai_key": True}
+
+
+async def update_user_settings(token: str, data: dict, db: Session):
+    """Cập nhật settings của user (encrypt API key trước khi lưu)."""
+    from auth.models import UserSettings
+    from auth.crypto import encrypt_api_key, mask_api_key
+
+    user = get_user_from_token(token, db)
+    settings = db.query(UserSettings).filter(UserSettings.user_id == user.id).first()
+
+    if not settings:
+        settings = UserSettings(user_id=user.id)
+        db.add(settings)
+
+    # Encrypt and save API key
+    if "openai_api_key" in data and data["openai_api_key"] is not None:
+        plain_key = data["openai_api_key"]
+        if plain_key:
+            settings.openai_api_key = encrypt_api_key(plain_key)
+        else:
+            settings.openai_api_key = None
+
+    db.commit()
+    db.refresh(settings)
+
+    masked = mask_api_key(plain_key) if plain_key else None
+    return {
+        "message": "Settings updated successfully",
+        "openai_api_key_masked": masked,
+        "has_openai_key": bool(settings.openai_api_key),
+    }
