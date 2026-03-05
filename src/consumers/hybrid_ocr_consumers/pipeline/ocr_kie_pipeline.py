@@ -2,7 +2,6 @@
 OCR + KIE Pipeline
 Combines OCR text detection with VLM-based key information extraction
 """
-import logging
 from typing import Any, Dict, List
 
 import numpy as np
@@ -10,9 +9,9 @@ import numpy as np
 from .base_pipeline import BasePipeline
 from OCR import OCRFactory
 from KIE import KIEFactory
+from KIE.schema import build_dynamic_schema
 from MAP_BBOX import BBoxMapperFactory
-
-logger = logging.getLogger(__name__)
+from logs import logger
 
 
 class OCRKIEPipeline(BasePipeline):
@@ -57,6 +56,31 @@ class OCRKIEPipeline(BasePipeline):
 
         self._setup_pipeline()
 
+    @staticmethod
+    def _validate_extract_fields(extract_fields: Dict[str, Any]) -> None:
+        """
+        Validate extract_fields structure when provided.
+        Expected format:
+            {
+                "field_name": {"description": "..."},
+                ...
+            }
+        Raises ValueError if structure is invalid.
+        """
+        if not isinstance(extract_fields, dict):
+            raise ValueError(f"extract_fields must be a dict, got {type(extract_fields).__name__}")
+        for field_name, field_info in extract_fields.items():
+            if not isinstance(field_name, str) or not field_name.strip():
+                raise ValueError(f"extract_fields keys must be non-empty strings, got: {field_name!r}")
+            if not isinstance(field_info, dict):
+                raise ValueError(
+                    f"extract_fields['{field_name}'] must be a dict, got {type(field_info).__name__}"
+                )
+            if "description" not in field_info:
+                raise ValueError(
+                    f"extract_fields['{field_name}'] is missing required key 'description'"
+                )
+
     def _setup_pipeline(self):
         """Setup pipeline steps"""
         # Step 1: OCR
@@ -71,7 +95,7 @@ class OCRKIEPipeline(BasePipeline):
         self.add_step(
             name="KIE",
             process_func=self._run_kie,
-            required_inputs=["image", "image_name"],
+            required_inputs=["image", "image_name", "extract_fields", "prompt"],
             output_keys=["kie_result", "kie_raw_result", "kie_usage", "kie_cost"]
         )
 
@@ -79,7 +103,7 @@ class OCRKIEPipeline(BasePipeline):
         self.add_step(
             name="MAP_BBOX",
             process_func=self._run_bbox_mapping,
-            required_inputs=["image", "image_name", "ocr_words", "kie_result"],
+            required_inputs=["image", "image_name", "ocr_words", "kie_result", "extract_fields"],
             output_keys=["bbox_mapping_result"]
         )
 
@@ -119,19 +143,49 @@ class OCRKIEPipeline(BasePipeline):
             "ocr_timing": timing_info
         }
 
-    def _run_kie(self, image: np.ndarray, image_name: str = "image") -> Dict[str, Any]:
+    def _run_kie(self, image: np.ndarray, image_name: str = "image", extract_fields: Dict[str, Any] = None, prompt: str = None) -> Dict[str, Any]:
         """
         Run KIE step
 
-        VLMBackend.extract_with_schema returns:
-            - result: Dict với raw VLM extraction result
-            - usage: Dict với token usage info
-            - cost: Dict với cost breakdown
-
-        VLMBackend.normalize_output_result returns:
-            - Dict với format {key: {"value", "point"}}
+        - extract_fields=None: dùng self.prompt + self.schema cố định.
+        - extract_fields có data: TODO — dynamic KIE.
         """
         self._init_backends()
+
+        if extract_fields:
+            img_h, img_w = image.shape[:2]
+            dynamic_schema = build_dynamic_schema(extract_fields)
+            field_lines = "\n".join(
+                ["Extract the following fields from the document image:"]
+                + [f"- {name}: {info.get('description', '')}" for name, info in extract_fields.items()]
+                + [f"\nFor each field, return the value and center point [x, y] where it appears. Image size: {img_w} (width) x {img_h} (height). Return null if not found."]
+            )
+            dynamic_prompt = f"{prompt}\n{field_lines}" if prompt else field_lines
+            result = self.kie_backend.extract_with_schema(
+                image=image,
+                prompt=dynamic_prompt,
+                schema=dynamic_schema,
+                schema_name="dynamic_extraction_schema",
+                strict=False
+            )
+            # Output đã flat: {field_name: {"value": ..., "point": ...}}
+            formatted_result = {
+                k: {"value": v.get("value") if isinstance(v, dict) else v,
+                    "point": v.get("point") if isinstance(v, dict) else None}
+                for k, v in result["result"].items()
+            }
+            return {
+                "kie_result": formatted_result,
+                "kie_raw_result": result["result"],
+                "kie_usage": result["usage"],
+                "kie_cost": result["cost"]
+            }
+
+        if prompt:
+            logger.warning(
+                "prompt is provided but extract_fields is empty — prompt will be ignored, "
+                "falling back to static Construction Document schema."
+            )
 
         if not self.prompt or not self.schema:
             raise ValueError("Prompt and schema are required for KIE extraction")
@@ -165,7 +219,8 @@ class OCRKIEPipeline(BasePipeline):
         image: np.ndarray,
         image_name: str,
         ocr_words: List[Dict[str, Any]],
-        kie_result: Dict[str, Any]
+        kie_result: Dict[str, Any],
+        extract_fields: Dict[str, Any] = None
     ) -> Dict[str, Any]:
         """
         Run BBox mapping step
@@ -189,7 +244,7 @@ class OCRKIEPipeline(BasePipeline):
         )
 
         # Normalize output with all expected keys
-        key_list = list(self.field_mapping.values())
+        key_list = list(extract_fields.keys()) if extract_fields else list(self.field_mapping.values())
         normalized_results = self.bbox_mapper_backend.normalize_map_bbox_output_results(
             output_results=output_results,
             key_list=key_list,
@@ -233,6 +288,8 @@ class OCRKIEPipeline(BasePipeline):
         self,
         image: np.ndarray,
         image_name: str = "image",
+        extract_fields: Dict[str, Any] = None,
+        prompt: str = None,
         **kwargs
     ) -> Dict[str, Any]:
         """
@@ -241,9 +298,13 @@ class OCRKIEPipeline(BasePipeline):
         Args:
             image: Input image as numpy array
             image_name: Name of the image for debugging
+            extract_fields: Optional dict of fields to extract dynamically.
+                If None, uses the pre-configured schema and prompt.
             **kwargs: Additional context
 
         Returns:
             Dict with ocr, kie and bbox_mapping results
         """
-        return super().run(image, image_name=image_name, **kwargs)
+        if extract_fields:
+            self._validate_extract_fields(extract_fields)
+        return super().run(image, image_name=image_name, extract_fields=extract_fields, prompt=prompt, **kwargs)

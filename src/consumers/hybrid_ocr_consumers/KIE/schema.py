@@ -53,6 +53,30 @@ def create_field_with_point(
     }
 
 
+def build_dynamic_schema(extract_fields: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Build a flat JSON schema from extract_fields dict.
+
+    Args:
+        extract_fields: Dict with format {field_name: {"description": "..."}}
+
+    Returns:
+        Flat JSON schema (no nested sections) compatible with OpenAI structured output
+    """
+    return {
+        "type": "object",
+        "properties": {
+            field_name: create_field_with_point(
+                "string",
+                description=field_info.get("description", "")
+            )
+            for field_name, field_info in extract_fields.items()
+        },
+        "required": [],
+        "additionalProperties": False
+    }
+
+
 def build_response_format(
     schema: Dict[str, Any],
     schema_name: str = "extraction_schema",

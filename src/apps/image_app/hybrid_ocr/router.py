@@ -20,6 +20,24 @@ producer = mq_factory.create_producer(queue_name=HYBRID_OCR_CONSUMER_QUEUE)
 
 @router.post("/extract_key_value/")
 async def send_image_for_processing(hybrid_ocr_input: HybridOCRInput):
+    """
+    Send Image or PDF For Processing
+
+    **extract_fields** (optional): a dict of fields to extract, where each key is the field name
+    and the value is an object with an optional `description`.
+
+    Example:
+    ```json
+    {
+      "image_id": "abc123",
+      "extract_fields": {
+        "invoice_number": { "description": "The invoice number" },
+        "total_amount":   { "description": "Total amount to pay" }
+      },
+      "prompt": ""
+    }
+    ```
+    """
     # Tìm metadata trong MongoDB
     image_metadata = await db[IMG_API_DB_UPLOAD_COLLECTION_NAME].find_one(
         {"image_id": hybrid_ocr_input.image_id}
@@ -37,6 +55,8 @@ async def send_image_for_processing(hybrid_ocr_input: HybridOCRInput):
         "image_id": hybrid_ocr_input.image_id,
         "request_id": request_id,
         "webhook": FASTAPI_HYBRID_OCR_WEBHOOK_URL,
+        "extract_fields": {k: v.model_dump() for k, v in hybrid_ocr_input.extract_fields.items()} if hybrid_ocr_input.extract_fields else None,
+        "prompt": hybrid_ocr_input.prompt or None,
     }
     producer.send(value=payload)
     logger.info("Payload sent to queue: %s", payload)
@@ -46,6 +66,8 @@ async def send_image_for_processing(hybrid_ocr_input: HybridOCRInput):
         "message":    "Job queued. Poll GET /hybrid_ocr/result/{image_id} for the result.",
         "request_id": request_id,
         "image_id":   hybrid_ocr_input.image_id,
+        "extract_fields": {k: v.model_dump() for k, v in hybrid_ocr_input.extract_fields.items()} if hybrid_ocr_input.extract_fields else None,
+        "prompt": hybrid_ocr_input.prompt or None,
     }, status_code=202)
 
 
@@ -68,4 +90,4 @@ async def get_ocr_result(image_id: str):
     return JSONResponse(content={
         "status": "completed",
         "result": ocr_result,
-    }, status_code=200)
+    }, status_code=200) 

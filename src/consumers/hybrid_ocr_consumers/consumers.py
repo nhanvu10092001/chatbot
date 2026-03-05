@@ -120,7 +120,7 @@ class HybridOCRConsumer(AbstractConsumer):
             "ocr_output": ocr_output,
         }
 
-    def _process_pdf_pages(self, pages, image_id):
+    def _process_pdf_pages(self, pages, image_id, extract_fields=None):
         """
         Xử lý nhiều trang PDF với multi-threading cho bước KIE.
         - OCR: tuần tự (PaddleOCR không thread-safe)
@@ -157,6 +157,7 @@ class HybridOCRConsumer(AbstractConsumer):
                     self.pipeline._run_kie,
                     ocr_results[page_num]["image"],
                     ocr_results[page_num]["image_name"],
+                    extract_fields,
                 ): page_num
                 for page_num in ocr_results
             }
@@ -178,6 +179,7 @@ class HybridOCRConsumer(AbstractConsumer):
                 image_name=img_name,
                 ocr_words=ocr_data.get("ocr_words", []),
                 kie_result=kie_data.get("kie_result", {}),
+                extract_fields=extract_fields,
             )
 
             normalized = self._normalize_output(
@@ -194,6 +196,8 @@ class HybridOCRConsumer(AbstractConsumer):
         # Lấy dữ liệu từ Broker
         data = json.loads(message.value.decode('utf-8'))
         image_id = data['image_id']
+        extract_fields = data.get('extract_fields', None)
+        prompt = data.get('prompt', None)
         s3_path = data['s3_path']
         request_id = data['request_id']
         webhook = data.get('webhook', None)
@@ -205,12 +209,12 @@ class HybridOCRConsumer(AbstractConsumer):
             pdf_bytes = download_file_bytes_from_s3(s3_path)
             pages = pdf_to_images(pdf_bytes)
             logger.info(f'PDF split into {len(pages)} pages')
-            all_ocr_output = self._process_pdf_pages(pages, image_id)
+            all_ocr_output = self._process_pdf_pages(pages, image_id, extract_fields=extract_fields)
         else:
             original_image = download_image_from_s3(s3_path)
             logger.info(f'Original image size: {original_image.size}, mode: {original_image.mode}')
             image_array = np.array(original_image)
-            result = self.pipeline.run(image=image_array, image_name=image_id)
+            result = self.pipeline.run(image=image_array, image_name=image_id, extract_fields=extract_fields, prompt=prompt)
             normalized = self._normalize_output(result, image_array, page_num=1)
             all_ocr_output = normalized["ocr_output"]
             gc.collect()
