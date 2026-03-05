@@ -41,6 +41,7 @@ export default function DashboardLayout() {
   const closeTimerRef = useRef(null);
 
   const currentPage = menuItems.find((i) => location.pathname.startsWith(i.path))?.text || "Dashboard";
+  const isChatbot = location.pathname.startsWith("/chatbot");
 
   // Clear any pending close timer
   const cancelClose = useCallback(() => {
@@ -130,7 +131,7 @@ export default function DashboardLayout() {
   );
 
   return (
-    <Box sx={{ display: "flex", minHeight: "100vh", background: "#f0f2f5" }}>
+    <Box sx={{ display: "flex", height: "100vh", background: "#f0f2f5", overflow: "hidden" }}>
       {/* Invisible hover trigger zone at the left edge */}
       {!sidebarOpen && (
         <Box
@@ -169,7 +170,7 @@ export default function DashboardLayout() {
       </Drawer>
 
       {/* Main content */}
-      <Box sx={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <Box sx={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
         {/* Navbar */}
         <AppBar position="sticky" elevation={0}
           sx={{
@@ -243,16 +244,18 @@ export default function DashboardLayout() {
         </AppBar>
 
         {/* Page Content */}
-        <Box sx={{ flex: 1, p: 3, pt: 2, display: "flex", flexDirection: "column" }}>
+        <Box sx={{ flex: 1, p: isChatbot ? 1 : 3, pt: isChatbot ? 1 : 2, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
           <Outlet />
         </Box>
 
-        {/* Footer */}
-        <Box sx={{ py: 2, px: 3, textAlign: "center" }}>
-          <Typography variant="caption" color="text.secondary">
-            © {new Date().getFullYear()}  — Made with ❤️
-          </Typography>
-        </Box>
+        {/* Footer — hidden on chatbot page to maximize space */}
+        {!isChatbot && (
+          <Box sx={{ py: 2, px: 3, textAlign: "center" }}>
+            <Typography variant="caption" color="text.secondary">
+              © {new Date().getFullYear()}  — Made with ❤️
+            </Typography>
+          </Box>
+        )}
       </Box>
     </Box>
   );

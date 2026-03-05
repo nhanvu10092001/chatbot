@@ -94,6 +94,27 @@ class ChatAgent:
         rag_plugin = _make_rag_plugin(api_key)
         rag_query_tool = RAGQueryTool(rag_plugin=rag_plugin)
 
+        # Override _arun to always inject vs_id=[thread_id] for thread-scoped retrieval
+        if collection_name:
+            original_arun = rag_query_tool._arun
+
+            async def scoped_arun(
+                query,
+                collection_name=collection_name,
+                vs_id=None,
+                file_name="",
+                **kwargs,
+            ):
+                return await original_arun(
+                    query=query,
+                    collection_name=collection_name,
+                    vs_id=[collection_name],
+                    file_name=file_name,
+                    **kwargs,
+                )
+
+            rag_query_tool._arun = scoped_arun
+
         tool_node = ToolNode([rag_query_tool])
         result = await tool_node.ainvoke(state)
         return result
@@ -188,6 +209,25 @@ Guidelines:
         if has_rag_files and collection_name:
             rag_plugin = _make_rag_plugin(api_key)
             rag_query_tool = RAGQueryTool(rag_plugin=rag_plugin)
+            # Override _arun to always inject vs_id=[thread_id] for thread-scoped retrieval
+            # original_arun = rag_query_tool._arun
+
+            # async def scoped_arun(
+            #     query,
+            #     collection_name=collection_name,
+            #     vs_id=None,
+            #     file_name="",
+            #     **kwargs,
+            # ):
+            #     return await original_arun(
+            #         query=query,
+            #         collection_name=collection_name,
+            #         vs_id=[collection_name],
+            #         file_name=file_name,
+            #         **kwargs,
+            #     )
+
+            # rag_query_tool._arun = scoped_arun
             model = model.bind_tools([rag_query_tool])
 
         response = await model.ainvoke(full_messages)
@@ -218,6 +258,7 @@ Guidelines:
             metadata={
                 "thread_id": thread_id,
                 "filename": file_name,
+                "vs_id": thread_id,
             },
         )
 
@@ -279,13 +320,16 @@ Guidelines:
                 event_type = event.get("event")
 
                 if event_type == "on_chat_model_stream":
-                    chunk = event.get("data", {}).get("chunk")
-                    if chunk and hasattr(chunk, "content") and chunk.content:
-                        yield {
-                            "type": "content",
-                            "content": chunk.content,
-                            "thread_id": thread_id,
-                        }
+                    metadata = event.get("metadata", {})
+                    # Only stream the main agent model, not the LLM inside RAG tool
+                    if metadata.get("langgraph_node") == "agent":
+                        chunk = event.get("data", {}).get("chunk")
+                        if chunk and hasattr(chunk, "content") and chunk.content:
+                            yield {
+                                "type": "content",
+                                "content": chunk.content,
+                                "thread_id": thread_id,
+                            }
 
             logger.info(f"Chat stream completed for thread {thread_id}")
             yield {"type": "end", "content": "", "thread_id": thread_id}

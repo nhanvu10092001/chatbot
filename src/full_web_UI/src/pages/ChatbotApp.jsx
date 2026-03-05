@@ -40,13 +40,15 @@ export default function ChatbotApp() {
 
   useEffect(() => {
     if (activeThreadId) {
-      loadMessages(activeThreadId);
-      loadThreadFiles(activeThreadId);
+      if (!loading) {
+        loadMessages(activeThreadId);
+        loadThreadFiles(activeThreadId);
+      }
     } else {
       setMessages([]);
       setThreadFiles([]);
     }
-  }, [activeThreadId]);
+  }, [activeThreadId, loading]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -155,6 +157,7 @@ export default function ChatbotApp() {
                 if (accumulated) {
                   setMessages((prev) => [...prev, { role: "assistant", content: accumulated }]);
                   setStreamingContent("");
+                  accumulated = "";
                 }
               } else if (data.type === "error") {
                 setMessages((prev) => [...prev, { role: "assistant", content: "❌ " + data.content }]);
