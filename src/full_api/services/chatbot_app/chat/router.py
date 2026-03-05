@@ -52,6 +52,19 @@ def _thread_has_indexed_files(thread_id: str, db: Session) -> bool:
     ) is not None
 
 
+def _get_thread_file_names(thread_id: str, db: Session) -> list[str]:
+    """Return list of indexed file names for this thread."""
+    files = (
+        db.query(ThreadFile.file_name)
+        .filter(
+            ThreadFile.thread_id == thread_id,
+            ThreadFile.is_indexed == True,
+        )
+        .all()
+    )
+    return [f.file_name for f in files if f.file_name]
+
+
 def _get_api_key_or_raise(user_id: int, db: Session) -> str:
     """Return the user's decrypted OpenAI API key, or raise HTTP 400."""
     from fastapi import HTTPException
@@ -95,7 +108,8 @@ async def stream_chat(
 
         # Check if thread has RAG-indexed files
         has_rag_files = _thread_has_indexed_files(thread_id, db_session)
-        logger.info(f"Thread {thread_id} has_rag_files={has_rag_files}")
+        uploaded_file_names = _get_thread_file_names(thread_id, db_session) if has_rag_files else []
+        logger.info(f"Thread {thread_id} has_rag_files={has_rag_files}, files={uploaded_file_names}")
 
         async def generate_stream() -> AsyncGenerator[str, None]:
             assistant_response = ""
@@ -114,6 +128,7 @@ async def stream_chat(
                     api_key=api_key,
                     config=config,
                     has_rag_files=has_rag_files,
+                    uploaded_file_names=uploaded_file_names,
                 ):
                     logger.debug(f"Received chunk type: {chunk['type']}")
                     if chunk["type"] == "content":
