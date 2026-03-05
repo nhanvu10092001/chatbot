@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Card, Typography, Box, TextField, Button, Alert, Grid, Avatar, Divider,
+  InputAdornment, IconButton,
 } from "@mui/material";
 import SaveIcon from "@mui/icons-material/Save";
 import LockIcon from "@mui/icons-material/Lock";
+import KeyIcon from "@mui/icons-material/Key";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import { authApi } from "../api/authApi";
 import { useAuth } from "../context/AuthContext";
 
@@ -15,18 +19,66 @@ export default function Profile() {
   const [passwordMsg, setPasswordMsg] = useState({ type: "", text: "" });
   const [loading, setLoading] = useState(false);
 
+  // ── OpenAI API Key state ─────────────────────────────────────────────────
+  const [apiKeyForm, setApiKeyForm] = useState({ openai_api_key: "" });
+  const [apiKeyMsg, setApiKeyMsg] = useState({ type: "", text: "" });
+  const [apiKeyMasked, setApiKeyMasked] = useState(null);
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [apiKeyLoading, setApiKeyLoading] = useState(false);
+
+  useEffect(() => {
+    authApi.getSettings().then((res) => {
+      setApiKeyMasked(res.data.openai_api_key_masked);
+      setHasApiKey(res.data.has_openai_key);
+    }).catch(() => {});
+  }, []);
+
   const handleProfileSave = async () => {
     setLoading(true); setProfileMsg({ type: "", text: "" });
-    try { await authApi.updateAccount(user.id, profileForm); await fetchUser(); setProfileMsg({ type: "success", text: "Profile updated!" }); }
-    catch (err) { setProfileMsg({ type: "error", text: err.response?.data?.detail || "Failed" }); }
-    finally { setLoading(false); }
+    try {
+      await authApi.updateAccount(user.id, profileForm);
+      await fetchUser();
+      setProfileMsg({ type: "success", text: "Profile updated!" });
+    } catch (err) {
+      setProfileMsg({ type: "error", text: err.response?.data?.detail || "Failed" });
+    } finally { setLoading(false); }
   };
 
   const handlePasswordChange = async () => {
     setLoading(true); setPasswordMsg({ type: "", text: "" });
-    try { await authApi.changePassword(user.id, passwordForm); setPasswordForm({ old_password: "", new_password: "" }); setPasswordMsg({ type: "success", text: "Password changed!" }); }
-    catch (err) { setPasswordMsg({ type: "error", text: err.response?.data?.detail || "Failed" }); }
-    finally { setLoading(false); }
+    try {
+      await authApi.changePassword(user.id, passwordForm);
+      setPasswordForm({ old_password: "", new_password: "" });
+      setPasswordMsg({ type: "success", text: "Password changed!" });
+    } catch (err) {
+      setPasswordMsg({ type: "error", text: err.response?.data?.detail || "Failed" });
+    } finally { setLoading(false); }
+  };
+
+  const handleApiKeySave = async () => {
+    setApiKeyLoading(true); setApiKeyMsg({ type: "", text: "" });
+    try {
+      const res = await authApi.updateSettings({ openai_api_key: apiKeyForm.openai_api_key });
+      setApiKeyMasked(res.data.openai_api_key_masked);
+      setHasApiKey(res.data.has_openai_key);
+      setApiKeyForm({ openai_api_key: "" });
+      setApiKeyMsg({ type: "success", text: "API key saved successfully!" });
+    } catch (err) {
+      setApiKeyMsg({ type: "error", text: err.response?.data?.detail || "Failed to save API key" });
+    } finally { setApiKeyLoading(false); }
+  };
+
+  const handleApiKeyRemove = async () => {
+    setApiKeyLoading(true); setApiKeyMsg({ type: "", text: "" });
+    try {
+      await authApi.updateSettings({ openai_api_key: null });
+      setApiKeyMasked(null);
+      setHasApiKey(false);
+      setApiKeyMsg({ type: "success", text: "API key removed." });
+    } catch (err) {
+      setApiKeyMsg({ type: "error", text: err.response?.data?.detail || "Failed" });
+    } finally { setApiKeyLoading(false); }
   };
 
   return (
@@ -56,11 +108,20 @@ export default function Profile() {
                 {user?.is_superuser ? "⭐ Admin" : "User"}
               </Typography>
             </Box>
+
+            {/* API key status badge */}
+            <Divider sx={{ my: 2 }} />
+            <Box display="flex" alignItems="center" justifyContent="center" gap={1}>
+              <KeyIcon sx={{ fontSize: 16, color: hasApiKey ? "#4CAF50" : "#bdbdbd" }} />
+              <Typography variant="caption" color={hasApiKey ? "success.main" : "text.disabled"} fontWeight="medium">
+                {hasApiKey ? `OpenAI Key: ${apiKeyMasked}` : "No OpenAI API key set"}
+              </Typography>
+            </Box>
           </Card>
         </Grid>
 
-        {/* Edit Profile */}
         <Grid item xs={12} md={8}>
+          {/* Edit Profile */}
           <Card sx={{ mb: 3 }}>
             <Box mx={2} mt={-4} py={4} px={2} borderRadius={3}
               sx={{
@@ -76,7 +137,7 @@ export default function Profile() {
                 value={profileForm.email} onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })} />
               <TextField label="Full Name" fullWidth sx={{ mb: 3 }}
                 value={profileForm.full_name} onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })} />
-              <Button startIcon={<SaveIcon />} disabled={loading}
+              <Button onClick={handleProfileSave} startIcon={<SaveIcon />} disabled={loading}
                 sx={{
                   color: "#fff", fontWeight: 600, px: 3, borderRadius: 2,
                   background: "linear-gradient(195deg, #49a3f1, #1A73E8)",
@@ -88,6 +149,77 @@ export default function Profile() {
             </Box>
           </Card>
 
+          {/* OpenAI API Key */}
+          <Card sx={{ mb: 3 }}>
+            <Box mx={2} mt={-4} py={4} px={2} borderRadius={3}
+              sx={{
+                background: "linear-gradient(195deg, #66BB6A, #43A047)",
+                boxShadow: "0 4px 20px 0 rgba(0,0,0,.14), 0 7px 10px -5px rgba(76,175,80,.4)",
+                borderRadius: 3,
+                display: "flex", alignItems: "center", gap: 1,
+              }}>
+              <KeyIcon sx={{ color: "#fff", fontSize: 20 }} />
+              <Typography variant="h6" color="#fff" fontWeight="medium">OpenAI API Key</Typography>
+            </Box>
+            <Box p={3}>
+              {apiKeyMsg.text && <Alert severity={apiKeyMsg.type} sx={{ mb: 2, borderRadius: 2 }}>{apiKeyMsg.text}</Alert>}
+
+              {hasApiKey && (
+                <Box sx={{ mb: 2, p: 1.5, borderRadius: 2, bgcolor: "action.hover", display: "flex", alignItems: "center", gap: 1 }}>
+                  <KeyIcon sx={{ fontSize: 16, color: "success.main" }} />
+                  <Typography variant="body2" color="success.main" fontWeight="medium">
+                    Current key: <strong>{apiKeyMasked}</strong>
+                  </Typography>
+                </Box>
+              )}
+
+              <TextField
+                label={hasApiKey ? "New API Key (leave blank to keep current)" : "Enter your OpenAI API key (sk-...)"}
+                fullWidth
+                type={showKey ? "text" : "password"}
+                sx={{ mb: 3 }}
+                value={apiKeyForm.openai_api_key}
+                onChange={(e) => setApiKeyForm({ openai_api_key: e.target.value })}
+                placeholder="sk-proj-..."
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton onClick={() => setShowKey(!showKey)} edge="end">
+                        {showKey ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                }}
+              />
+
+              <Box display="flex" gap={2}>
+                <Button
+                  onClick={handleApiKeySave}
+                  startIcon={<SaveIcon />}
+                  disabled={apiKeyLoading || !apiKeyForm.openai_api_key.trim()}
+                  sx={{
+                    color: "#fff", fontWeight: 600, px: 3, borderRadius: 2,
+                    background: "linear-gradient(195deg, #66BB6A, #43A047)",
+                    boxShadow: "0 3px 3px 0 rgba(76,175,80,.15), 0 3px 1px -2px rgba(76,175,80,.2), 0 1px 5px 0 rgba(76,175,80,.15)",
+                    "&:hover": { background: "linear-gradient(195deg, #43A047, #2E7D32)" },
+                  }}>
+                  Save Key
+                </Button>
+                {hasApiKey && (
+                  <Button
+                    onClick={handleApiKeyRemove}
+                    disabled={apiKeyLoading}
+                    variant="outlined"
+                    color="error"
+                    sx={{ borderRadius: 2, fontWeight: 600 }}>
+                    Remove Key
+                  </Button>
+                )}
+              </Box>
+            </Box>
+          </Card>
+
+          {/* Change Password */}
           <Card>
             <Box mx={2} mt={-4} py={4} px={2} borderRadius={3}
               sx={{
@@ -105,7 +237,7 @@ export default function Profile() {
               <TextField label="New Password" type="password" fullWidth sx={{ mb: 3 }}
                 value={passwordForm.new_password}
                 onChange={(e) => setPasswordForm({ ...passwordForm, new_password: e.target.value })} />
-              <Button startIcon={<LockIcon />} disabled={loading}
+              <Button onClick={handlePasswordChange} startIcon={<LockIcon />} disabled={loading}
                 sx={{
                   color: "#fff", fontWeight: 600, px: 3, borderRadius: 2,
                   background: "linear-gradient(195deg, #FFA726, #FB8C00)",

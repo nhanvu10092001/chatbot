@@ -33,6 +33,8 @@ export const authApi = {
   getAccount: (id) => api.get(`/auth/accounts/${id}`),
   updateAccount: (id, data) => api.put(`/auth/accounts/${id}`, data),
   changePassword: (id, data) => api.put(`/auth/accounts/${id}/change_password`, data),
+  getSettings: () => api.get("/auth/settings"),
+  updateSettings: (data) => api.put("/auth/settings", data),
   deleteAccount: (id) => api.delete(`/auth/accounts/${id}`),
 };
 

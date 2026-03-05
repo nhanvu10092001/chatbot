@@ -1,0 +1,136 @@
+# Vector Database Configuration
+vector_store:
+  provider: "pgvector" # Options: "qdrant", "pgvector" - Default: pgvector
+  qdrant:
+    host: "localhost"
+    port: 6333
+    api_key: ""
+  pgvector:
+    host: ""
+    port: 5432
+    user: "vupcln"
+    password: "vupcln"
+    database: ""
+llm:
+  provider: "openai" # Options: "ollama", "openai" - Default: ollama
+  ollama:
+    model: "qwen3:4b" # Default model
+    base_url: "http://:11434"
+    temperature: 0.7
+  openai:
+    model: "gpt-4o-mini"
+    temperature: 0.7
+    openai_api_key: ""
+
+embeddings:
+  provider: "openai" # Options: "ollama", "openai"
+  ollama:
+    model: "nomic-embed-text"
+    base_url: "http://:11434"
+    indexing_batch_size: 10
+  openai:
+    model: "text-embedding-3-small"
+    openai_api_key: ""
+    indexing_batch_size: 10
+
+chunking:
+  provider: "semantic"
+  semantic:
+    buffer_size: 5
+    breakpoint_threshold_amount: 90
+    number_of_chunks: 50
+    embedding_batch_size: 10
+    enable_category_detection: true
+  standard:
+    chunk_size: 2000
+    chunk_overlap: 100
+retriever:
+  provider: "vector_store_retriever"
+  vector_store_retriever:
+    # Number of documents to retrieve
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 1
+      score_threshold: 0.6
+      # Additional search parameters
+
+  # Hypothetical Document Embeddings (HyDE)
+  hypothetical:
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+      score_threshold: 0.6
+
+  # Multi Query Retriever
+  multi_query_retriever:
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 2
+      score_threshold: 0.6
+
+  # Contextual Compression with LLMChainExtractor
+  ################################################## this retrieve is take many time
+  contextual_compression_retriever:
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+      score_threshold: 0.6
+
+  # Contextual Compression with LLMChainFilter
+  contextual_compression_retriever_LLMChainFilter:
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+      score_threshold: 0.6
+
+  # Contextual Compression with ReRanking
+  contextual_compression_retriever_ReRanking:
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+      score_threshold: 0.6
+
+  # Google Search + Contextual Compression (requires GOOGLE_API_KEY and GOOGLE_CSE_ID)
+  contextual_compression_retriever_Google_Search:
+    # No additional params needed - handled internally
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+      score_threshold: 0.6
+  # Ensemble Retriever
+  ensemble:
+    retriever_configs:
+      - provider: "vector_store_retriever"
+        vector_store_retriever:
+          search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+          search_kwargs:
+            k: 5
+            score_threshold: 0.6
+      - provider: "hypothetical"
+        hypothetical:
+          search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+          search_kwargs:
+            k: 5
+    weights: [0.7, 0.3] # Weights for each retriever
+  self_query_retriever:
+    document_content_description: "Documents containing business reports, technical documentation, and research papers"
+    metadata_field_info:
+      - name: "filename"
+        description: "Document filename"
+        type: "string"
+    search_type: "similarity" # Options: "similarity", "mmr", "similarity_score_threshold"
+    search_kwargs:
+      k: 5
+# Semantic RAG Configuration (for enhanced retrieval)
+retrieval:
+  use_semantic_chain: true # Enable semantic RAG chain
+  enable_category_prompts: false # Use category-specific prompts
+  enable_context_enhancement: true # Enhance context with metadata
+  category_weights: # Weights for different categories
+    technical: 1.2
+    business: 1.0
+    scientific: 1.1
+    legal: 1.3
+    medical: 1.1
+    educational: 1.0
+    general: 0.9

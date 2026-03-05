@@ -29,18 +29,29 @@ from langchain_text_splitters import Language
 
 def is_s3_url(path: str) -> bool:
     """
-    Check if a path is an S3 URL.
-    
-    Args:
-        path: The path to check
-        
-    Returns:
-        True if it's an S3 URL, False otherwise
+    Check if a path is an S3 or S3-compatible (MinIO) URL.
+
+    Detects:
+    - s3:// protocol URLs
+    - AWS S3 URLs (*.s3.amazonaws.com)
+    - MinIO / S3-compatible presigned URLs (contain X-Amz-Algorithm query param)
     """
-    if isinstance(path, str):
-        return (path.startswith('s3://') or 
-                ('s3.amazonaws.com' in path) or
-                ('s3.' in path and 'amazonaws.com' in path))
+    if not isinstance(path, str):
+        return False
+
+    if path.startswith('s3://'):
+        return True
+
+    if 's3.amazonaws.com' in path or ('s3.' in path and 'amazonaws.com' in path):
+        return True
+
+    # MinIO / S3-compatible presigned URLs
+    parsed = urlparse(path)
+    if parsed.scheme in ('http', 'https'):
+        qs = parse_qs(parsed.query)
+        if 'X-Amz-Algorithm' in qs:
+            return True
+
     return False
 
 

@@ -408,6 +408,7 @@ class RAGPlugin(TaskPlugin):
                 vectorstore,
                 retriever_config.get("provider", "vector_store_retriever"),
                 metadata=metadata,
+                llm=llm,
             )
             combined_retriever.append(retriever)
         else:

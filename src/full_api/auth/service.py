@@ -118,17 +118,15 @@ async def delete_account(token: str, account_id: str, db: Session):
 
 async def get_user_settings(token: str, db: Session):
     """Lấy settings của user hiện tại."""
-    from auth.models import UserSettings
     from auth.crypto import mask_api_key, decrypt_api_key
 
     user = get_user_from_token(token, db)
-    settings = db.query(UserSettings).filter(UserSettings.user_id == user.id).first()
 
-    if not settings or not settings.openai_api_key:
+    if not user.openai_api_key:
         return {"openai_api_key_masked": None, "has_openai_key": False}
 
     try:
-        plain_key = decrypt_api_key(settings.openai_api_key)
+        plain_key = decrypt_api_key(user.openai_api_key)
         masked = mask_api_key(plain_key)
     except Exception:
         masked = "****"
@@ -138,30 +136,34 @@ async def get_user_settings(token: str, db: Session):
 
 async def update_user_settings(token: str, data: dict, db: Session):
     """Cập nhật settings của user (encrypt API key trước khi lưu)."""
-    from auth.models import UserSettings
     from auth.crypto import encrypt_api_key, mask_api_key
 
     user = get_user_from_token(token, db)
-    settings = db.query(UserSettings).filter(UserSettings.user_id == user.id).first()
 
-    if not settings:
-        settings = UserSettings(user_id=user.id)
-        db.add(settings)
-
-    # Encrypt and save API key
+    plain_key = None
     if "openai_api_key" in data and data["openai_api_key"] is not None:
         plain_key = data["openai_api_key"]
-        if plain_key:
-            settings.openai_api_key = encrypt_api_key(plain_key)
-        else:
-            settings.openai_api_key = None
+        user.openai_api_key = encrypt_api_key(plain_key) if plain_key else None
 
     db.commit()
-    db.refresh(settings)
+    db.refresh(user)
 
     masked = mask_api_key(plain_key) if plain_key else None
     return {
         "message": "Settings updated successfully",
         "openai_api_key_masked": masked,
-        "has_openai_key": bool(settings.openai_api_key),
+        "has_openai_key": bool(user.openai_api_key),
     }
+
+
+def get_user_openai_key(user_id: int, db: Session) -> str | None:
+    """Return the decrypted OpenAI API key for the given user, or None if not set."""
+    from auth.crypto import decrypt_api_key
+
+    user = db.query(Account).filter(Account.id == user_id).first()
+    if not user or not user.openai_api_key:
+        return None
+    try:
+        return decrypt_api_key(user.openai_api_key)
+    except Exception:
+        return None

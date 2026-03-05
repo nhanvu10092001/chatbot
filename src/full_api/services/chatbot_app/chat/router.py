@@ -14,6 +14,7 @@ from .models import ThreadFile
 from .thread_manager import thread_manager
 from database import get_db
 from auth.utils import gettoken, get_user_from_token
+from auth.service import get_user_openai_key
 from misc import s3_client
 from const import FS_BUCKET, S3_FILE_ROOT_PATH
 from logs import logger
@@ -37,6 +38,30 @@ ALLOWED_FILE_TYPES = {
     "image/gif",
     "image/webp",
 }
+
+
+def _thread_has_indexed_files(thread_id: str, db: Session) -> bool:
+    """Return True if this thread has at least one RAG-indexed file."""
+    return (
+        db.query(ThreadFile)
+        .filter(
+            ThreadFile.thread_id == thread_id,
+            ThreadFile.is_indexed == True,
+        )
+        .first()
+    ) is not None
+
+
+def _get_api_key_or_raise(user_id: int, db: Session) -> str:
+    """Return the user's decrypted OpenAI API key, or raise HTTP 400."""
+    from fastapi import HTTPException
+    key = get_user_openai_key(user_id, db)
+    if not key:
+        raise HTTPException(
+            status_code=400,
+            detail="OpenAI API key not configured. Please set it in Settings.",
+        )
+    return key
 
 
 @router.post("/chat/stream")
@@ -65,6 +90,13 @@ async def stream_chat(
         logger.debug(f"Storing user message in thread {thread_id}")
         await thread_manager.add_message(thread_id, "user", chat_request.message, db_session)
 
+        # Resolve user's API key
+        api_key = _get_api_key_or_raise(current_user.id, db_session)
+
+        # Check if thread has RAG-indexed files
+        has_rag_files = _thread_has_indexed_files(thread_id, db_session)
+        logger.info(f"Thread {thread_id} has_rag_files={has_rag_files}")
+
         async def generate_stream() -> AsyncGenerator[str, None]:
             assistant_response = ""
             try:
@@ -79,7 +111,9 @@ async def stream_chat(
                 async for chunk in chat_agent.stream_chat(
                     message=chat_request.message,
                     thread_id=thread_id,
+                    api_key=api_key,
                     config=config,
+                    has_rag_files=has_rag_files,
                 ):
                     logger.debug(f"Received chunk type: {chunk['type']}")
                     if chunk["type"] == "content":
@@ -244,7 +278,16 @@ async def upload_thread_file(
     file: UploadFile = File(...),
     db_session: Session = Depends(get_db),
 ):
-    """Upload a file to a specific thread. Saves to S3 and PostgreSQL."""
+    """Upload a file to a specific thread.
+
+    Steps:
+    1. Verify user owns the thread.
+    2. Upload raw bytes to S3.
+    3. Save `ThreadFile` record to DB.
+    4. Generate a presigned URL and index the file into the thread's RAG
+       collection via `chat_agent.index_file()`.
+    5. Mark the record as `is_indexed` on success.
+    """
     token = gettoken(request)
     current_user = get_user_from_token(token, db_session)
     user_id = str(current_user.id)
@@ -262,21 +305,30 @@ async def upload_thread_file(
             detail=f"File type '{file.content_type}' not allowed. Accepted: PDF, Excel, Text, CSV, Images.",
         )
 
+    # Resolve user's API key (needed for RAG indexing)
+    api_key = _get_api_key_or_raise(current_user.id, db_session)
+
     file_id = str(uuid.uuid4())
-    s3_path = os.path.join(S3_FILE_ROOT_PATH, "chat_files", thread_id, file_id)
+    s3_path = os.path.join("chat_files", thread_id, file_id)
 
     try:
-        # Upload to S3
+        # ── 1. Upload to S3 ──────────────────────────────────────────────────
         metadata = {
             "Content-Type": file.content_type or "application/octet-stream",
             "thread_id": thread_id,
             "user_id": user_id,
         }
+        file_bytes = await file.read()
+
+        import io
         s3_client.upload_fileobj(
-            file.file, FS_BUCKET, s3_path, ExtraArgs={"Metadata": metadata}
+            io.BytesIO(file_bytes),
+            FS_BUCKET,
+            s3_path,
+            ExtraArgs={"Metadata": metadata},
         )
 
-        # Save to DB
+        # ── 2. Save to DB ────────────────────────────────────────────────────
         record = ThreadFile(
             thread_id=thread_id,
             user_id=user_id,
@@ -284,9 +336,43 @@ async def upload_thread_file(
             file_name=file.filename,
             file_type=file.content_type,
             s3_path=s3_path,
+            is_indexed=False,
+            collection_name=thread_id,
         )
         db_session.add(record)
         db_session.commit()
+        db_session.refresh(record)
+
+        # ── 3. Generate presigned URL ────────────────────────────────────────
+        presigned_url = s3_client.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": FS_BUCKET, "Key": s3_path},
+            ExpiresIn=3600 * 24,  # 24 h – enough for async indexing
+        )
+
+        # ── 4. Index into RAG ────────────────────────────────────────────────
+        rag_result = await chat_agent.index_file(
+            file_url=presigned_url,
+            file_name=file.filename,
+            thread_id=thread_id,
+            api_key=api_key,
+        )
+
+        rag_indexed = rag_result.get("status") == "success"
+        indexed_chunks = rag_result.get("indexed_documents", 0)
+
+        if rag_indexed:
+            record.is_indexed = True
+            db_session.commit()
+            logger.info(
+                f"RAG indexed '{file.filename}' ({indexed_chunks} chunks) "
+                f"for thread {thread_id}"
+            )
+        else:
+            logger.warning(
+                f"RAG indexing failed for '{file.filename}': "
+                f"{rag_result.get('error', 'unknown error')}"
+            )
 
         logger.info(f"File '{file.filename}' uploaded to thread {thread_id} by user {user_id}")
 
@@ -295,7 +381,10 @@ async def upload_thread_file(
             "file_name": file.filename,
             "file_type": file.content_type,
             "thread_id": thread_id,
-            "message": "File uploaded successfully",
+            "rag_indexed": rag_indexed,
+            "indexed_chunks": indexed_chunks if rag_indexed else 0,
+            "message": "File uploaded successfully"
+            + (" and indexed for RAG" if rag_indexed else " (RAG indexing failed)"),
         }
 
     except Exception as e:
@@ -337,6 +426,7 @@ async def list_thread_files(
             "file_id": f.file_id,
             "file_name": f.file_name,
             "file_type": f.file_type,
+            "is_indexed": f.is_indexed,
             "created_at": f.created_at.isoformat() if f.created_at else None,
         }
         for f in files
@@ -349,5 +439,5 @@ async def chatbot_health():
     return {
         "status": "healthy",
         "service": " Chatbot",
-        "features": ["streaming", "threads", "file_upload"],
+        "features": ["streaming", "threads", "file_upload", "rag"],
     }

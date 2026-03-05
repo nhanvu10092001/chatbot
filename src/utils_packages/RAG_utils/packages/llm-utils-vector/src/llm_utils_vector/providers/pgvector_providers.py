@@ -37,7 +37,7 @@ class PGVectorProviderSync(VectorStoreProvider):
     def create_vectorstore(
         self, embeddings: Embeddings, collection_name: str, **kwargs
     ) -> VectorStore:
-        """Create a new PGVector store."""
+        """Create a new PGVector store, auto-creating tables if needed."""
         try:
             from langchain_postgres import PGVector
 
@@ -45,6 +45,7 @@ class PGVectorProviderSync(VectorStoreProvider):
                 embeddings=embeddings,
                 connection=self._get_engine(),
                 collection_name=collection_name,
+                create_extension=True,
                 **kwargs,
             )
         except ImportError as e:
@@ -92,7 +93,7 @@ class PGVectorProviderAsync(VectorStoreProvider):
     def create_vectorstore(
         self, embeddings: Embeddings, collection_name: str, **kwargs
     ) -> VectorStore:
-        """Create a new PGVector store."""
+        """Create a new PGVector store, auto-creating tables if needed."""
         try:
             from langchain_postgres import PGVector
             from sqlalchemy.engine import Engine
@@ -102,7 +103,7 @@ class PGVectorProviderAsync(VectorStoreProvider):
 
                 def close(self):
                     """Close the connection to the vector store."""
-                    if isinstance(self._engine, Engine) :
+                    if isinstance(self._engine, Engine):
                         self._engine.dispose()
                 async def aclose(self):
                     """Asynchronously close the connection to the vector store."""
@@ -112,6 +113,7 @@ class PGVectorProviderAsync(VectorStoreProvider):
                 embeddings=embeddings,
                 connection=self._get_engine(),
                 collection_name=collection_name,
+                create_extension=True,
                 **kwargs,
             )
         except ImportError as e:

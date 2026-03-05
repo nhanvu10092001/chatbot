@@ -38,5 +38,8 @@ class ThreadFile(Base):
     file_name = Column(String, nullable=True)
     file_type = Column(String, nullable=False)
     s3_path = Column(String, nullable=False)
+    # RAG indexing status
+    is_indexed = Column(Boolean, default=False)
+    collection_name = Column(String, nullable=True)  # = thread_id for per-thread RAG
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
