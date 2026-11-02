@@ -20,23 +20,28 @@ def test_neo4j_config_validation():
 
 def test_graph_indexing_service():
     """Test entity & relation extraction with mocks."""
+    from llm_utils_graph_rag.services.indexing import EntityModel, ExtractionResultBase
+
     mock_store = MagicMock(spec=Neo4jGraphStore)
     mock_llm = MagicMock()
     mock_embeddings = MagicMock()
 
-    # Mock LLM return value
-    mock_response = MagicMock()
-    mock_response.content = '{"entities": [{"id": "ALICE", "type": "PERSON", "description": "Works at "}], "relationships": []}'
-    mock_llm.invoke.return_value = mock_response
+    # Mock LLM structured output return value
+    mock_structured_llm = MagicMock()
+    mock_structured_llm.invoke.return_value = ExtractionResultBase(
+        entities=[EntityModel(id="ALICE", type="PERSON", description="Works at TechNova")],
+        relationships=[],
+    )
+    mock_llm.with_structured_output.return_value = mock_structured_llm
     mock_embeddings.embed_query.return_value = [0.1, 0.2, 0.3]
 
     svc = GraphIndexingService(mock_store, mock_llm, mock_embeddings)
-    res = svc.index_text("Alice works at ")
+    res = svc.index_text("Alice works at TechNova")
 
     assert res["status"] == "success"
     assert res["extracted_entities"] == 1
     assert res["indexed_entities"] == 1
-    assert mock_llm.invoke.called
+    assert mock_structured_llm.invoke.called
 
 
 def test_graph_query_service():
@@ -47,8 +52,8 @@ def test_graph_query_service():
 
     # Mock matched nodes
     mock_store.query.side_effect = [
-        [{"id": "ALICE", "type": "PERSON", "description": "Works at ", "score": 0.95}], # First call (vector query)
-        [{"source": "ALICE", "rel": "WORKS_AT", "target": "", "description": "Software engineer"}] # Second call (traversal query)
+        [{"id": "ALICE", "type": "PERSON", "description": "Works at TechNova", "score": 0.95}], # First call (vector query)
+        [{"source": "ALICE", "rel": "WORKS_AT", "target": "TECHNOVA", "description": "Software engineer"}] # Second call (traversal query)
     ]
 
     svc = GraphQueryService(mock_store, mock_embeddings)
@@ -83,12 +88,13 @@ def test_neo4j_graph_store_database_param():
         assert g1 == mock_graph_default
         assert store._current_db == "neo4j"
 
-        # Connection with specific database
-        g2 = store.connect(database="group_1")
+        # Connection with specific database via config
+        store.config.database = "group_1"
+        g2 = store.connect()
         assert g2 == mock_graph_custom
         assert store._current_db == "group_1"
 
-        # Query with database parameter
-        store.query("MATCH (n) RETURN n", database="group_1")
+        # Query against configured database
+        store.query("MATCH (n) RETURN n")
         assert mock_graph_custom.query.called
 

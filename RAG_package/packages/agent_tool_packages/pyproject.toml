@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "agent-tool-library"
 version = "0.0.1"
 authors = [
-  { name="", email="" },
+  { name="Pham Cung Le Nhan Vu" },
 ]
 description = "A plugin-based tool package for Deep Agent integration"
 readme = "README.md"

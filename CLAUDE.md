@@ -7,7 +7,7 @@
 ---
 
 ## Project Overview
-**HLG LLM Utils** is a modular, high-performance Graph RAG and multi-agent AI application framework. It is structured as a Python monorepo managed via **uv workspaces**, comprising **10 packages** (9 workspace member packages and 1 standalone agent tool library), alongside a FastAPI backend application and a React 19 / Vite 6 frontend interface.
+**Graph RAG & LLM Utils** is a modular, high-performance Graph RAG and multi-agent AI application framework. It is structured as a Python monorepo managed via **uv workspaces**, comprising **10 packages** (9 workspace member packages and 1 standalone agent tool library), alongside a FastAPI backend application and a React 19 / Vite 6 frontend interface.
 
 ---
 

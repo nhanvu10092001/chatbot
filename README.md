@@ -1,4 +1,4 @@
-# HLG LLM Utils - High-Performance Graph RAG & Multi-Agent Framework
+# Graph RAG & LLM Utils - High-Performance Graph RAG & Multi-Agent Framework
 
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose_Ready-blue?logo=docker)](./docker-compose.yml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?logo=fastapi)](./BE)
@@ -7,7 +7,7 @@
 [![pgvector](https://img.shields.io/badge/Vector_DB-PostgreSQL_pgvector-336791?logo=postgresql)](https://github.com/pgvector/pgvector)
 [![vLLM](https://img.shields.io/badge/Serving-vLLM-blueviolet)](https://github.com/vllm-project/vllm)
 
-**HLG LLM Utils** is a modular, high-performance Graph RAG (Retrieval-Augmented Generation) and multi-agent AI framework. It features hierarchical Leiden/Louvain community detection, entity/relationship extraction, self-correcting Cypher query generation, map-reduce global search, adaptive knowledge retrieval (ARK), doc parsing with local PaddleOCR-VL vision OCR, self-hosted nomic embeddings via vLLM, and an interactive React 19 interface.
+**Graph RAG & LLM Utils** is a modular, high-performance Graph RAG (Retrieval-Augmented Generation) and multi-agent AI framework. It features hierarchical Leiden/Louvain community detection, entity/relationship extraction, self-correcting Cypher query generation, map-reduce global search, adaptive knowledge retrieval (ARK), doc parsing with local PaddleOCR-VL vision OCR, self-hosted nomic embeddings via vLLM, and an interactive React 19 interface.
 
 ---
 
@@ -86,7 +86,7 @@ Clone the repository and create your Docker environment file from the provided t
 
 ```bash
 # Clone the repository
-git clone https://github.com/vupcln/graph_rag.git
+git clone https://github.com/nhanvu10092001/graph_rag.git
 cd graph_rag
 
 # Copy the Docker Compose environment template

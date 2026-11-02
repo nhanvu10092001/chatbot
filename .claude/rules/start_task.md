@@ -10,7 +10,7 @@ Never attempt to modify or create files without first understanding the project 
 
 1. **Read Root `CLAUDE.md` Completely**:
    - Read the entire `CLAUDE.md` file located at the repository root to understand:
-     - **Project Overview**: Scope of HLG LLM Utils framework.
+     - **Project Overview**: Scope of Graph RAG & LLM Utils framework.
      - **Architecture Summary**: Decoupled package dependencies within the `uv` workspace.
      - **Directory Structure**: Layout across Frontend (`FE/`), Backend (`BE/`), and Monorepo packages (`RAG_package/packages/`).
      - **Setup & Running Demos**: Prerequisites, database initializations (PostgreSQL, Neo4j, Qdrant), `make` targets, and Playwright verification scripts.

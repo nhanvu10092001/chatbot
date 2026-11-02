@@ -1,4 +1,4 @@
-# HLG LLM Utils
+# LLM Utils
 
 A modular LLM framework with plugin-based architecture for building AI applications. Built as a monorepo with 6 independently installable packages.
 
@@ -19,8 +19,8 @@ Clone and setup using Makefile commands:
 
 ```bash
 # Clone repository
-git clone <repository-url>
-cd hlg-llm-utils
+git clone https://github.com/nhanvu10092001/graph_rag.git
+cd graph_rag/RAG_package
 
 # Setup MCP features (includes FastMCP server, exporters)
 make setup-mcp

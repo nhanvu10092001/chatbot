@@ -37,7 +37,7 @@ class QdrantConfig(VectorStoreConfig):
             raise ValueError("QDRANT_API_KEY environment variable is required")
 
         return cls(
-            host=os.getenv("QDRANT_HOST", ""),
+            host=os.getenv("QDRANT_HOST", "localhost"),
             port=int(os.getenv("QDRANT_PORT", "6333")),
             api_key=api_key,
             https=os.getenv("QDRANT_HTTPS", "false").lower() == "true",
@@ -76,7 +76,7 @@ class PGVectorConfig(VectorStoreConfig):
             raise ValueError("PGVECTOR_PASSWORD environment variable is required")
 
         return cls(
-            host=os.getenv("PGVECTOR_HOST", ""),
+            host=os.getenv("PGVECTOR_HOST", "localhost"),
             port=int(os.getenv("PGVECTOR_PORT", "5432")),
             user=os.getenv("PGVECTOR_USER", "postgres"),
             password=password,

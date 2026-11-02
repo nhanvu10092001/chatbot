@@ -46,7 +46,7 @@ def _build_graph():
         "Your goal is to answer queries by querying the knowledge graph. When asked about entities (e.g., people, organizations, locations) "
         "or their relationships/connections, you MUST use the `query_knowledge_graph` tool to fetch accurate context.\n\n"
         "After retrieving graph nodes and relations, synthesize the connections in your final answer so the user understands "
-        "how the facts link together (e.g., 'Alice works at , which is located in Hanoi, the capital of Vietnam.')."
+        "how the facts link together (e.g., 'Alice works at TechNova, which is located in Hanoi, the capital of Vietnam.')."
     )
 
     subagents_cfg = cfg.get("subagents", {})

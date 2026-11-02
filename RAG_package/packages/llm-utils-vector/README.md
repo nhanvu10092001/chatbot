@@ -49,13 +49,13 @@ Uses `langchain-qdrant` implementation (requires optional dependencies).
 ## Environment Variables
 
 ### PGVector
-- `PGVECTOR_HOST` - PostgreSQL host (default: )
+- `PGVECTOR_HOST` - PostgreSQL host (default: localhost)
 - `PGVECTOR_PORT` - PostgreSQL port (default: 5432)  
 - `PGVECTOR_USER` - PostgreSQL user (default: postgres)
 - `PGVECTOR_PASSWORD` - PostgreSQL password (required)
 - `PGVECTOR_DATABASE` - PostgreSQL database (default: vector_db)
 
 ### Qdrant
-- `QDRANT_HOST` - Qdrant host (default: )
+- `QDRANT_HOST` - Qdrant host (default: localhost)
 - `QDRANT_PORT` - Qdrant port (default: 6333)
 - `QDRANT_API_KEY` - Qdrant API key (required)
