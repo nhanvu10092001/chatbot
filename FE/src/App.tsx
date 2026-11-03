@@ -333,6 +333,7 @@ export default function App() {
 
     let accumulatedText = '';
     let accumulatedThinking = '';
+    let accumulatedCitations: import('./types').Citation[] = [];
     const currentToolCalls: Record<number, ToolCallState> = {};
 
     const updateSessionMessages = () => {
@@ -350,6 +351,7 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(toolCallsSnapshot ? { toolCalls: toolCallsSnapshot } : {}),
+                    ...(accumulatedCitations.length > 0 ? { citations: [...accumulatedCitations] } : {}),
                   };
                 }
                 if (m.id === userMessage.id && m.status !== 'delivered' && m.status !== 'read') {
@@ -393,6 +395,7 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(finalToolCallsSnapshot ? { toolCalls: finalToolCallsSnapshot } : {}),
+                    ...(accumulatedCitations.length > 0 ? { citations: [...accumulatedCitations] } : {}),
                   };
                 }
                 return m;
@@ -439,6 +442,11 @@ export default function App() {
         const chunkText = parsed.content || parsed.text || '';
         accumulatedText += chunkText;
         updateSessionMessages();
+      } else if (msgType === 'citations') {
+        if (Array.isArray(parsed.citations)) {
+          accumulatedCitations = [...accumulatedCitations, ...parsed.citations];
+          updateSessionMessages();
+        }
       } else if (msgType === 'thinking_delta') {
         const chunkThinking = parsed.content || '';
         accumulatedThinking += chunkThinking;

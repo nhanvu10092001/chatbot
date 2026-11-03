@@ -14,12 +14,22 @@ export interface ToolCallState {
   status: 'calling' | 'executing' | 'completed' | 'error';
 }
 
+export interface Citation {
+  id: number;
+  filename: string;
+  chunk_id: number;
+  scores?: Record<string, any>;
+  score: number;
+  content: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
   content: string;
   thinking?: string;
   toolCalls?: Record<number, ToolCallState>;
+  citations?: Citation[];
   timestamp: number;
   modelUsed?: string;
   error?: boolean;

@@ -111,6 +111,13 @@ async def index_document_background(doc_id: int, minio_key: str, filename: str):
             chunk_count=chunk_count,
         )
         logger.info(f"Document {doc_id} ('{filename}') indexed successfully. Chunks: {chunk_count}")
+
+        # Invalidate semantic query cache on new document indexing
+        try:
+            from app.services.cache_service import get_cache_service
+            get_cache_service().invalidate()
+        except Exception as ce:
+            logger.debug(f"Cache invalidation on index skipped: {ce}")
     except Exception as e:
         logger.error(f"Failed to index document {doc_id} ('{filename}'): {e}", exc_info=True)
         update_document_status(doc_id, "failed")
@@ -145,6 +152,13 @@ def delete_document(doc_id: int, db: Optional[Session] = None) -> Dict[str, Any]
         # 3. Delete from Postgres
         db.delete(doc)
         db.commit()
+
+        # Invalidate semantic query cache on document deletion
+        try:
+            from app.services.cache_service import get_cache_service
+            get_cache_service().invalidate()
+        except Exception as ce:
+            logger.debug(f"Cache invalidation on delete skipped: {ce}")
 
         logger.info(f"Document {doc_id} ('{doc.filename}') deleted successfully.")
         return {

@@ -87,7 +87,7 @@ reranking:
 # Chunking Configuration (Small-to-Big Parent-Child Hierarchy by default)
 # -----------------------------------------------------------------------------
 chunking:
-  # Supported providers: "parent_child" | "auto" | "semantic" | "standard" | "contextual" | "markdown" | "code"
+  # Supported providers: "parent_child" | "auto" | "semantic" | "standard" | "contextual" | "late_chunking" | "markdown" | "code"
   provider: "parent_child"
 
   # Configuration block for standard chunker
@@ -95,11 +95,21 @@ chunking:
     chunk_size: 1000
     chunk_overlap: 200
 
-  # Configuration block for contextual chunker (enriching chunks with document context)
+  # Configuration block for contextual chunker (Anthropic Contextual Retrieval)
   contextual:
     chunk_size: 1000
     chunk_overlap: 200
+    chunk_specific: true
+    max_doc_chars: 12000
+    concurrency: 6
     context_prompt: null
+
+  # Configuration block for late chunking (preserving adjacent boundary context)
+  late_chunking:
+    chunk_size: 1000
+    chunk_overlap: 200
+    context_window: 250
+    include_adjacent_framing: true
 
   # Configuration block for markdown chunker
   markdown:
@@ -120,6 +130,20 @@ chunking:
     parent_chunk_overlap: 200
     child_chunk_size: 500
     child_chunk_overlap: 50
+
+# -----------------------------------------------------------------------------
+# Semantic Caching Configuration
+# -----------------------------------------------------------------------------
+semantic_cache:
+  enabled: true
+  similarity_threshold: 0.95
+  max_entries: 500
+
+# -----------------------------------------------------------------------------
+# Dynamic Query Router Configuration
+# -----------------------------------------------------------------------------
+query_router:
+  enabled: true
 
 
 # -----------------------------------------------------------------------------

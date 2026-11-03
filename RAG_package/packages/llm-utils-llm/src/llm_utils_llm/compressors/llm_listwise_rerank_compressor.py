@@ -3,7 +3,18 @@ from __future__ import annotations
 import json
 from typing import Any, List, Optional, Sequence
 
-from langchain.retrievers.document_compressors.base import BaseDocumentCompressor
+try:
+    from langchain.retrievers.document_compressors.base import BaseDocumentCompressor
+except ImportError:
+    try:
+        from langchain_community.document_compressors.base import BaseDocumentCompressor
+    except ImportError:
+        try:
+            from langchain_core.documents.compressor import BaseDocumentCompressor
+        except ImportError:
+            from pydantic import BaseModel
+            class BaseDocumentCompressor(BaseModel):
+                pass
 from langchain_core.documents import Document
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate

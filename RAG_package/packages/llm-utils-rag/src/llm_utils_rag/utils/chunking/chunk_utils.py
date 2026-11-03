@@ -11,12 +11,20 @@ from typing import List, Optional
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseLLM
-from langchain_experimental.text_splitter import (
-    SemanticChunker as LangChainSemanticChunker,
-)
-from langchain_community.utils.math import (
-    cosine_similarity,
-)
+try:
+    from langchain_experimental.text_splitter import (
+        SemanticChunker as LangChainSemanticChunker,
+    )
+except ImportError:
+    class LangChainSemanticChunker:
+        def __init__(self, *args, **kwargs):
+            raise ImportError("langchain_experimental is required for SemanticChunker. Install it via pip install langchain-experimental")
+try:
+    from langchain_community.utils.math import (
+        cosine_similarity,
+    )
+except ImportError:
+    cosine_similarity = None
 from pydantic import BaseModel, Field
 from enum import Enum
 from typing import Tuple

@@ -20,6 +20,46 @@ _INTERNAL_KEYS = frozenset(("state", "config", "store", "callbacks", "run_manage
 _MAX_TOOL_OUTPUT_LEN = 10000
 
 
+def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
+    """Extract structured citations from search_documents output."""
+    import re
+    citations: List[dict[str, Any]] = []
+    pattern = re.compile(
+        r"\[Passage\s+(\d+)\s+\|\s+File:\s+([^\|]+?)\s+\|\s+Chunk\s+#(\d+)(?:\s+\|\s+([^\]]+))?\]\n([\s\S]*?)(?=(?:\n\n---\n\n\[Passage|\Z))"
+    )
+    for match in pattern.finditer(output_str):
+        try:
+            p_id = int(match.group(1))
+            fname = match.group(2).strip()
+            chunk_id = int(match.group(3))
+            scores_raw = match.group(4) or ""
+            content = match.group(5).strip()
+
+            score_dict: dict[str, Any] = {}
+            for part in scores_raw.split("|"):
+                if "=" in part:
+                    k, v = part.strip().split("=", 1)
+                    try:
+                        score_dict[k.strip()] = float(v.strip())
+                    except ValueError:
+                        score_dict[k.strip()] = v.strip()
+
+            primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
+
+            citations.append({
+                "id": p_id,
+                "filename": fname,
+                "chunk_id": chunk_id,
+                "scores": score_dict,
+                "score": float(primary_score) if isinstance(primary_score, (int, float)) else 1.0,
+                "content": content[:1200],
+            })
+        except Exception as e:
+            logger.debug(f"Failed to parse individual citation: {e}")
+            continue
+    return citations
+
+
 def _default_serializer(o: Any) -> Any:
     if hasattr(o, "content"):
         return getattr(o, "content")
@@ -43,6 +83,71 @@ def sanitize_tool_input(tool_input: Any) -> Any:
 async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
     from langchain_core.messages import HumanMessage, AIMessage
 
+    last_user_msg = ""
+    for msg in reversed(messages):
+        if msg.role == "user" and msg.content:
+            last_user_msg = msg.content.strip()
+            break
+
+    # 1. Semantic Cache Lookup (Giai đoạn 1)
+    if last_user_msg:
+        try:
+            from app.services.cache_service import get_cache_service
+            cached_result = await get_cache_service().get(last_user_msg)
+            if cached_result:
+                logger.info(f"Serving query from semantic cache (similarity={cached_result.get('similarity')})")
+                if cached_result.get("citations"):
+                    await websocket.send_json({
+                        "type": "citations",
+                        "citations": cached_result["citations"],
+                    })
+                await websocket.send_json({
+                    "type": "text_delta",
+                    "text": cached_result["response"],
+                    "content": cached_result["response"],
+                })
+                await websocket.send_json({"type": "done"})
+                return
+        except Exception as e:
+            logger.debug(f"Semantic cache lookup skipped: {e}")
+
+    # 2. Dynamic Query Routing (Giai đoạn 1)
+    if last_user_msg:
+        try:
+            from app.services.router_service import get_router_service
+            from app.services.registry import get_services
+            route_res = get_router_service().route(last_user_msg)
+            if route_res.route == "direct":
+                logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
+                llm = get_services().llm
+                direct_msgs = []
+                for m in messages:
+                    if m.role == "user":
+                        direct_msgs.append(HumanMessage(content=m.content))
+                    else:
+                        direct_msgs.append(AIMessage(content=m.content))
+
+                accumulated_direct = ""
+                async for chunk in llm.astream(direct_msgs):
+                    raw_c = getattr(chunk, "content", "")
+                    chunk_text = ""
+                    if isinstance(raw_c, str):
+                        chunk_text = raw_c
+                    elif isinstance(raw_c, list):
+                        chunk_text = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in raw_c)
+                    if chunk_text:
+                        accumulated_direct += chunk_text
+                        await websocket.send_json({
+                            "type": "text_delta",
+                            "text": chunk_text,
+                            "content": chunk_text,
+                        })
+
+                await websocket.send_json({"type": "done"})
+                return
+        except Exception as e:
+            logger.warning(f"Direct routing fallback to agent graph: {e}")
+
     formatted_messages = []
     for msg in messages:
         if msg.role == "user":
@@ -51,6 +156,9 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
             formatted_messages.append(AIMessage(content=msg.content))
 
     logger.info(f"Invoking compiled agent graph with {len(formatted_messages)} messages")
+
+    accumulated_agent_text = ""
+    accumulated_citations: List[dict[str, Any]] = []
 
     try:
         async for event in get_compiled_graph().astream_events(
@@ -117,6 +225,7 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
                             await websocket.send_json({"type": "thinking_delta", "content": extracted_thinking})
 
                         if extracted_text:
+                            accumulated_agent_text += extracted_text
                             await websocket.send_json({"type": "text_delta", "text": extracted_text, "content": extracted_text})
 
             elif kind == "on_tool_start":
@@ -147,6 +256,16 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
                     else:
                         output_str = safe_json_dumps(raw_output)
 
+                # Extract citations if search_documents tool
+                if tool_name == "search_documents":
+                    parsed_cits = _parse_citations_from_output(output_str)
+                    if parsed_cits:
+                        accumulated_citations.extend(parsed_cits)
+                        await websocket.send_json({
+                            "type": "citations",
+                            "citations": parsed_cits,
+                        })
+
                 if len(output_str) > _MAX_TOOL_OUTPUT_LEN:
                     output_str = output_str[:_MAX_TOOL_OUTPUT_LEN] + "... (truncated)"
 
@@ -165,10 +284,23 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
                 for msg in msgs:
                     content = getattr(msg, "content", None) or (msg if isinstance(msg, str) else "")
                     if content:
+                        accumulated_agent_text += content
                         await websocket.send_json({"type": "text_delta", "text": content, "content": content})
 
         await websocket.send_json({"type": "done"})
         logger.info("Agent response stream completed successfully.")
+
+        # Save to semantic cache if text was generated
+        if last_user_msg and accumulated_agent_text:
+            try:
+                from app.services.cache_service import get_cache_service
+                await get_cache_service().set(
+                    query=last_user_msg,
+                    response=accumulated_agent_text,
+                    citations=accumulated_citations if accumulated_citations else None,
+                )
+            except Exception as ce:
+                logger.debug(f"Failed to populate semantic cache: {ce}")
 
     except asyncio.CancelledError:
         try:

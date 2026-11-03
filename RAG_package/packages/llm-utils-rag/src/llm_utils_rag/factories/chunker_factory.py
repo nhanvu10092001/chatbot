@@ -204,7 +204,7 @@ class ChunkerFactory:
         except ImportError:
             pass
 
-        # Contextual Chunker (Late Chunking)
+        # Contextual Chunker (Late Chunking / Anthropic Contextual Retrieval)
         try:
             def create_contextual_chunker(
                 embeddings: Embeddings = None,
@@ -220,9 +220,35 @@ class ChunkerFactory:
                     chunk_size=config.get("chunk_size", 1000),
                     chunk_overlap=config.get("chunk_overlap", 200),
                     context_prompt=config.get("context_prompt", None),
+                    chunk_specific=config.get("chunk_specific", True),
+                    max_doc_chars=config.get("max_doc_chars", 12000),
+                    concurrency=config.get("concurrency", 6),
                 )
 
             cls.register_provider("contextual", create_contextual_chunker)
+
+        except ImportError:
+            pass
+
+        # Late Chunker (Contextual Continuity & Boundary Preservation)
+        try:
+            def create_late_chunker(
+                embeddings: Embeddings = None,
+                llm: Optional[BaseLLM] = None,
+                config: Optional[Dict[str, Any]] = None,
+                **kwargs,
+            ):
+                from ..utils.chunking.late_chunker import LateChunkerWrapper
+
+                config = config or {}
+                return LateChunkerWrapper(
+                    chunk_size=config.get("chunk_size", 1000),
+                    chunk_overlap=config.get("chunk_overlap", 200),
+                    context_window=config.get("context_window", 250),
+                    include_adjacent_framing=config.get("include_adjacent_framing", True),
+                )
+
+            cls.register_provider("late_chunking", create_late_chunker)
 
         except ImportError:
             pass

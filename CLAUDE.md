@@ -40,7 +40,7 @@
 3. **`llm-utils-vector`**: Provider implementations for vector stores, including Qdrant and PostgreSQL (`pgvector`).
 4. **`llm-utils-parser`**: Multi-format document parser supporting PDF (PyMuPDF), Office documents, code files, and OCR engine integrations (Tesseract, PaddleOCR, DeepSeek, Docling).
 5. **`llm-utils-reranker`**: Second-stage reranking capabilities including FlashRank, CrossEncoder, and LLM-based rerankers.
-6. **`llm-utils-rag`**: Core RAG package providing `IndexingService`, `QueryService`, `DeletionService`, stateless `ParentChildChunker` (Small-to-Big), `QueryTransformPipeline` (Step-Back, Decomposition, Expansion, Contextual), `HybridRetriever` (Dense PGVector + Sparse BM25 via Weighted RRF), Cross-Encoder/FlashRank/LLM Reranking, and `AdaptiveRAGPipeline` (parallel `DocumentGrader` + `QueryRewriter`).
+6. **`llm-utils-rag`**: Core RAG package providing `IndexingService`, `QueryService`, `DeletionService`, `ParentChildChunker` (Small-to-Big), `ContextualChunkerWrapper` (Anthropic-style localized chunk contextualization with concurrent async batching), `LateChunkerWrapper` (boundary context framing & character/token span tracking), `QueryTransformPipeline` (Step-Back, Decomposition, Expansion, Contextual), `HybridRetriever` (Dense PGVector + Sparse BM25 via Weighted RRF), Cross-Encoder/FlashRank/LLM Reranking, and `AdaptiveRAGPipeline` (parallel `DocumentGrader` + `QueryRewriter`).
 7. **`llm-utils-graph-rag`**: Standalone Graph RAG library package in the monorepo (not used by the active `BE/` & `FE/` application).
 8. **`llm-utils-subagent`**: Wrapper framework for building stateless subagents (Simple, ReAct, and Graph subagents).
 9. **`llm-utils-mcp`**: Model Context Protocol (MCP) server, FastMCP integrations, and OpenAPI transformation utilities.
@@ -48,7 +48,7 @@
 
 ### Backend Architecture (`BE/`)
 - **Agent Subsystem (`BE/app/agent/`)**:
-  - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis).
+  - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis with numbered `[1]`, `[2]` bracket citations).
   - `llm.py`: Unified LLM factory supporting Anthropic and OpenAI backends.
   - `security.py`: Guardrail engine checking for prompt injection, jailbreak attempts, and malicious input.
   - `tools.py`: LangChain structured tool declarations exposing 3 SOTA retrieval tools over PostgreSQL `pgvector`:
@@ -57,6 +57,8 @@
     - `get_document_chunks`: Reads sequential passages of a specific document by `filename` with pagination (`limit`, `offset`).
 - **Services Layer (`BE/app/services/`)**:
   - `registry.py`: Thread-safe, lazy-initialized singleton manager (`get_services()`) managing shared RAG services (`RAGPlugin`, `IndexingService`, `QueryService`, `DeletionService`, `Reranker`).
+  - `cache_service.py`: High-speed `SemanticCacheService` backed by PostgreSQL (`semantic_query_cache`) with cosine similarity matching ($\ge 0.95$) and automatic invalidation on document indexing/deletion.
+  - `router_service.py`: `QueryRouterService` for fast intent classification, routing conversational greetings and non-factual chat directly to the LLM while dispatching informational questions to full Agentic RAG.
   - `document_service.py`: Manages PostgreSQL document metadata and async background vector indexing/deletion pipelines.
   - `file_storage.py`: Handles raw file upload storage and retrieval using MinIO S3 object storage.
 
@@ -65,8 +67,9 @@
 - **Core Components**:
   - `ThinkingPanel.tsx`: Displays model reasoning and step-by-step thinking output.
   - `ToolCallBadge.tsx` & `ToolCallGroup.tsx`: Renders tool execution progress (`search_documents`) and call arguments.
-  - `Sidebar.tsx` & `ChatArea.tsx`: Chat history management, document upload/delete panel, and streaming chat interface.
-  - KaTeX & Markdown: Math notation rendering (`rehype-katex`, `remark-math`) and formatted markdown rendering.
+  - `MarkdownRenderer.tsx`: Renders Markdown with KaTeX math notation and interactive inline citation badges (`[1]`, `[2]`).
+  - `CitationInspectorModal.tsx`: Flyout modal displaying cited document filename, chunk offset, relevance score, and the original excerpt text.
+  - `Sidebar.tsx` & `ChatArea.tsx`: Chat history management, document upload/delete panel, grounded sources list, and streaming chat interface.
 - **Verification**: Node Playwright scripts (`verify_chat.cjs`, `verify_custom_modals.cjs`) for E2E validation.
 
 ---

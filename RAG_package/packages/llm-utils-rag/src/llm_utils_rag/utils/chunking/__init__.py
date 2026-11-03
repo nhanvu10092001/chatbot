@@ -4,6 +4,7 @@ from .base_chunker import BaseChunker
 from .chunk_utils import SemanticChunkerCustom
 from .code_chunker import CodeChunkerWrapper
 from .contextual_chunker import ContextualChunkerWrapper
+from .late_chunker import LateChunkerWrapper
 from .markdown_chunker import MarkdownChunkerWrapper
 from .parent_child_chunker import ParentChildChunker
 
@@ -12,6 +13,7 @@ __all__ = [
     "SemanticChunkerCustom",
     "CodeChunkerWrapper",
     "ContextualChunkerWrapper",
+    "LateChunkerWrapper",
     "MarkdownChunkerWrapper",
     "ParentChildChunker",
 ]

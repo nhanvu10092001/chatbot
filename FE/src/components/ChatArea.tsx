@@ -7,12 +7,13 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Send, Bot, User, Loader2, Sparkles,
   Menu, Terminal, HelpCircle, FileText, ArrowDown,
-  Check, CheckCheck, Clock, Square
+  Check, CheckCheck, Clock, Square, Bookmark
 } from 'lucide-react';
-import { ChatSession, Message } from '../types';
+import { ChatSession, Message, Citation } from '../types';
 import MarkdownRenderer from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallGroup';
 import ThinkingPanel from './ThinkingPanel';
+import CitationInspectorModal from './CitationInspectorModal';
 
 interface ChatAreaProps {
   session: ChatSession | null;
@@ -58,8 +59,15 @@ export default function ChatArea({
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
+  const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
+  const [isCitationModalOpen, setIsCitationModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const handleCitationClick = (citation: Citation) => {
+    setSelectedCitation(citation);
+    setIsCitationModalOpen(true);
+  };
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
     messagesEndRef.current?.scrollIntoView({ behavior });
@@ -253,7 +261,34 @@ export default function ChatArea({
                             </div>
                           )}
                           {message.thinking && <ThinkingPanel thinking={message.thinking} />}
-                          {message.content && <MarkdownRenderer content={message.content} />}
+                          {message.content && (
+                            <MarkdownRenderer
+                              content={message.content}
+                              citations={message.citations}
+                              onCitationClick={handleCitationClick}
+                            />
+                          )}
+
+                          {message.citations && message.citations.length > 0 && (
+                            <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1 mr-1">
+                                <Bookmark className="w-3 h-3 text-indigo-500" />
+                                Sources ({message.citations.length}):
+                              </span>
+                              {message.citations.map((c) => (
+                                <button
+                                  key={`src-pill-${c.id}-${c.chunk_id}`}
+                                  type="button"
+                                  onClick={() => handleCitationClick(c)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200/80 hover:border-indigo-200 transition cursor-pointer"
+                                  title={`Click to inspect passage from ${c.filename}`}
+                                >
+                                  <span className="font-mono font-bold text-[10px] text-indigo-600">[{c.id}]</span>
+                                  <span className="max-w-[130px] truncate">{c.filename}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </>
                       )}
                     </div>
@@ -352,6 +387,12 @@ export default function ChatArea({
           </div>
         </div>
       </footer>
+
+      <CitationInspectorModal
+        citation={selectedCitation}
+        isOpen={isCitationModalOpen}
+        onClose={() => setIsCitationModalOpen(false)}
+      />
     </section>
   );
 }

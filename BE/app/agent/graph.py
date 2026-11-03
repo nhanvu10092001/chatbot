@@ -50,7 +50,10 @@ def _build_graph():
         "- Step 1 (Understand & Plan): For complex or multi-part questions, use `write_todos` to plan your sub-questions. If you need to know what documents exist or resolve a partial filename, call `list_indexed_documents` first.\n"
         "- Step 2 (Targeted Multi-Query Retrieval): Break broad questions into focused, atomic queries for `search_documents`. Use `filename_filter` when targeting a specific file, or `get_document_chunks` when summarizing a file from start to finish.\n"
         "- Step 3 (Critique & Self-Correction): Inspect the retrieved passages and their rerank/RRF scores. If the retrieved passages do not fully answer the question or miss key terms, reformulate your query with alternative keywords/synonyms and search again (up to 3 iterations) instead of guessing.\n"
-        "- Step 4 (Grounded Synthesis & Citations): Synthesize a clear, well-structured answer strictly grounded in the retrieved passages, citing the source filename inline (e.g., `[filename.pdf]`)."
+        "- Step 4 (Grounded Synthesis & Citations): Synthesize a clear, well-structured answer strictly grounded in the retrieved passages. "
+        "Use explicit bracketed numbered citations inline (e.g. `[1]`, `[2]`, `[1][3]`) immediately following each factual claim or figure, "
+        "corresponding to the retrieved Passage numbers (e.g. `[Passage 1 ...]` corresponds to citation `[1]`). "
+        "List the cited sources with their filename at the end of the answer."
     )
 
     subagents_cfg = cfg.get("subagents", {})
