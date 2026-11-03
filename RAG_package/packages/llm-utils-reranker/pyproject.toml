@@ -8,6 +8,8 @@ dependencies = [
     "llm-utils-core",
     "langchain-core>=0.3.0",
     "sentence-transformers>=3.0.0",
+    "flashrank>=0.2.0",
+    "pydantic>=2.0.0",
 ]
 
 [tool.uv.sources]

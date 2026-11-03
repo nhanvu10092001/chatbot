@@ -1,6 +1,10 @@
 -e ./packages/llm-utils-core
 -e ./packages/llm-utils-llm
--e ./packages/llm-utils-mcp
 -e ./packages/llm-utils-vector
+-e ./packages/llm-utils-parser
+-e ./packages/llm-utils-reranker
 -e ./packages/llm-utils-rag
 -e ./packages/llm-utils-subagent
+-e ./packages/llm-utils-mcp
+-e ./packages/llm-utils-graph-rag
+-e ./packages/agent_tool_packages

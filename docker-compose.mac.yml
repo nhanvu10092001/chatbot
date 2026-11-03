@@ -1,0 +1,142 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: graph_rag_postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${PG_DATABASE:-graph_rag_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DATABASE:-graph_rag_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - graph_rag_net
+
+  minio:
+    image: pgsty/minio:latest
+    container_name: graph_rag_minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - graph_rag_net
+
+  backend:
+    build:
+      context: .
+      dockerfile: BE/Dockerfile
+    container_name: graph_rag_backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PG_DATABASE: ${PG_DATABASE:-graph_rag_db}
+      PGVECTOR_HOST: postgres
+      PGVECTOR_PORT: 5432
+      PGVECTOR_USER: ${PG_USER:-postgres}
+      PGVECTOR_PASSWORD: ${PG_PASSWORD:-postgres}
+      PGVECTOR_DATABASE: ${PG_DATABASE:-graph_rag_db}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      PADDLE_OCR_API_URL: ${PADDLE_OCR_API_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-test}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-${LLM_OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
+      LLM_OPENAI_API_BASE: ${LLM_OPENAI_API_BASE:-${OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-test}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-${LLM_ANTHROPIC_API_URL:-http://host.docker.internal:8080}}
+      LLM_ANTHROPIC_API_URL: ${LLM_ANTHROPIC_API_URL:-${ANTHROPIC_BASE_URL:-http://host.docker.internal:8080}}
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      LLM_MODEL: ${LLM_MODEL:-claude-haiku-1}
+      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: 8000
+      CORS_ORIGINS: "http://localhost:3000,http://frontend:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/config || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - ./BE:/app/BE
+      - ./RAG_package:/app/RAG_package
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - graph_rag_net
+
+  frontend:
+    build:
+      context: ./FE
+      dockerfile: Dockerfile
+    container_name: graph_rag_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      BACKEND_URL: http://backend:8000
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - graph_rag_net
+
+  # (Optional) Profile-based local Ollama embedding container for CPU on Mac
+  # Start with: docker compose -f docker-compose.mac.yml --profile ollama up -d
+  # Then pull model: docker exec -it graph_rag_ollama ollama pull nomic-embed-text
+  ollama:
+    image: ollama/ollama:latest
+    container_name: graph_rag_ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - graph_rag_net
+    profiles:
+      - ollama
+
+networks:
+  graph_rag_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  minio_data:
+  ollama_data:

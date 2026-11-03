@@ -6,6 +6,11 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "llm-utils-core",
+    "langchain-core>=0.3.0",
+    "langchain-postgres==0.0.15",
+    "psycopg[binary]>=3.0.0",
+    "pgvector>=0.3.0",
+    "sqlalchemy>=2.0.0",
 ]
 
 [project.optional-dependencies]

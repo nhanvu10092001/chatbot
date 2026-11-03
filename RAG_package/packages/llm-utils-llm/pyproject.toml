@@ -19,7 +19,11 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "langchain-core==0.3.78",
+    "langchain-core>=0.3.0",
+    "langchain>=0.3.0",
+    "langchain-openai>=0.2.14",
+    "langchain-anthropic>=0.3.0",
+    "pydantic>=2.0.0",
 ]
 
 [project.optional-dependencies]
@@ -27,11 +31,15 @@ ollama = [
     "langchain-ollama==0.3.10",
 ]
 openai = [
-    "langchain-openai==0.3.30",
+    "langchain-openai>=0.2.14",
+]
+anthropic = [
+    "langchain-anthropic>=0.3.0",
 ]
 all = [
     "langchain-ollama==0.3.10",
-    "langchain-openai==0.3.30",
+    "langchain-openai>=0.2.14",
+    "langchain-anthropic>=0.3.0",
 ]
 
 [tool.hatch.build.targets.wheel]

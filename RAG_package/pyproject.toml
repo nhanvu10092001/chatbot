@@ -8,7 +8,8 @@ members = [
     "packages/llm-utils-subagent",
     "packages/llm-utils-graph-rag",
     "packages/llm-utils-parser",
-    "packages/llm-utils-reranker"
+    "packages/llm-utils-reranker",
+    "packages/agent_tool_packages"
 ]
 
 # Development dependencies for the entire workspace
@@ -45,6 +46,7 @@ llm-utils-subagent = { workspace = true }
 llm-utils-graph-rag = { workspace = true }
 llm-utils-parser = { workspace = true }
 llm-utils-reranker = { workspace = true }
+agent-tool-library = { workspace = true }
 
 [tool.black]
 line-length = 88

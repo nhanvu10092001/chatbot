@@ -1,17 +1,50 @@
+# Web Framework & Server
 fastapi>=0.100.0
 uvicorn>=0.35.0
-PyYAML>=6.0
-langchain==0.3.27
-langchain-community==0.3.27
-langgraph>=0.1.0
-langchain-openai==0.2.14
-langchain-anthropic>=0.3.0
-deepagents==0.0.5
-python-dotenv>=1.0.0
-boto3>=1.30.0
-psycopg2-binary>=2.9.0
-pypdfium2>=5.0.0
-python-multipart>=0.0.18
-alembic>=1.13.0
-pytesseract>=0.3.13
 websockets>=14.0
+python-multipart>=0.0.18
+
+# Configuration & Utilities
+PyYAML>=6.0
+python-dotenv>=1.0.0
+pydantic>=2.0.0
+numpy>=1.24.0
+
+# Database & Migrations
+sqlalchemy>=2.0.0
+alembic>=1.13.0
+psycopg2-binary>=2.9.0
+psycopg[binary]>=3.1.0
+pgvector>=0.3.0
+
+# Object Storage
+boto3>=1.30.0
+botocore>=1.30.0
+
+# LangChain, LangGraph & LLM Providers
+langchain==0.3.27
+langchain-core>=0.3.0
+langchain-community==0.3.27
+langchain-openai>=0.2.14
+langchain-anthropic>=0.3.0
+langchain-postgres==0.0.15
+langchain-text-splitters>=0.3.0
+langgraph>=0.1.0
+deepagents==0.0.5
+
+# Retrieval, Reranking & BM25
+rank-bm25>=0.2.2
+sentence-transformers>=3.0.0
+flashrank>=0.2.0
+
+# Document Extraction, Parsing & OCR
+pymupdf>=1.24.0
+pypdfium2>=5.0.0
+pypdf>=3.0.0
+pytesseract>=0.3.13
+pillow>=10.0.0
+python-docx>=1.2.0
+python-pptx>=1.0.2
+unstructured>=0.10.0
+requests>=2.31.0
+httpx>=0.24.0

@@ -6,23 +6,23 @@ vector_store:
 llm:
   provider: "claude"  # "claude" | "openai"
   claude:
-    model: "gemini-3.8-flash-low"
+    model: "claude-haiku-1"
     temperature: 0.7
-    base_url: "http://localhost:8080/v1"
-    api_key: ""
+    base_url: "http://host.docker.internal:8080"
+    api_key: "test"
     max_tokens: 40960
   openai:
-    model: "gemini-3.8-flash-low"
+    model: "claude-haiku-1"
     temperature: 0.7
-    base_url: "http://localhost:8080/v1"
-    api_key: ""
+    base_url: "http://host.docker.internal:8080/v1"
+    api_key: "test"
 
 # Embeddings Model Configuration
 embeddings:
   provider: "openai"
   openai:
     model: "nomic-ai/nomic-embed-text-v1.5"
-    base_url: "http://embedding:8000/v1"
+    base_url: "http://host.docker.internal:8082/v1"
     api_key: "test"
     check_embedding_ctx_length: false
     tiktoken_enabled: false
@@ -152,11 +152,11 @@ query_router:
 extraction:
   pdf:
     extractor: "full"          # "pymupdf" | "full" | "ocr"
-    enable_ocr: true
+    enable_ocr: false
     min_chars: 50
 
   ocr:
-    enabled: true
+    enabled: false
     provider: "paddle" # "tesseract" | "paddle" | "docling" | "deepseek"
     fallback_chain: ["paddle", "tesseract"]
 

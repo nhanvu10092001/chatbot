@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # List of directories
-directories=("llm-utils-core" "llm-utils-llm" "llm-utils-mcp" "llm-utils-vector" "llm-utils-rag" "llm-utils-subagent" "llm-utils-graph-rag" "llm-utils-parser" "llm-utils-reranker")
+directories=("llm-utils-core" "llm-utils-llm" "llm-utils-mcp" "llm-utils-vector" "llm-utils-rag" "llm-utils-subagent" "llm-utils-graph-rag" "llm-utils-parser" "llm-utils-reranker" "agent_tool_packages")
 
 # Loop through each directory
 for dir in "${directories[@]}"; do
