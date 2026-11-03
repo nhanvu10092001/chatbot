@@ -140,6 +140,8 @@ cp .env.docker.example .env
 # Edit .env to set your OPENAI_API_KEY or ANTHROPIC_API_KEY
 docker compose up --build -d
 ```
+> **Note on Docker builds:** `.dockerignore` files are maintained in both the root directory and `FE/` to ensure host-specific directories (especially `FE/node_modules` containing macOS native binaries like `esbuild`) are not copied into Linux Docker images during `COPY . .`.
+
 
 ### 2. Local Development Setup
 
