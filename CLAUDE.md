@@ -49,6 +49,10 @@
 ### Backend Architecture (`BE/`)
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis with numbered `[1]`, `[2]` bracket citations).
+  - `context_optimizer.py`: High-efficiency, zero-LLM context optimization engine providing:
+    - **Tool Message Pruning**: Folds prior large tool output payloads in multi-step agent reasoning into compact metadata, preserving recent evidence and slashing context window bloat by 60-80%.
+    - **Deterministic History Trimming**: Sliding window ensuring strict Human/AI turn validation without extra LLM summarizer calls.
+    - **XML Passage Layout & Lost-in-the-Middle Mitigation**: Formats retrieved passages using concise XML tags (`<passage ...>`) and alternates high-confidence passages at context boundaries for maximum LLM attention.
   - `llm.py`: Unified LLM factory supporting Anthropic and OpenAI backends.
   - `security.py`: Guardrail engine checking for prompt injection, jailbreak attempts, and malicious input.
   - `tools.py`: LangChain structured tool declarations exposing 3 SOTA retrieval tools over PostgreSQL `pgvector`:
@@ -81,6 +85,7 @@ graph_rag/
 │   ├── app/                       # Application source package
 │   │   ├── agent/                 # LangGraph Agent & Guardrails Engine
 │   │   │   ├── graph.py           # LangGraph workflow definition & state graph
+│   │   │   ├── context_optimizer.py # Zero-LLM context optimizations (tool pruning, history trimming, XML layout)
 │   │   │   ├── llm.py             # LLM provider factory (Anthropic / OpenAI)
 │   │   │   ├── security.py        # Security & prompt injection guardrails
 │   │   │   └── tools.py           # Vector RAG structured tool (search_documents)

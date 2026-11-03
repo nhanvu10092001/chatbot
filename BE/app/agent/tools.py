@@ -8,6 +8,7 @@ from langchain_core.tools import StructuredTool
 from langchain_core.runnables import RunnableConfig
 
 from app.services.registry import get_services
+from app.agent.context_optimizer import format_passages_xml
 
 logger = logging.getLogger(__name__)
 
@@ -131,38 +132,25 @@ def search_documents(
             filter_note = f" (filtered by filename='{clean_filter}')" if clean_filter else ""
             return f"Query: '{query}'{filter_note}. Result: No relevant document passages found."
 
-        header_parts = [
-            f"Query: '{query}'",
-            f"Passages returned: {len(sources)}",
-            f"Latency: {meta.get('retrieval_time_ms', 0)}ms",
-        ]
-        if clean_filter:
-            header_parts.append(f"Filter: filename='{clean_filter}'")
-        if meta.get("reranker"):
-            header_parts.append(f"Reranker: {meta['reranker']}")
+        if sources:
+            # Format passages using token-efficient XML tags with Lost-in-the-Middle layout
+            # Assign 1-based original_id so citations like [1], [2] stay aligned with rank order
+            passages_for_format = []
+            for idx, src in enumerate(sources, start=1):
+                p_copy = dict(src)
+                p_copy["original_id"] = idx
+                passages_for_format.append(p_copy)
 
-        passages_formatted = []
-        for idx, src in enumerate(sources, start=1):
-            fname = src.get("filename", "unknown")
-            chunk_id = src.get("chunk_id", idx - 1)
-            content = (src.get("content") or "").strip()
-            score_tags = []
-            if src.get("rerank_score") is not None:
-                score_tags.append(f"rerank={src['rerank_score']:.4f}")
-            if src.get("hybrid_rrf_score") is not None:
-                score_tags.append(f"rrf={src['hybrid_rrf_score']:.4f}")
-            elif src.get("relevance_score") is not None:
-                score_tags.append(f"sim={src['relevance_score']:.4f}")
-            if src.get("hierarchy_level") == "parent":
-                score_tags.append("expanded=parent")
-
-            score_str = f" | {', '.join(score_tags)}" if score_tags else ""
-            passages_formatted.append(
-                f"[Passage {idx} | File: {fname} | Chunk #{chunk_id}{score_str}]\n{content}"
+            return format_passages_xml(
+                passages=passages_for_format,
+                query=query,
+                latency_ms=meta.get("retrieval_time_ms", 0),
+                filter_filename=clean_filter,
+                reranker=meta.get("reranker"),
+                apply_lost_in_the_middle=True,
             )
 
-        body = "\n\n---\n\n".join(passages_formatted) if passages_formatted else answer
-        return " | ".join(header_parts) + "\n\n" + body
+        return answer
     except Exception as e:
         logger.error(f"Error querying document vector store: {e}", exc_info=True)
         return f"Error occurred while searching documents: {str(e)}"

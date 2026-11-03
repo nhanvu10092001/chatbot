@@ -21,31 +21,33 @@ _MAX_TOOL_OUTPUT_LEN = 10000
 
 
 def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
-    """Extract structured citations from search_documents output."""
+    """Extract structured citations from search_documents output (supporting both XML tags and legacy markdown headers)."""
     import re
     citations: List[dict[str, Any]] = []
-    pattern = re.compile(
-        r"\[Passage\s+(\d+)\s+\|\s+File:\s+([^\|]+?)\s+\|\s+Chunk\s+#(\d+)(?:\s+\|\s+([^\]]+))?\]\n([\s\S]*?)(?=(?:\n\n---\n\n\[Passage|\Z))"
+
+    # 1. Parse XML tags: <passage id="1" file="..." chunk="0" ...>content</passage>
+    xml_pattern = re.compile(
+        r'<passage\s+id=[\"\'](\d+)[\"\']\s+file=[\"\']([^\"\']+)[\"\']\s+chunk=[\"\'](\d+)[\"\']([^>]*)>([\s\S]*?)</passage>'
     )
-    for match in pattern.finditer(output_str):
+    for match in xml_pattern.finditer(output_str):
         try:
             p_id = int(match.group(1))
             fname = match.group(2).strip()
             chunk_id = int(match.group(3))
-            scores_raw = match.group(4) or ""
+            attrs_raw = match.group(4) or ""
             content = match.group(5).strip()
 
             score_dict: dict[str, Any] = {}
-            for part in scores_raw.split("|"):
-                if "=" in part:
-                    k, v = part.strip().split("=", 1)
-                    try:
-                        score_dict[k.strip()] = float(v.strip())
-                    except ValueError:
-                        score_dict[k.strip()] = v.strip()
+            attr_pattern = re.compile(r'(\w+)=[\"\']([^\"\']+)[\"\']')
+            for attr_m in attr_pattern.finditer(attrs_raw):
+                k = attr_m.group(1)
+                v = attr_m.group(2)
+                try:
+                    score_dict[k] = float(v)
+                except ValueError:
+                    score_dict[k] = v
 
             primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
-
             citations.append({
                 "id": p_id,
                 "filename": fname,
@@ -55,8 +57,49 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
                 "content": content[:1200],
             })
         except Exception as e:
-            logger.debug(f"Failed to parse individual citation: {e}")
+            logger.debug(f"Failed to parse XML citation: {e}")
             continue
+
+    if citations:
+        # Sort citations by id so [1], [2] are strictly ordered
+        citations.sort(key=lambda c: c["id"])
+        return citations
+
+    # 2. Legacy fallback: [Passage X | File: ... | Chunk #Y]
+    legacy_pattern = re.compile(
+        r"\[Passage\s+(\d+)\s+\|\s+File:\s+([^\|]+?)\s+\|\s+Chunk\s+#(\d+)(?:\s+\|\s+([^\]]+))?\]\n([\s\S]*?)(?=(?:\n\n---\n\n\[Passage|\Z))"
+    )
+    for match in legacy_pattern.finditer(output_str):
+        try:
+            p_id = int(match.group(1))
+            fname = match.group(2).strip()
+            chunk_id = int(match.group(3))
+            scores_raw = match.group(4) or ""
+            content = match.group(5).strip()
+
+            score_dict = {}
+            for part in scores_raw.split("|"):
+                if "=" in part:
+                    k, v = part.strip().split("=", 1)
+                    try:
+                        score_dict[k.strip()] = float(v.strip())
+                    except ValueError:
+                        score_dict[k.strip()] = v.strip()
+
+            primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
+            citations.append({
+                "id": p_id,
+                "filename": fname,
+                "chunk_id": chunk_id,
+                "scores": score_dict,
+                "score": float(primary_score) if isinstance(primary_score, (int, float)) else 1.0,
+                "content": content[:1200],
+            })
+        except Exception as e:
+            logger.debug(f"Failed to parse legacy citation: {e}")
+            continue
+
+    citations.sort(key=lambda c: c["id"])
     return citations
 
 
@@ -148,12 +191,22 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
         except Exception as e:
             logger.warning(f"Direct routing fallback to agent graph: {e}")
 
-    formatted_messages = []
+    from app.agent.context_optimizer import trim_chat_history
+
+    raw_formatted = []
     for msg in messages:
         if msg.role == "user":
-            formatted_messages.append(HumanMessage(content=msg.content))
+            raw_formatted.append(HumanMessage(content=msg.content))
         else:
-            formatted_messages.append(AIMessage(content=msg.content))
+            raw_formatted.append(AIMessage(content=msg.content))
+
+    # Context Optimizer: Sliding window trimming to prevent context bloat while preserving turn integrity
+    formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
+
+    if len(raw_formatted) != len(formatted_messages):
+        logger.info(
+            f"Context Optimizer: Trimmed chat history from {len(raw_formatted)} to {len(formatted_messages)} messages"
+        )
 
     logger.info(f"Invoking compiled agent graph with {len(formatted_messages)} messages")
 
