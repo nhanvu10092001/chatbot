@@ -101,14 +101,14 @@ class DeletionService:
             delete_query = sql.SQL(
                 """
                 DELETE FROM langchain_pg_embedding
-                WHERE cmetadata::jsonb ->> 'unique_filename' = %s
+                WHERE (cmetadata::jsonb ->> 'unique_filename' = %s OR cmetadata::jsonb ->> 'filename' = %s)
                 AND collection_id = (
                     SELECT uuid FROM langchain_pg_collection
                     WHERE name = %s
                 )
                 """
             )
-            cursor.execute(delete_query, (unique_filename, collection_name))
+            cursor.execute(delete_query, (unique_filename, unique_filename, collection_name))
             deleted_count = cursor.rowcount
             conn.commit()
             cursor.close()

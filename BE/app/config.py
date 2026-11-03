@@ -24,20 +24,13 @@ def _parse_bool(val) -> bool:
 
 
 class Settings:
-    """Unified settings from .env + graph_rag_config.yaml.
+    """Unified settings from .env + YAML configuration.
 
     Resolution order: env var > YAML value > hardcoded default.
     """
 
     def __init__(self, config_dict: Dict[str, Any]):
         self.raw = config_dict
-
-        # Neo4j Config
-        neo4j_dict = config_dict.get("neo4j", {})
-        self.neo4j_uri = os.getenv("NEO4J_URI") or neo4j_dict.get("uri") or "bolt://localhost:7687"
-        self.neo4j_username = os.getenv("NEO4J_USERNAME") or neo4j_dict.get("username") or "neo4j"
-        self.neo4j_password = os.getenv("NEO4J_PASSWORD") or neo4j_dict.get("password") or "password"
-        self.neo4j_database = os.getenv("NEO4J_DATABASE") or neo4j_dict.get("database") or "neo4j"
 
         # LLM Config
         llm_dict = config_dict.get("llm", {})
@@ -118,7 +111,7 @@ class Settings:
         self.pg_host = os.getenv("PG_HOST") or pg_dict.get("host") or "localhost"
         self.pg_port = int(os.getenv("PG_PORT") or pg_dict.get("port") or 5432)
         self.pg_user = os.getenv("PG_USER") or pg_dict.get("user") or "postgres"
-        self.pg_password = os.getenv("PG_PASSWORD") or pg_dict.get("password") or "password"
+        self.pg_password = os.getenv("PG_PASSWORD") or pg_dict.get("password") or "postgres"
         self.pg_database = os.getenv("PG_DATABASE") or pg_dict.get("database") or "graph_rag_db"
 
         # MinIO Config
@@ -131,12 +124,6 @@ class Settings:
 
     def validate(self):
         """Validate crucial parameters."""
-        if not self.neo4j_uri:
-            raise ValueError("Neo4j URI is required")
-        if not self.neo4j_username:
-            raise ValueError("Neo4j username is required")
-        if not self.neo4j_password:
-            raise ValueError("Neo4j password is required")
         if self.llm_provider == "claude":
             if not self.anthropic_api_key and not os.getenv("ANTHROPIC_API_KEY") and not os.getenv("ANTHROPIC_AUTH_TOKEN"):
                 raise ValueError("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is required for claude provider")
@@ -144,16 +131,11 @@ class Settings:
             if not self.openai_api_key and not os.getenv("OPENAI_API_KEY"):
                 raise ValueError("OPENAI_API_KEY is required")
 
-    def get_graph_rag_config(self) -> Dict[str, Any]:
-        """Build the config dict consumed by Graph RAG services.
-
-        Returns the exact dict shape expected by GraphRAGPlugin,
-        GraphIndexingService, RerankerFactory, CommunityDetectionService,
-        GlobalSearchService, and ArkQueryService.
-        """
+    def get_rag_config(self) -> Dict[str, Any]:
+        """Build the config dict consumed by RAG services (llm-utils-rag)."""
         openai_key = os.getenv("OPENAI_API_KEY") or self.openai_api_key
 
-        llm_config = {
+        llm_config: Dict[str, Any] = {
             "provider": self.llm_provider,
             "model": self.llm_model,
             "temperature": self.llm_temperature,
@@ -165,6 +147,12 @@ class Settings:
         else:
             llm_config["openai_api_key"] = self.openai_api_key or None
             llm_config["openai_api_base"] = self.openai_api_base or None
+            llm_config["openai"] = {
+                "model": self.llm_model,
+                "temperature": self.llm_temperature,
+                "openai_api_key": self.openai_api_key or None,
+                "openai_api_base": self.openai_api_base or None,
+            }
 
         # Extraction / OCR config overrides
         extraction_cfg = copy.deepcopy(self.raw.get("extraction", {}))
@@ -175,19 +163,26 @@ class Settings:
             paddle_cfg["api_url"] = paddle_url
             paddle_cfg["base_url"] = paddle_url
 
+        vs_raw = self.raw.get("vector_store", {})
+        vector_provider = os.getenv("VECTOR_STORE_PROVIDER") or vs_raw.get("provider", "pgvector")
+
         return {
-            "neo4j": {
-                "uri": self.neo4j_uri,
-                "username": self.neo4j_username,
-                "password": self.neo4j_password,
-                "database": self.neo4j_database,
+            "vector_store": {
+                "provider": vector_provider,
+                "pgvector": {
+                    "host": self.pg_host,
+                    "port": self.pg_port,
+                    "user": self.pg_user,
+                    "password": self.pg_password,
+                    "database": self.pg_database,
+                },
             },
             "llm": llm_config,
             "embeddings": {
                 "provider": "openai",
                 "openai": {
                     "model": self.embeddings_model,
-                    "openai_api_key": openai_key or None,
+                    "openai_api_key": openai_key or "test",
                     "openai_api_base": self._emb_openai_base or None,
                     "check_embedding_ctx_length": False,
                     "tiktoken_enabled": False,
@@ -196,36 +191,14 @@ class Settings:
             "reranking": self.raw.get(
                 "reranking", {"enabled": False, "provider": "flashrank", "top_k": 5}
             ),
-            "community_detection": self.raw.get(
-                "community_detection",
-                {
-                    "enabled": True,
-                    "algorithm": "leiden",
-                    "resolution": 1.0,
-                    "max_levels": 3,
-                    "auto_rebuild": False,
-                },
-            ),
-            "query": self.raw.get(
-                "query",
-                {
-                    "search_mode": "auto",
-                    "global_search": {"max_communities": 10, "default_level": 0},
-                },
-            ),
             "extraction": extraction_cfg,
-            "graph_extraction": self.raw.get(
-                "graph_extraction",
-                {"max_gleaning_rounds": 0, "extract_claims": False},
-            ),
             "subagents": self.raw.get("subagents", {"enabled": True, "agents": []}),
-            "ark": self.raw.get("ark", {}),
             "chunking": self.raw.get("chunking", {}),
         }
 
 
 def load_config(config_path: Path = CONFIG_PATH) -> Settings:
-    """Load settings from graph_rag_config.yaml or return defaults from environment variables."""
+    """Load settings from YAML or return defaults from environment variables."""
     if config_path.exists():
         try:
             with open(config_path, "r", encoding="utf-8") as f:

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "=== Graph RAG Backend Container Initializing ==="
+echo "=== RAG Backend Container Initializing ==="
 
 # Wait for PostgreSQL
 if [ -n "$PG_HOST" ]; then

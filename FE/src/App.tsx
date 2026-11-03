@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import ChatArea from './components/ChatArea';
-import CommunityPanel from './components/CommunityPanel';
 import SettingsModal from './components/SettingsModal';
 import { ChatSession, Message, ModelConfig, ToolCallState } from './types';
 
@@ -41,7 +40,6 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [activeView, setActiveView] = useState<'chat' | 'community'>('chat');
 
   const [documents, setDocuments] = useState<any[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -611,20 +609,15 @@ export default function App() {
         onUploadFile={handleUploadFile}
         onDeleteDocument={handleDeleteDocument}
         onRefreshDocuments={fetchDocuments}
-        onOpenCommunity={() => setActiveView('community')}
       />
 
-      {activeView === 'community' ? (
-        <CommunityPanel onBack={() => setActiveView('chat')} />
-      ) : (
-        <ChatArea
-          session={activeSession}
-          onSendMessage={handleSendMessage}
-          isStreaming={isStreaming}
-          onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-          onStopGeneration={handleStopGeneration}
-        />
-      )}
+      <ChatArea
+        session={activeSession}
+        onSendMessage={handleSendMessage}
+        isStreaming={isStreaming}
+        onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+        onStopGeneration={handleStopGeneration}
+      />
 
       <SettingsModal
         isOpen={isSettingsOpen}

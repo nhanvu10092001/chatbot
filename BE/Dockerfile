@@ -32,7 +32,6 @@ RUN uv pip install --system \
     -e /app/RAG_package/packages/llm-utils-parser \
     -e /app/RAG_package/packages/llm-utils-reranker \
     -e /app/RAG_package/packages/llm-utils-rag \
-    -e /app/RAG_package/packages/llm-utils-graph-rag \
     -e /app/RAG_package/packages/llm-utils-subagent \
     -e /app/RAG_package/packages/llm-utils-mcp \
     -e /app/RAG_package/packages/agent_tool_packages

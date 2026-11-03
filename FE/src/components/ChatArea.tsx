@@ -117,7 +117,7 @@ export default function ChatArea({
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800">Graph RAG Assistant</h2>
+                  <h2 className="text-sm font-semibold text-slate-800">RAG Assistant</h2>
                 </div>
                 <p className="text-[10px] text-slate-400 font-medium">Select or create a conversation to start</p>
               </>
@@ -150,7 +150,7 @@ export default function ChatArea({
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-800 mt-2">Hello! How can I help you today?</h1>
               <p className="text-slate-500 text-sm max-w-md leading-relaxed">
-                Graph RAG Knowledge Retrieval System powered by Neo4j and LangGraph is ready to assist you.
+                Vector &amp; Hybrid RAG Knowledge Retrieval System powered by PostgreSQL pgvector and LangGraph is ready to assist you.
               </p>
             </div>
 
@@ -197,7 +197,7 @@ export default function ChatArea({
 
                   <div className={`flex flex-col max-w-[85%] min-w-0 space-y-1.5 ${isUser ? 'items-end' : 'items-start'}`}>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono flex-wrap overflow-hidden">
-                      <span>{isUser ? 'You' : (message.modelUsed || 'Graph RAG Assistant')}</span>
+                      <span>{isUser ? 'You' : (message.modelUsed || 'RAG Assistant')}</span>
                       <span>•</span>
                       <span>{new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                       {isUser && (

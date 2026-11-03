@@ -9,10 +9,14 @@ Formula: RRF_score(d) = Σ 1 / (k + rank_i(d))
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
-from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForRetrieverRun,
+    CallbackManagerForRetrieverRun,
+)
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 
@@ -72,6 +76,39 @@ class HybridRetriever(BaseRetriever):
 
         logger.info(
             "Hybrid retrieval: sparse=%d, dense=%d → merged=%d (returning top %d)",
+            len(sparse_docs),
+            len(dense_docs),
+            len(merged),
+            min(self.k, len(merged)),
+        )
+        return merged[: self.k]
+
+    async def _aget_relevant_documents(
+        self,
+        query: str,
+        *,
+        run_manager: Optional[AsyncCallbackManagerForRetrieverRun] = None,
+    ) -> List[Document]:
+        """Asynchronously retrieve from both sources concurrently and merge via weighted RRF."""
+        async def _get_sparse():
+            try:
+                return await self.sparse_retriever.ainvoke(query)
+            except Exception as e:
+                logger.warning("BM25 async retrieval failed: %s, using dense only", e)
+                return []
+
+        async def _get_dense():
+            try:
+                return await self.dense_retriever.ainvoke(query)
+            except Exception as e:
+                logger.warning("Dense async retrieval failed: %s, using sparse only", e)
+                return []
+
+        sparse_docs, dense_docs = await asyncio.gather(_get_sparse(), _get_dense())
+        merged = self._reciprocal_rank_fusion(sparse_docs, dense_docs)
+
+        logger.info(
+            "Hybrid async retrieval: sparse=%d, dense=%d → merged=%d (returning top %d)",
             len(sparse_docs),
             len(dense_docs),
             len(merged),

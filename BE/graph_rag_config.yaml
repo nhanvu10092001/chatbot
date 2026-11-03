@@ -1,11 +1,8 @@
-# Neo4j Graph Database Configuration
-neo4j:
-  uri: "bolt://neo4j:7687"
-  username: "neo4j"
-  password: "password"
-  database: "neo4j"
+# Vector Store Configuration
+vector_store:
+  provider: "pgvector"
 
-# Language Model Configuration for Entity/Relationship extraction
+# Language Model Configuration
 llm:
   provider: "claude"  # "claude" | "openai"
   claude:
@@ -20,7 +17,7 @@ llm:
     base_url: ""
     api_key: ""
 
-# Embeddings Model Configuration for entity description vectors
+# Embeddings Model Configuration
 embeddings:
   provider: "openai"
   openai:
@@ -29,6 +26,38 @@ embeddings:
     api_key: "test"
     check_embedding_ctx_length: false
     tiktoken_enabled: false
+
+# Retriever Configuration (Multi-Path Hybrid Search: Dense PGVector + Sparse BM25 via RRF)
+retriever:
+  # Supported providers: "hybrid" | "vector_store_retriever" | "multi_query_retriever" | "hyde_retriever" | "bm25"
+  provider: "hybrid"
+  hybrid:
+    dense_weight: 0.7
+    sparse_weight: 0.3
+    k: 15
+    bm25_k: 15
+    bm25_params:
+      k1: 1.5
+      b: 0.75
+  vector_store_retriever:
+    search_type: "similarity"
+    search_kwargs:
+      k: 15
+
+# Pre-Retrieval Query Transformation Pipeline
+# Note: Can be enabled for standalone RAG queries; when using the Deep Agent loop,
+# the agent itself decomposes and reformulates queries iteratively.
+query_transform:
+  enabled: false
+  strategies: ["step_back", "decomposition"] # "step_back" | "decomposition" | "expansion" | "contextual"
+  max_sub_queries: 3
+
+# Post-Retrieval Adaptive / Corrective RAG (CRAG) Pipeline
+adaptive:
+  enabled: false
+  max_retries: 1
+  relevance_threshold: 0.5
+  hallucination_check: false
 
 # Reranking Configuration
 # Supported providers:
@@ -39,52 +68,52 @@ reranking:
   enabled: true
   provider: "cross_encoder" # "flashrank" | "cross_encoder" | "llm"
   top_k: 5
-  
+
   # Configuration block for FlashRank provider
   flashrank:
     model_name: "ms-marco-MiniLM-L-12-v2"
-    
+
   # Configuration block for CrossEncoder provider
   cross_encoder:
     model_name: "BAAI/bge-reranker-large"
     max_length: 512
-    
+
   # Configuration block for LLM provider
   llm:
     max_chars_per_doc: 1200
 
 
 # -----------------------------------------------------------------------------
-# Chunking Configuration
+# Chunking Configuration (Small-to-Big Parent-Child Hierarchy by default)
 # -----------------------------------------------------------------------------
 chunking:
-  # Supported providers: "standard" | "contextual" | "markdown" | "code" | "parent_child"
-  provider: "standard"
-  
+  # Supported providers: "parent_child" | "auto" | "semantic" | "standard" | "contextual" | "markdown" | "code"
+  provider: "parent_child"
+
   # Configuration block for standard chunker
   standard:
     chunk_size: 1000
     chunk_overlap: 200
-    
+
   # Configuration block for contextual chunker (enriching chunks with document context)
   contextual:
     chunk_size: 1000
     chunk_overlap: 200
     context_prompt: null
-    
+
   # Configuration block for markdown chunker
   markdown:
     chunk_size: 1000
     chunk_overlap: 200
     strip_headers: false
-    
+
   # Configuration block for code chunker
   code:
     chunk_size: 1500
     chunk_overlap: 200
     language: "python"
     auto_detect_language: true
-    
+
   # Configuration block for parent-child hierarchical chunker
   parent_child:
     parent_chunk_size: 2000
@@ -101,7 +130,7 @@ extraction:
     extractor: "full"          # "pymupdf" | "full" | "ocr"
     enable_ocr: true
     min_chars: 50
-    
+
   ocr:
     enabled: true
     provider: "paddle" # "tesseract" | "paddle" | "docling" | "deepseek"
@@ -121,12 +150,12 @@ extraction:
       use_gpu: false
       det_model_dir: null
       rec_model_dir: null
-      
+
     docling:
       enable_table_extraction: true
       ocr_engine: "easyocr"
       max_pages: 100
-      
+
     deepseek:
       model: "deepseek-chat"
       api_key: ""
@@ -137,53 +166,11 @@ extraction:
 
 
 # -----------------------------------------------------------------------------
-# Graph Extraction Configuration (Entity/Relationship/Claim extraction)
-# -----------------------------------------------------------------------------
-graph_extraction:
-  max_gleaning_rounds: 0     # 0 = disabled (default). Paper recommends 1-2.
-  extract_claims: true        # Claims/covariates extraction
-
-# -----------------------------------------------------------------------------
-# Community Detection Configuration (Microsoft GraphRAG-inspired)
-# -----------------------------------------------------------------------------
-community_detection:
-  enabled: true
-  algorithm: "leiden"          # "leiden" | "louvain"
-  resolution: 1.0              # Controls granularity (higher = more, smaller communities)
-  max_levels: 3                # Number of hierarchical levels (0=finest, N=coarsest)
-  auto_rebuild: false          # Auto-rebuild communities when new documents are indexed
-
-# -----------------------------------------------------------------------------
-# Query Configuration
-# -----------------------------------------------------------------------------
-query:
-  search_mode: "auto"          # "auto" | "local" | "global" | "ark"
-  # auto: LLM classifies whether query needs local (entity-focused), global (corpus-wide), or ark (multi-hop relational) search
-  # local: Vector search + graph traversal for specific entity queries
-  # global: Map-reduce over community summaries for big-picture questions
-  # ark: Adaptive Retriever of Knowledge (multi-agent trajectory traversal via text search and 1-hop expansion)
-
-  global_search:
-    max_communities: 10        # Max communities to include in map phase
-    default_level: 0           # Default community hierarchy level for global search
-
-# -----------------------------------------------------------------------------
-# ARK (Adaptive Retriever of Knowledge) Configuration
-# -----------------------------------------------------------------------------
-ark:
-  enabled: true
-  n_agents: 3
-  t_max: 30
-  temperature: 0.7
-  top_k_fused: 10
-  fallback_to_local: true
-
-# -----------------------------------------------------------------------------
 # Sub-agents Configuration for Multi-Agent Delegation
 # -----------------------------------------------------------------------------
 subagents:
   enabled: true
   agents:
-    - name: "graph_analyst"
-      description: "Chuyên gia phân tích sâu tri thức từ Neo4j Knowledge Graph và tổng hợp báo cáo."
-      prompt: "Bạn là một sub-agent chuyên phân tích sâu các thực thể và mối quan hệ trong Knowledge Graph."
+    - name: "document_analyst"
+      description: "Chuyên gia phân tích sâu nội dung tài liệu và tổng hợp báo cáo chi tiết."
+      prompt: "Bạn là một sub-agent chuyên phân tích sâu các tài liệu được truy xuất từ cơ sở dữ liệu vector và tổng hợp câu trả lời chính xác."

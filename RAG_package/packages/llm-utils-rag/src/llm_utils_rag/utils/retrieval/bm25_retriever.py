@@ -70,18 +70,25 @@ class BM25Retriever(BaseRetriever):
         k: int = 5,
         fetch_k: int = 10000,
         bm25_params: Optional[Dict[str, float]] = None,
+        metadata_filter: Optional[Dict[str, Any]] = None,
     ) -> "BM25Retriever":
-        """Build BM25 index by fetching all docs from a vectorstore.
+        """Build BM25 index by fetching docs from a vectorstore (optionally filtered).
 
         Args:
             vectorstore: LangChain VectorStore instance.
             k: Number of results to return per query.
             fetch_k: Max docs to fetch from vectorstore for indexing.
             bm25_params: BM25 tuning parameters.
+            metadata_filter: Optional metadata filter dict (e.g., {"filename": "doc.pdf"}).
         """
-        # Fetch all documents from vectorstore
+        active_filter = {k_f: v_f for k_f, v_f in (metadata_filter or {}).items() if v_f is not None}
+
+        # Fetch documents from vectorstore
         try:
-            docs = vectorstore.similarity_search("", k=fetch_k)
+            if active_filter:
+                docs = vectorstore.similarity_search("", k=fetch_k, filter=active_filter)
+            else:
+                docs = vectorstore.similarity_search("", k=fetch_k)
         except Exception:
             logger.warning("similarity_search('') failed, trying get()")
             try:
@@ -97,11 +104,23 @@ class BM25Retriever(BaseRetriever):
                 logger.error("Failed to fetch docs from vectorstore: %s", e)
                 docs = []
 
+        if active_filter and docs:
+            docs = [
+                d
+                for d in docs
+                if all(
+                    (d.metadata or {}).get(fk) == fv
+                    or (fk == "filename" and (d.metadata or {}).get("unique_filename") == fv)
+                    for fk, fv in active_filter.items()
+                )
+            ]
+
         logger.info("BM25: indexed %d documents from vectorstore", len(docs))
         return cls.from_documents(docs, k=k, bm25_params=bm25_params)
 
     def _build_index(self):
-        """Build the BM25 index from stored documents."""
+        """Build the BM25 index from stored documents using Lucene-style non-negative IDF."""
+        import math
         try:
             from rank_bm25 import BM25Okapi
         except ImportError:
@@ -111,11 +130,25 @@ class BM25Retriever(BaseRetriever):
             )
 
         self._tokenized_corpus = [_tokenize(doc.page_content) for doc in self.documents]
+        if not self._tokenized_corpus:
+            self._index = None
+            return
+
         self._index = BM25Okapi(
             self._tokenized_corpus,
             k1=self.bm25_params.get("k1", 1.5),
             b=self.bm25_params.get("b", 0.75),
         )
+        # Apply Lucene BM25 non-negative IDF: ln(1 + (N - df + 0.5) / (df + 0.5))
+        # Prevents zero/negative scores on small corpora or single-document filtered searches
+        n_docs = self._index.corpus_size
+        doc_freqs: Dict[str, int] = {}
+        for tokens in self._tokenized_corpus:
+            for token in set(tokens):
+                doc_freqs[token] = doc_freqs.get(token, 0) + 1
+        for word, freq in doc_freqs.items():
+            self._index.idf[word] = math.log(1.0 + (n_docs - freq + 0.5) / (freq + 0.5))
+
         logger.info("BM25 index built: %d documents", len(self.documents))
 
     def _get_relevant_documents(

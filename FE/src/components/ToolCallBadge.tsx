@@ -13,22 +13,37 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
 
   const formatToolName = (name?: string) => {
     if (!name) return 'Launching tool...';
-    if (name === 'query_knowledge_graph') return 'Querying Neo4j Knowledge Graph';
+    if (name === 'search_documents') return 'Hybrid Search & Rerank';
+    if (name === 'list_indexed_documents') return 'Listing Indexed Documents';
+    if (name === 'get_document_chunks') return 'Reading Document Chunks';
     return name;
   };
 
   const getQueryPreview = (): string => {
     if (toolCall.input) {
       if (typeof toolCall.input === 'string') return toolCall.input;
-      if (typeof toolCall.input === 'object' && toolCall.input.query) {
-        return toolCall.input.query;
+      if (typeof toolCall.input === 'object') {
+        if (toolCall.input.query) {
+          const filter = toolCall.input.filename_filter ? ` [${toolCall.input.filename_filter}]` : '';
+          return `${toolCall.input.query}${filter}`;
+        }
+        if (toolCall.input.filename) {
+          return `${toolCall.input.filename} (offset=${toolCall.input.offset ?? 0})`;
+        }
+        if (toolCall.input.status_filter) {
+          return `status=${toolCall.input.status_filter}`;
+        }
       }
       return JSON.stringify(toolCall.input);
     }
     if (toolCall.args) {
       try {
         const parsed = JSON.parse(toolCall.args);
-        if (parsed.query) return parsed.query;
+        if (parsed.query) {
+          const filter = parsed.filename_filter ? ` [${parsed.filename_filter}]` : '';
+          return `${parsed.query}${filter}`;
+        }
+        if (parsed.filename) return parsed.filename;
       } catch {
         // Fallback to raw streamed args string if incomplete JSON
       }

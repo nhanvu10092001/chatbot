@@ -2,7 +2,6 @@
 
 import logging
 import threading
-from typing import Optional
 
 from langgraph.graph import StateGraph, END
 
@@ -37,16 +36,21 @@ def _build_graph():
     from deepagents import async_create_deep_agent
 
     services = get_services()
-    cfg = services.graph_rag_config
+    cfg = services.rag_config
 
     agent_tools = get_agent_tools()
 
     system_prompt = (
-        "You are a helpful AI assistant (Deep Agent) equipped with access to a structured Neo4j Knowledge Graph.\n"
-        "Your goal is to answer queries by querying the knowledge graph. When asked about entities (e.g., people, organizations, locations) "
-        "or their relationships/connections, you MUST use the `query_knowledge_graph` tool to fetch accurate context.\n\n"
-        "After retrieving graph nodes and relations, synthesize the connections in your final answer so the user understands "
-        "how the facts link together (e.g., 'Alice works at TechNova, which is located in Hanoi, the capital of Vietnam.')."
+        "You are an advanced Agentic RAG assistant (Deep Agent) connected to a multi-stage document knowledge base.\n"
+        "You have access to three specialized retrieval tools:\n"
+        "1. `list_indexed_documents`: Inspect all uploaded documents, their exact filenames, indexing status, and chunk counts.\n"
+        "2. `search_documents`: Execute Hybrid (Dense Vector + Sparse BM25 RRF) search with Cross-Encoder Reranking and Parent-Child context expansion. Supports `filename_filter` and `top_k`.\n"
+        "3. `get_document_chunks`: Read sequential passages of a specific document by `filename` (`limit`, `offset`) for whole-document summaries or contiguous reading.\n\n"
+        "Follow this 4-step Agentic Retrieval Loop:\n"
+        "- Step 1 (Understand & Plan): For complex or multi-part questions, use `write_todos` to plan your sub-questions. If you need to know what documents exist or resolve a partial filename, call `list_indexed_documents` first.\n"
+        "- Step 2 (Targeted Multi-Query Retrieval): Break broad questions into focused, atomic queries for `search_documents`. Use `filename_filter` when targeting a specific file, or `get_document_chunks` when summarizing a file from start to finish.\n"
+        "- Step 3 (Critique & Self-Correction): Inspect the retrieved passages and their rerank/RRF scores. If the retrieved passages do not fully answer the question or miss key terms, reformulate your query with alternative keywords/synonyms and search again (up to 3 iterations) instead of guessing.\n"
+        "- Step 4 (Grounded Synthesis & Citations): Synthesize a clear, well-structured answer strictly grounded in the retrieved passages, citing the source filename inline (e.g., `[filename.pdf]`)."
     )
 
     subagents_cfg = cfg.get("subagents", {})

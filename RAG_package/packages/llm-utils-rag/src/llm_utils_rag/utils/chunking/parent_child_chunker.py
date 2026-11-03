@@ -33,12 +33,15 @@ class ParentChildChunker(BaseChunker):
             child_chunk_size=500,
             child_chunk_overlap=50,
         )
-        # Returns CHILD chunks (with parent_id in metadata)
+        # Returns CHILD chunks (with parent_id and parent_content in metadata)
         child_chunks = chunker.split_documents(docs)
 
         # At query time, use expand_to_parents() to get full parent context
         parent_docs = chunker.expand_to_parents(retrieved_child_chunks)
     """
+
+    # Shared process-wide cache of parent documents (key: parent_id -> Document)
+    _shared_parent_store: Dict[str, Document] = {}
 
     def __init__(
         self,
@@ -63,15 +66,15 @@ class ParentChildChunker(BaseChunker):
             chunk_overlap=child_chunk_overlap,
         )
 
-        # In-memory parent store for expansion at query time
-        # Key: parent_id → Document
-        self._parent_store: Dict[str, Document] = {}
+        # Instance reference backed by shared store for seamless cross-instance lookup
+        self._parent_store: Dict[str, Document] = self._shared_parent_store
 
     def split_documents(self, documents: List[Document]) -> List[Document]:
         """Split documents into parent/child hierarchy.
 
         Returns CHILD chunks (small, optimized for embedding search).
-        Parent chunks are stored internally for expansion at query time.
+        Parent chunks are stored both in the shared in-memory store and embedded
+        in child metadata (`parent_content`) for stateless expansion across restarts.
         """
         all_children = []
 
@@ -99,6 +102,7 @@ class ParentChildChunker(BaseChunker):
                     metadata=parent_meta,
                 )
                 self._parent_store[parent_id] = parent_doc
+                self._shared_parent_store[parent_id] = parent_doc
 
                 # Step 2: Split parent into child chunks
                 child_chunks = self._child_splitter.split_documents(
@@ -114,6 +118,7 @@ class ParentChildChunker(BaseChunker):
                         source_metadata=source_meta,
                         extra={
                             "parent_id": parent_id,
+                            "parent_content": parent.page_content,
                             "child_id": child_id,
                             "hierarchy_level": "child",
                             "child_index": child_idx,
@@ -146,8 +151,9 @@ class ParentChildChunker(BaseChunker):
     ) -> List[Document]:
         """Expand retrieved child chunks to their parent chunks.
 
-        Used at query time: after vector search returns child chunks,
-        this replaces them with their richer parent context.
+        Used at query time: after vector/hybrid search returns child chunks,
+        this replaces them with their richer parent context from either the
+        in-memory store or the stateless `parent_content` metadata field.
 
         Args:
             child_documents: Retrieved child chunks.
@@ -170,26 +176,58 @@ class ParentChildChunker(BaseChunker):
             if deduplicate and parent_id in seen_parent_ids:
                 continue
 
-            parent_doc = self._parent_store.get(parent_id)
+            parent_doc = self._parent_store.get(parent_id) or self._shared_parent_store.get(parent_id)
+            if parent_doc is None and child.metadata.get("parent_content"):
+                base_meta = {
+                    k: v
+                    for k, v in child.metadata.items()
+                    if k not in ("parent_content", "child_id", "child_index")
+                }
+                base_meta["hierarchy_level"] = "parent"
+                parent_doc = Document(
+                    page_content=child.metadata["parent_content"],
+                    metadata=base_meta,
+                )
+                self._shared_parent_store[parent_id] = parent_doc
+
             if parent_doc:
-                # Copy parent and add retrieval metadata
+                score_meta = {}
+                for score_key in (
+                    "similarity_score",
+                    "bm25_score",
+                    "hybrid_rrf_score",
+                    "rerank_score",
+                    "rerank_provider",
+                    "relevance_grade",
+                    "retrieval_method",
+                    "filename",
+                    "unique_filename",
+                ):
+                    if score_key in child.metadata and child.metadata[score_key] is not None:
+                        score_meta[score_key] = child.metadata[score_key]
+
+                expanded_meta = {
+                    **parent_doc.metadata,
+                    **score_meta,
+                    "chunk_id": parent_doc.metadata.get(
+                        "parent_index", child.metadata.get("chunk_id", 0)
+                    ),
+                    "retrieved_via_child": child.metadata.get("child_id"),
+                    "child_similarity_score": child.metadata.get("similarity_score"),
+                    "child_rerank_score": child.metadata.get("rerank_score"),
+                }
+                expanded_meta.pop("parent_content", None)
+
                 expanded = Document(
                     page_content=parent_doc.page_content,
-                    metadata={
-                        **parent_doc.metadata,
-                        # Preserve child retrieval scores
-                        "retrieved_via_child": child.metadata.get("child_id"),
-                        "child_similarity_score": child.metadata.get(
-                            "similarity_score"
-                        ),
-                        "child_rerank_score": child.metadata.get("rerank_score"),
-                    },
+                    metadata=expanded_meta,
                 )
                 parents.append(expanded)
                 seen_parent_ids.add(parent_id)
             else:
                 logger.warning(
-                    "Parent %s not found in store, returning child as-is", parent_id
+                    "Parent %s not found in store or metadata, returning child as-is",
+                    parent_id,
                 )
                 parents.append(child)
 

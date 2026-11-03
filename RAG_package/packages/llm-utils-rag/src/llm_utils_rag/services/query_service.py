@@ -89,12 +89,25 @@ class QueryService:
         """Build a reranker from config (or None if disabled)."""
         return RerankerFactory.create(self.config, llm=llm)
 
-    def _create_rag_chain(self, retriever, llm: BaseLanguageModel):
-        """Create a RAG chain (semantic or standard LCEL)."""
+    def _create_rag_chain(
+        self,
+        retriever,
+        llm: BaseLanguageModel,
+        context: Dict[str, Any] | None = None,
+    ):
+        """Create a 5-stage SOTA RAG chain (Query Transform → Hybrid Retrieve → Rerank → Adaptive CRAG → Parent Expand)."""
+        context = context or {}
         rag_config = self.config.get("retrieval", {})
         use_semantic = rag_config.get("use_semantic_chain", False)
         reranker = self._build_reranker(llm)
-        rerank_top_k = self.config.get("reranking", {}).get("top_k", 5)
+        rerank_top_k = int(
+            context.get("top_k")
+            or self.config.get("reranking", {}).get("top_k", 5)
+        )
+        transform_pipeline = self._build_query_transform_pipeline(llm)
+        adaptive_pipeline = self._build_adaptive_pipeline(
+            retriever, llm, reranker=reranker, rerank_top_k=rerank_top_k
+        )
 
         if use_semantic:
             chain = create_semantic_rag_chain(
@@ -115,26 +128,102 @@ class QueryService:
         def format_docs(docs):
             return "\n\n".join(doc.page_content for doc in docs)
 
-        async def retrieve_and_rerank(question: str):
-            """Retrieve documents and optionally rerank them."""
-            docs = await retriever.ainvoke(question)
-            if reranker and docs:
-                docs = await reranker.rerank(question, docs, top_k=rerank_top_k)
+        async def retrieve_and_rerank_async(question: str):
+            """Execute the multi-stage retrieval pipeline asynchronously."""
+            chat_history = context.get("chat_history", [])
+            query_variants = [question]
+
+            # Stage 1: Pre-Retrieval Query Transformation
+            if transform_pipeline is not None:
+                try:
+                    query_variants = await transform_pipeline.transform(
+                        question, chat_history=chat_history
+                    )
+                except Exception as e:
+                    logger.warning("QueryTransformPipeline failed: %s", e)
+                    query_variants = [question]
+
+            # Stage 2, 3 & 4: Adaptive CRAG Loop OR Multi-Variant Hybrid Retrieve + Rerank
+            if adaptive_pipeline is not None:
+                adaptive_res = await adaptive_pipeline.retrieve(
+                    question, k=rerank_top_k
+                )
+                docs = adaptive_res.get("documents", [])
+                adaptive_meta = adaptive_res.get("metadata", {})
+                for d in docs:
+                    d.metadata["adaptive_retries"] = adaptive_res.get("retries", 0)
+                    d.metadata["final_query"] = adaptive_meta.get("final_query", question)
+            else:
+                if len(query_variants) > 1:
+                    variant_results = await asyncio.gather(
+                        *(retriever.ainvoke(v) for v in query_variants),
+                        return_exceptions=True,
+                    )
+                    deduped = {}
+                    for res_list in variant_results:
+                        if isinstance(res_list, Exception) or not res_list:
+                            continue
+                        for d in res_list:
+                            h = hash(d.page_content.strip())
+                            if h not in deduped:
+                                d.metadata["query_variants_count"] = len(query_variants)
+                                deduped[h] = d
+                    docs = list(deduped.values())
+                else:
+                    docs = await retriever.ainvoke(question)
+
+                # Stage 3: Second-Stage Cross-Encoder / LLM Reranking
+                if reranker and docs:
+                    docs = await reranker.rerank(question, docs, top_k=rerank_top_k)
+                elif docs:
+                    docs = docs[:rerank_top_k]
+
+            # Stage 5: Post-Retrieval Parent-Child Expansion (Small-to-Big)
+            docs = self._expand_parent_chunks(docs)
             return docs
 
-        return RunnablePassthrough() | {
-            "context": RunnableLambda(lambda x: x["question"])
-            | RunnableLambda(retrieve_and_rerank)
-            | RunnableLambda(format_docs),
-            "question": RunnableLambda(lambda x: x["question"]),
-            "docs": RunnableLambda(lambda x: x["question"]) | RunnableLambda(retrieve_and_rerank),
-        }
+        def retrieve_and_rerank_sync( payload: Dict[str, Any]) -> Dict[str, Any]:
+            question = payload["question"]
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        docs = pool.submit(
+                            asyncio.run, retrieve_and_rerank_async(question)
+                        ).result()
+                else:
+                    docs = loop.run_until_complete(retrieve_and_rerank_async(question))
+            except RuntimeError:
+                docs = asyncio.run(retrieve_and_rerank_async(question))
+
+            return {
+                "context": format_docs(docs),
+                "question": question,
+                "docs": docs,
+            }
+
+        async def retrieve_and_rerank_step_async(payload: Dict[str, Any]) -> Dict[str, Any]:
+            question = payload["question"]
+            docs = await retrieve_and_rerank_async(question)
+            return {
+                "context": format_docs(docs),
+                "question": question,
+                "docs": docs,
+            }
+
+        return RunnableLambda(
+            func=retrieve_and_rerank_sync,
+            afunc=retrieve_and_rerank_step_async,
+        )
 
     def _build_query_transform_pipeline(self, llm):
         """Build query transform pipeline from config (or None if disabled)."""
         return QueryTransformPipeline.from_config(self.config, llm)
 
-    def _build_adaptive_pipeline(self, retriever, llm):
+    def _build_adaptive_pipeline(
+        self, retriever, llm, reranker=None, rerank_top_k: int = 5
+    ):
         """Build adaptive RAG pipeline from config (or None if disabled)."""
         adaptive_config = self.config.get("adaptive", {})
         if not adaptive_config.get("enabled", False):
@@ -145,6 +234,8 @@ class QueryService:
             max_retries=adaptive_config.get("max_retries", 2),
             relevance_threshold=adaptive_config.get("relevance_threshold", 0.5),
             enable_hallucination_check=adaptive_config.get("hallucination_check", False),
+            reranker=reranker,
+            rerank_top_k=rerank_top_k,
         )
 
     def _expand_parent_chunks(self, docs):
@@ -159,9 +250,6 @@ class QueryService:
         try:
             from ..utils.chunking.parent_child_chunker import ParentChildChunker
             chunker = ParentChildChunker()
-            # If parent store is empty (fresh query), return docs as-is
-            if chunker.parent_count == 0:
-                return docs
             return chunker.expand_to_parents(docs)
         except Exception as e:
             logger.warning("Parent expansion failed: %s, returning original docs", e)
@@ -196,8 +284,14 @@ class QueryService:
                 "filename": meta.get("filename", "unknown"),
                 "chunk_id": meta.get("chunk_id", i),
                 "chunk_method": meta.get("chunk_method", "unknown"),
+                "hierarchy_level": meta.get("hierarchy_level"),
                 "category": meta.get("category"),
                 "relevance_score": meta.get("similarity_score"),
+                "rerank_score": meta.get("rerank_score"),
+                "hybrid_rrf_score": meta.get("hybrid_rrf_score"),
+                "bm25_score": meta.get("bm25_score"),
+                "retrieved_via_child": meta.get("retrieved_via_child"),
+                "content": getattr(doc, "page_content", ""),
             })
         return sources
 
@@ -221,7 +315,7 @@ class QueryService:
 
         llm = LLMFactory.create_llm(self.config.get("llm", {}))
         retriever = self._build_retriever(context, vectorstore, llm)
-        chain = self._create_rag_chain(retriever, llm)
+        chain = self._create_rag_chain(retriever, llm, context=context)
 
         rag_config = self.config.get("retrieval", {})
         use_semantic = rag_config.get("use_semantic_chain", False)
@@ -292,16 +386,13 @@ class QueryService:
 
         llm = LLMFactory.create_llm(self.config.get("llm", {}))
         retriever = self._build_retriever(context, vectorstore, llm)
-        chain = self._create_rag_chain(retriever, llm)
+        chain = self._create_rag_chain(retriever, llm, context=context)
 
         t0 = time.perf_counter()
         response = await chain.ainvoke({"question": query})
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
         result, docs = self._parse_response(response)
-
-        # Expand parent chunks if applicable
-        docs = self._expand_parent_chunks(docs)
 
         if hasattr(vectorstore, "aclose"):
             await vectorstore.aclose()

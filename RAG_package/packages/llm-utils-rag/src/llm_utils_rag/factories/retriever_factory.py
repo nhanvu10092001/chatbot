@@ -381,17 +381,24 @@ class RetrieverFactory:
 
                 dense_weight = cfg.get("dense_weight", 0.7)
                 sparse_weight = cfg.get("sparse_weight", 0.3)
-                bm25_k = cfg.get("bm25_k", 10)
+                bm25_k = cfg.get("bm25_k", 15)
                 bm25_params = cfg.get("bm25_params", {"k1": 1.5, "b": 0.75})
-                k = kwargs.get("search_kwargs", {}).get("k", 5)
+                search_kwargs = kwargs.get("search_kwargs", {})
+                k = search_kwargs.get("k") or cfg.get("k", 15)
+                search_kwargs["k"] = k
+                kwargs["search_kwargs"] = search_kwargs
+                metadata_filter = search_kwargs.get("filter") or {}
 
                 # Dense retriever
                 dense = vectorstore.as_retriever(**kwargs)
 
-                # Build BM25 index from vectorstore
+                # Build BM25 index from vectorstore (respecting metadata_filter)
                 try:
                     sparse = BM25Retriever.from_vectorstore(
-                        vectorstore, k=bm25_k, bm25_params=bm25_params
+                        vectorstore,
+                        k=bm25_k,
+                        bm25_params=bm25_params,
+                        metadata_filter=metadata_filter,
                     )
                 except Exception as e:
                     import logging
