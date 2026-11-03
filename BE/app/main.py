@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Graph RAG Backend",
+    title="RAG & Agent Backend",
     version="1.0.0",
     lifespan=lifespan,
 )

@@ -1,5 +1,6 @@
 """Database and business logic services for document management and indexing."""
 
+import io
 import logging
 import asyncio
 from typing import List, Dict, Any, Optional
@@ -39,17 +40,15 @@ def save_document_metadata(filename: str, minio_key: str, db: Optional[Session] 
             db.close()
 
 
-def update_document_status(doc_id: int, status: str, entity_count: int = 0, relationship_count: int = 0, db: Optional[Session] = None) -> None:
+def update_document_status(doc_id: int, status: str, chunk_count: int = 0, db: Optional[Session] = None) -> None:
     """Updates the status and statistics of a document."""
     db, owns = _get_session(db)
     try:
         doc = db.query(Document).filter(Document.id == doc_id).first()
         if doc:
             doc.status = status
-            if entity_count > 0:
-                doc.entity_count = entity_count
-            if relationship_count > 0:
-                doc.relationship_count = relationship_count
+            if chunk_count > 0:
+                doc.entity_count = chunk_count
             db.commit()
     finally:
         if owns:
@@ -79,44 +78,63 @@ def list_documents(db: Optional[Session] = None) -> List[Dict[str, Any]]:
 
 
 async def index_document_background(doc_id: int, minio_key: str, filename: str):
-    """Asynchronous background task to extract text, run Graph RAG indexing, and update database."""
+    """Asynchronous background task to extract text, chunk, and index into PGVector."""
     try:
         update_document_status(doc_id, "processing")
 
         file_bytes = get_file_from_minio(minio_key)
 
-        logger.info(f"Indexing document {doc_id} ('{filename}') via GraphIndexingService...")
-        loop = asyncio.get_running_loop()
-        res = await loop.run_in_executor(None, lambda: get_services().graph_indexing_service.index_document(file_bytes, filename))
+        file_stream = io.BytesIO(file_bytes)
+        file_stream.name = filename
 
-        entity_count = res.get("indexed_entities", 0)
-        relationship_count = res.get("indexed_relationships", 0)
+        logger.info(f"Indexing document {doc_id} ('{filename}') via IndexingService...")
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(
+            None,
+            lambda: get_services().indexing_service.index_sync(
+                {
+                    "action": "index",
+                    "context": file_stream,
+                    "collection_name": "documents",
+                }
+            ),
+        )
+
+        if res.get("status") == "error":
+            raise RuntimeError(res.get("error", "Unknown indexing error"))
+
+        chunk_count = res.get("indexed_documents", 0)
 
         update_document_status(
             doc_id,
             "indexed",
-            entity_count=entity_count,
-            relationship_count=relationship_count
+            chunk_count=chunk_count,
         )
-        logger.info(f"Document {doc_id} ('{filename}') indexed successfully. Entities: {entity_count}, Relations: {relationship_count}")
+        logger.info(f"Document {doc_id} ('{filename}') indexed successfully. Chunks: {chunk_count}")
     except Exception as e:
         logger.error(f"Failed to index document {doc_id} ('{filename}'): {e}", exc_info=True)
         update_document_status(doc_id, "failed")
 
 
 def delete_document(doc_id: int, db: Optional[Session] = None) -> Dict[str, Any]:
-    """Deletes document record from Postgres, file object from MinIO, and data from Graph store."""
+    """Deletes document record from Postgres, file object from MinIO, and vectors from PGVector."""
     db, owns = _get_session(db)
     try:
         doc = db.query(Document).filter(Document.id == doc_id).first()
         if not doc:
             raise ValueError(f"Document with ID {doc_id} not found.")
 
-        # 1. Delete from Neo4j Graph
+        # 1. Delete vectors from PGVector store
         try:
-            get_services().graph_indexing_service.delete_document_from_graph(doc.filename)
+            get_services().deletion_service.delete_sync(
+                {
+                    "action": "delete",
+                    "collection_name": "documents",
+                    "unique_filename": doc.filename,
+                }
+            )
         except Exception as e:
-            logger.warning(f"Failed to delete document from graph for doc {doc_id}: {e}")
+            logger.warning(f"Failed to delete vectors for doc {doc_id}: {e}")
 
         # 2. Delete from MinIO
         try:

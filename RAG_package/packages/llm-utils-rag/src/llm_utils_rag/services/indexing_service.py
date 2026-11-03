@@ -70,6 +70,7 @@ class IndexingService:
             if not text.metadata:
                 text.metadata = {}
             text.metadata["filename"] = filename
+            text.metadata["unique_filename"] = filename
 
     # ── Chunking ───────────────────────────────────────────────────────
 

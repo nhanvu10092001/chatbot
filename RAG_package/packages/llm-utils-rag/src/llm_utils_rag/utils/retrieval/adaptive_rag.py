@@ -11,6 +11,7 @@ This significantly improves answer quality at the cost of ~2-3x latency.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -75,13 +76,18 @@ Document: {document.page_content[:1500]}"""
     async def grade_batch(
         self, query: str, documents: List[Document]
     ) -> List[Document]:
-        """Grade multiple documents, returning only relevant ones."""
+        """Grade multiple documents concurrently, returning only relevant ones."""
         if not documents:
             return []
 
+        results = await asyncio.gather(
+            *(self.grade(query, doc) for doc in documents),
+            return_exceptions=True,
+        )
+
         relevant = []
-        for doc in documents:
-            is_relevant = await self.grade(query, doc)
+        for doc, res in zip(documents, results):
+            is_relevant = True if isinstance(res, Exception) else bool(res)
             if is_relevant:
                 doc.metadata["relevance_grade"] = "relevant"
                 relevant.append(doc)
@@ -230,12 +236,16 @@ class AdaptiveRAGPipeline:
         max_retries: int = 2,
         relevance_threshold: float = 0.5,
         enable_hallucination_check: bool = False,
+        reranker: Any = None,
+        rerank_top_k: int = 5,
     ):
         self.retriever = retriever
         self.llm = llm
         self.max_retries = max_retries
         self.relevance_threshold = relevance_threshold
         self.enable_hallucination_check = enable_hallucination_check
+        self.reranker = reranker
+        self.rerank_top_k = rerank_top_k
 
         self._grader = DocumentGrader(llm)
         self._rewriter = QueryRewriter(llm)
@@ -255,11 +265,17 @@ class AdaptiveRAGPipeline:
         query_history = [query]
         current_query = query
         all_filtered_docs = []
+        raw_docs: List[Document] = []
+        relevant_docs: List[Document] = []
 
         for attempt in range(1 + self.max_retries):
-            # Step 1: Retrieve
+            # Step 1: Retrieve (+ optional Rerank)
             try:
                 raw_docs = await self.retriever.ainvoke(current_query)
+                if self.reranker and raw_docs:
+                    raw_docs = await self.reranker.rerank(
+                        current_query, raw_docs, top_k=max(k, self.rerank_top_k)
+                    )
             except Exception as e:
                 logger.error("Retrieval failed on attempt %d: %s", attempt + 1, e)
                 raw_docs = []

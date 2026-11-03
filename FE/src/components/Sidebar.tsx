@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import {
   Plus, MessageSquare, Trash2, Edit3, Settings, Check, X,
-  Bot, ChevronRight, Upload, Globe2
+  Bot, ChevronRight, Upload
 } from 'lucide-react';
 import { ChatSession } from '../types';
 
@@ -25,7 +25,6 @@ interface SidebarProps {
   onUploadFile: (file: File) => void;
   onDeleteDocument: (id: number) => void;
   onRefreshDocuments: () => void;
-  onOpenCommunity: () => void;
 }
 
 export default function Sidebar({
@@ -43,7 +42,6 @@ export default function Sidebar({
   onUploadFile,
   onDeleteDocument,
   onRefreshDocuments,
-  onOpenCommunity,
 }: SidebarProps) {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -99,7 +97,7 @@ export default function Sidebar({
               <Bot className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="text-sm font-bold text-slate-800 tracking-tight">Graph RAG</h1>
+              <h1 className="text-sm font-bold text-slate-800 tracking-tight">RAG Assistant</h1>
               <p className="text-[10px] text-slate-400 font-medium">Knowledge Assistant</p>
             </div>
           </div>
@@ -230,7 +228,7 @@ export default function Sidebar({
         {/* Document Manager */}
         <div className="border-t border-slate-200 bg-white p-4 space-y-3 shrink-0">
           <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 tracking-wider font-mono">
-            <span>GRAPH RAG DOCUMENTS</span>
+            <span>RAG DOCUMENTS</span>
             <button
               onClick={onRefreshDocuments}
               className="text-indigo-600 hover:text-indigo-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0"
@@ -293,10 +291,9 @@ export default function Sidebar({
                       </button>
                     </div>
                   </div>
-                  {(doc.entity_count > 0 || doc.relationship_count > 0) && (
+                  {doc.entity_count > 0 && (
                     <div className="flex items-center justify-end text-[9px] text-slate-400 font-mono gap-1 pt-0.5">
-                      <span>N: {doc.entity_count}</span>
-                      <span>C: {doc.relationship_count}</span>
+                      <span>Chunks: {doc.entity_count}</span>
                     </div>
                   )}
                 </div>
@@ -307,18 +304,6 @@ export default function Sidebar({
 
         {/* Footer Actions */}
         <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-2">
-          <button
-            onClick={onOpenCommunity}
-            className="w-full flex items-center justify-between px-4 py-2.5 bg-white hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 rounded-xl text-xs font-medium transition cursor-pointer shadow-sm"
-            id="open-community-btn"
-          >
-            <span className="flex items-center gap-2">
-              <Globe2 className="w-4 h-4 text-indigo-600" />
-              Community Detection
-            </span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-          </button>
-
           <button
             onClick={onOpenSettings}
             className="w-full flex items-center justify-between px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-800 border border-slate-200 rounded-xl text-xs font-medium transition cursor-pointer shadow-sm"
@@ -348,7 +333,7 @@ export default function Sidebar({
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed font-medium">
-              Are you sure you want to delete document <strong>"{confirmDeletingDoc.filename}"</strong>? This action will remove the document from the database and all related entities/relationships in Neo4j.
+              Are you sure you want to delete document <strong>"{confirmDeletingDoc.filename}"</strong>? This action will remove the document from the database and all associated vector chunks.
             </p>
             <div className="flex justify-end gap-2 text-xs pt-1">
               <button
