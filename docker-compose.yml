@@ -20,7 +20,7 @@ services:
       - graph_rag_net
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     container_name: graph_rag_minio
     restart: unless-stopped
     ports:

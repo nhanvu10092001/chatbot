@@ -6,15 +6,15 @@ vector_store:
 llm:
   provider: "claude"  # "claude" | "openai"
   claude:
-    model: "claude-haiku-4-5-20251001"
+    model: "gemini-3.8-flash-low"
     temperature: 0.7
-    base_url: ""
+    base_url: "http://localhost:8080/v1"
     api_key: ""
     max_tokens: 40960
   openai:
-    model: "gpt-4o-mini"
+    model: "gemini-3.8-flash-low"
     temperature: 0.7
-    base_url: ""
+    base_url: "http://localhost:8080/v1"
     api_key: ""
 
 # Embeddings Model Configuration
