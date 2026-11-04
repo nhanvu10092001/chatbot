@@ -14,6 +14,25 @@ logger = logging.getLogger("BE.services.langfuse_service")
 
 _CallbackHandler = None
 _callback_import_attempted = False
+_langfuse_client_initialized = False
+
+
+def _ensure_langfuse_client() -> None:
+    """Initialize global Langfuse client for SDK v3+ when needed."""
+    global _langfuse_client_initialized
+    if _langfuse_client_initialized:
+        return
+    try:
+        from langfuse import Langfuse
+        Langfuse(
+            public_key=settings.langfuse_public_key,
+            secret_key=settings.langfuse_secret_key,
+            host=settings.langfuse_host,
+            release=settings.langfuse_release,
+        )
+        _langfuse_client_initialized = True
+    except Exception as e:
+        logger.debug(f"Langfuse client init skipped or failed: {e}")
 
 
 def _get_callback_handler_cls():
@@ -98,6 +117,16 @@ def get_langfuse_callback_handler(
             metadata=base_metadata,
         )
         return handler
+    except TypeError:
+        # Langfuse SDK v3+ CallbackHandler only accepts (public_key, trace_context)
+        # and reads credentials/host from the global Langfuse client.
+        try:
+            _ensure_langfuse_client()
+            handler = handler_cls(public_key=settings.langfuse_public_key)
+            return handler
+        except Exception as e:
+            logger.warning(f"Failed to initialize Langfuse v3+ CallbackHandler: {e}", exc_info=True)
+            return None
     except Exception as e:
         logger.warning(f"Failed to initialize Langfuse CallbackHandler: {e}", exc_info=True)
         return None

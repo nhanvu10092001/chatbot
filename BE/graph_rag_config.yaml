@@ -216,8 +216,8 @@ agent:
 # -----------------------------------------------------------------------------
 langfuse:
   enabled: true
-  public_key: "pk-lf-local-chatbot-key"
-  secret_key: "sk-lf-local-chatbot-key"
+  public_key: ""
+  secret_key: ""
   host: "http://localhost:3001" # Self-hosted UI on port 3001 (or "https://cloud.langfuse.com")
   release: "0.1.0"
   environment: "development"

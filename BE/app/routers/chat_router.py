@@ -113,10 +113,14 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
 def _default_serializer(o: Any) -> Any:
     if hasattr(o, "content"):
         return getattr(o, "content")
+    if hasattr(o, "model_dump") and callable(getattr(o, "model_dump")):
+        return o.model_dump()
     if hasattr(o, "dict") and callable(getattr(o, "dict")):
         return o.dict()
+    if hasattr(o, "update") and isinstance(getattr(o, "update"), dict):
+        return getattr(o, "update")
     if hasattr(o, "__dict__"):
-        return o.__dict()
+        return o.__dict__
     return str(o)
 
 
