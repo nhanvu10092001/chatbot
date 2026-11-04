@@ -20,8 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # 1. Copy dependencies first for Docker layer caching
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 COPY BE/requirements.txt /app/BE/requirements.txt
-RUN uv pip install --system -r /app/BE/requirements.txt
+RUN uv pip install --system --index-url ${TORCH_INDEX_URL} torch torchvision \
+    && uv pip install --system -r /app/BE/requirements.txt
 
 # 2. Copy and install RAG_package workspace member packages in editable mode
 COPY RAG_package /app/RAG_package

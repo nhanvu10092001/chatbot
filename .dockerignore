@@ -3,6 +3,7 @@
 .env
 .env.*
 node_modules
+**/node_modules
 FE/node_modules
 FE/dist
 .infinity_cache
@@ -10,10 +11,14 @@ FE/dist
 .vscode
 logs
 __pycache__
+**/__pycache__
 *.py[cod]
 *$py.class
 .pytest_cache
+**/.pytest_cache
 .venv
+**/.venv
 venv
+**/venv
 env
 *.pdf

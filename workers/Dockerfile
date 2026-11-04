@@ -13,8 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # 1. Install BE requirements (workers reuse the same RAG pipeline)
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 COPY BE/requirements.txt /app/BE/requirements.txt
-RUN uv pip install --system -r /app/BE/requirements.txt
+RUN uv pip install --system --index-url ${TORCH_INDEX_URL} torch torchvision \
+    && uv pip install --system -r /app/BE/requirements.txt
 
 # 2. Install mq_packages
 COPY mq_packages /app/mq_packages

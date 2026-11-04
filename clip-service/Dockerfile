@@ -1,13 +1,19 @@
 FROM python:3.11-slim
 
+# Install uv binary from official image
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN uv pip install --system --index-url ${TORCH_INDEX_URL} torch>=2.4.0 torchvision>=0.19.0 \
+    && uv pip install --system -r requirements.txt
 
 COPY main.py .
 
