@@ -2120,12 +2120,13 @@ name = "llm-utils-vector"
 version = "0.1.0"
 source = { editable = "packages/llm-utils-vector" }
 dependencies = [
+    { name = "greenlet" },
     { name = "langchain-core" },
     { name = "langchain-postgres" },
     { name = "llm-utils-core" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
-    { name = "sqlalchemy" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
 ]
 
 [package.optional-dependencies]
@@ -2148,6 +2149,7 @@ qdrant = [
 
 [package.metadata]
 requires-dist = [
+    { name = "greenlet", specifier = ">=3.0.0" },
     { name = "langchain-core", specifier = ">=0.3.0" },
     { name = "langchain-postgres", specifier = "==0.0.15" },
     { name = "langchain-postgres", marker = "extra == 'all'", specifier = "==0.0.15" },
@@ -2161,7 +2163,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.0.0" },
     { name = "qdrant-client", marker = "extra == 'all'", specifier = ">=1.7.0" },
     { name = "qdrant-client", marker = "extra == 'qdrant'", specifier = ">=1.7.0" },
-    { name = "sqlalchemy", specifier = ">=2.0.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'all'", specifier = ">=1.4.0" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'", specifier = ">=1.4.0" },
 ]

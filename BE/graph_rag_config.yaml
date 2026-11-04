@@ -198,3 +198,9 @@ subagents:
     - name: "document_analyst"
       description: "Chuyên gia phân tích sâu nội dung tài liệu và tổng hợp báo cáo chi tiết."
       prompt: "Bạn là một sub-agent chuyên phân tích sâu các tài liệu được truy xuất từ cơ sở dữ liệu vector và tổng hợp câu trả lời chính xác."
+
+# -----------------------------------------------------------------------------
+# Agent Execution Configuration
+# -----------------------------------------------------------------------------
+agent:
+  recursion_limit: 100

@@ -188,7 +188,7 @@ class SubagentTool(LangChainBaseTool):
             from langgraph.prebuilt import create_react_agent
             agent = create_react_agent(self._llm, tools=self._tools)
 
-        result = await agent.ainvoke({"messages": messages})
+        result = await agent.ainvoke({"messages": messages}, config={"recursion_limit": 100})
         return self._extract_result(result)
 
     async def _run_graph(
@@ -231,7 +231,7 @@ class SubagentTool(LangChainBaseTool):
             )
 
         # Invoke with fresh state — no history carried over
-        result = await graph.ainvoke({"messages": messages})
+        result = await graph.ainvoke({"messages": messages}, config={"recursion_limit": 100})
         return self._extract_result(result)
 
     # ── Helpers ──────────────────────────────────────────────────────────

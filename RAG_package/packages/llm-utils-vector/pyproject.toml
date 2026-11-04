@@ -10,7 +10,8 @@ dependencies = [
     "langchain-postgres==0.0.15",
     "psycopg[binary]>=3.0.0",
     "pgvector>=0.3.0",
-    "sqlalchemy>=2.0.0",
+    "sqlalchemy[asyncio]>=2.0.0",
+    "greenlet>=3.0.0",
 ]
 
 [project.optional-dependencies]

@@ -77,7 +77,7 @@ class ArkRetriever(BaseRetriever):
         }
 
         try:
-            recursion_limit = max(100, self.max_steps * 3 + 10)
+            recursion_limit = max(150, self.max_steps * 5 + 20)
             final_state = await graph.ainvoke(initial_state, config={"recursion_limit": recursion_limit})
             selected = final_state.get("selected_nodes", {})
             nodes = [

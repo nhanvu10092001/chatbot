@@ -80,7 +80,7 @@ class GraphRAGPlugin(TaskPlugin):
 
                 # Run the workflow
                 inputs = {"query": query}
-                result = workflow.invoke(inputs)
+                result = workflow.invoke(inputs, config={"recursion_limit": 100})
 
                 return {
                     "status": "success",

@@ -9,6 +9,7 @@ from typing import Any, List
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.agent.graph import get_compiled_graph
+from app.config import settings
 from app.schemas.chat import Message
 
 logger = logging.getLogger("BE.routers.chat_router")
@@ -216,7 +217,8 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
     try:
         async for event in get_compiled_graph().astream_events(
             {"messages": formatted_messages},
-            version="v2"
+            config={"recursion_limit": settings.recursion_limit},
+            version="v2",
         ):
             kind = event.get("event")
 

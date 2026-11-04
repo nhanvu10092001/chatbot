@@ -298,71 +298,17 @@ class QueryService:
     # ── Sync query ─────────────────────────────────────────────────────
 
     def query_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
-        """Query documents synchronously."""
-        query, collection_name = self._validate_query_context(context)
-
-        embeddings = EmbeddingsFactory.create_embeddings(
-            self.config.get("embeddings", {})
-        )
-        vector_provider = self._get_vector_provider(context)
-
-        vectorstore = VectorStoreFactory.get_existing_vectorstore_with_config(
-            provider=vector_provider,
-            embeddings=embeddings,
-            collection_name=collection_name,
-            config=self.config,
-        )
-
-        llm = LLMFactory.create_llm(self.config.get("llm", {}))
-        retriever = self._build_retriever(context, vectorstore, llm)
-        chain = self._create_rag_chain(retriever, llm, context=context)
-
-        rag_config = self.config.get("retrieval", {})
-        use_semantic = rag_config.get("use_semantic_chain", False)
-
-        t0 = time.perf_counter()
-
-        if use_semantic:
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    import nest_asyncio
-                    nest_asyncio.apply()
-                response = loop.run_until_complete(
-                    chain.ainvoke({"question": query})
-                )
-            except RuntimeError:
-                response = asyncio.run(
-                    chain.ainvoke({"question": query})
-                )
-        else:
-            response = chain.invoke({"question": query})
-
-        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
-        result, docs = self._parse_response(response)
-
-        if hasattr(vectorstore, "close"):
-            vectorstore.close()
-
-        reranking_meta = {}
-        if docs and docs[0].metadata.get("rerank_provider"):
-            reranking_meta = {
-                "reranker": docs[0].metadata.get("rerank_provider"),
-                "scores": [round(d.metadata.get("rerank_score", 0), 4) for d in docs],
-            }
-
-        return {
-            "status": "success",
-            "query": query,
-            "answer": result,
-            "collection_name": collection_name,
-            "sources": self._build_sources(docs),
-            "retrieval_metadata": {
-                "chunks_returned": len(docs),
-                "retrieval_time_ms": elapsed_ms,
-                **reranking_meta,
-            },
-        }
+        """Query documents synchronously (delegates to query_async using async vectorstore)."""
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    return pool.submit(asyncio.run, self.query_async(context)).result()
+            else:
+                return loop.run_until_complete(self.query_async(context))
+        except RuntimeError:
+            return asyncio.run(self.query_async(context))
 
     # ── Async query ────────────────────────────────────────────────────
 

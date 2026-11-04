@@ -122,6 +122,16 @@ class Settings:
         self.minio_secure = _parse_bool(os.getenv("MINIO_SECURE") or minio_dict.get("secure") or False)
         self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or "documents"
 
+        # Agent & Recursion Config
+        agent_dict = config_dict.get("agent", {})
+        self.recursion_limit = int(
+            os.getenv("AGENT_RECURSION_LIMIT")
+            or os.getenv("RECURSION_LIMIT")
+            or agent_dict.get("recursion_limit")
+            or config_dict.get("recursion_limit")
+            or 100
+        )
+
     def validate(self):
         """Validate crucial parameters."""
         if self.llm_provider == "claude":
@@ -194,6 +204,9 @@ class Settings:
             "extraction": extraction_cfg,
             "subagents": self.raw.get("subagents", {"enabled": True, "agents": []}),
             "chunking": self.raw.get("chunking", {}),
+            "agent": {
+                "recursion_limit": self.recursion_limit,
+            },
         }
 
 
