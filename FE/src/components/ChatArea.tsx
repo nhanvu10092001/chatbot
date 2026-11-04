@@ -9,7 +9,8 @@ import {
   Menu, Terminal, HelpCircle, FileText, ArrowDown,
   Check, CheckCheck, Clock, Square, Bookmark,
   FolderOpen, ChevronDown, ImagePlus, X, Search,
-  CheckSquare, Square as SquareIcon, HardDrive, Eye
+  CheckSquare, Square as SquareIcon, HardDrive, Eye,
+  RotateCcw, Trash2, AlertCircle
 } from 'lucide-react';
 import { ChatSession, Message, Citation, StorageFileItem, ChatAttachment } from '../types';
 import MarkdownRenderer from './MarkdownRenderer';
@@ -25,6 +26,8 @@ interface ChatAreaProps {
     attachments?: ChatAttachment[],
     selectedFileIds?: string[]
   ) => void;
+  onRetryMessage?: (messageId: string) => void;
+  onDeleteMessage?: (messageId: string) => void;
   isStreaming: boolean;
   onToggleMobile: () => void;
   onStopGeneration?: () => void;
@@ -67,6 +70,8 @@ const STARTER_PROMPTS = [
 export default function ChatArea({
   session,
   onSendMessage,
+  onRetryMessage,
+  onDeleteMessage,
   isStreaming,
   onToggleMobile,
   onStopGeneration,
@@ -417,11 +422,67 @@ export default function ChatArea({
                       isUser
                         ? 'bg-slate-100 text-slate-800 rounded-tr-none border-slate-200/60'
                         : message.error
-                          ? 'bg-rose-50 border-rose-200 text-rose-700 rounded-tl-none'
+                          ? 'bg-rose-50/70 border-rose-200 text-slate-800 rounded-tl-none'
                           : 'bg-white border-slate-200 rounded-tl-none text-slate-800'
                     }`}>
                       {isUser ? (
                         <p className="whitespace-pre-wrap text-sm break-words leading-relaxed">{message.content}</p>
+                      ) : message.error ? (
+                        <div className="space-y-3">
+                          {message.toolCalls && typeof message.toolCalls === 'object' && Object.keys(message.toolCalls).length > 0 && (
+                            <div className="mb-2">
+                              <ToolCallGroup
+                                toolCalls={message.toolCalls as Record<number, import('../types').ToolCallState>}
+                                isStreaming={false}
+                              />
+                            </div>
+                          )}
+                          {message.thinking && <ThinkingPanel thinking={message.thinking} />}
+                          {message.content && !message.content.includes(message.errorMessage || 'lỗi') && (
+                            <div className="text-sm text-slate-700 leading-relaxed mb-2 opacity-80">
+                              <MarkdownRenderer
+                                content={message.content}
+                                citations={message.citations}
+                                onCitationClick={handleCitationClick}
+                                apiBase={apiBase}
+                              />
+                            </div>
+                          )}
+
+                          {/* Error Banner & Action Bar */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2.5 mt-1 border-t border-rose-200/70 text-xs">
+                            <div className="flex items-start sm:items-center gap-2 text-rose-700 font-medium">
+                              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5 sm:mt-0" />
+                              <span className="leading-snug">{message.errorMessage || message.content || 'Đã có lỗi xảy ra trong quá trình xử lý.'}</span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                              {onRetryMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRetryMessage(message.id)}
+                                  disabled={isStreaming}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer shadow-xs transition"
+                                  title="Thử lại câu hỏi này"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Thử lại</span>
+                                </button>
+                              )}
+                              {onDeleteMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteMessage(message.id)}
+                                  disabled={isStreaming}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-rose-100 disabled:opacity-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-medium cursor-pointer transition"
+                                  title="Xóa tin nhắn lỗi này"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Xóa</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       ) : (
                         <>
                           {message.toolCalls && typeof message.toolCalls === 'object' && Object.keys(message.toolCalls).length > 0 && (

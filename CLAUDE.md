@@ -82,7 +82,7 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
   - Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine (`AgentState` includes `selected_file_ids: list[str]`) injecting active UUIDv7 file scope and chat image attachments (`temp_key`) into the system prompt.
-  - `context_optimizer.py`: Zero-LLM context optimization engine (Tool Message Pruning, Deterministic History Trimming, XML `<passage id="1" file_id="..." file="..." chunk="0" score="...">` formatting, and Lost-in-the-Middle reordering).
+  - `context_optimizer.py`: Zero-LLM context optimization engine (Message Sanitization & Normalization to prevent context poisoning from failed turns, Tool Message Pruning, Deterministic History Trimming, XML `<passage id="1" file_id="..." file="..." chunk="0" score="...">` formatting, and Lost-in-the-Middle reordering).
   - `tools.py`: Exposes **6 UUIDv7-based tools**:
     1. `list_indexed_documents(file_type_filter)`: Lists all indexed files in storage with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
     2. `search_documents(query, file_id_filter, file_ids, top_k)`: 5-stage SOTA hybrid retrieval scoped by single `file_id` or list of `file_ids` (UUIDv7).
@@ -103,7 +103,7 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/files/*`, `/api/documents/*`, and WebSocket `/ws` traffic to FastAPI).
 - **Core Components**:
   - `FileStorageModal.tsx`: Unified File Storage Manager modal with category tabs (`All`, `Documents`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel (image preview, AI Vision caption, OCR text, code/sheet/slide metadata, content preview).
-  - `ChatArea.tsx`: Includes a **Dropdown File Selector** in the chat input bar to scope chat queries by UUIDv7 (`selected_file_ids`), removable file pills, direct chat image attachment/paste (`POST /api/files/chat-image`) with quick Vision/CLIP search chips, and inline image rendering.
+  - `ChatArea.tsx`: Includes a **Dropdown File Selector** in the chat input bar to scope chat queries by UUIDv7 (`selected_file_ids`), removable file pills, direct chat image attachment/paste (`POST /api/files/chat-image`) with quick Vision/CLIP search chips, inline image rendering, and **Chat Resilience & Error Recovery** (inline error cards with Retry and Delete actions, WebSocket disconnect auto-recovery, and sanitized prompt context).
   - `Sidebar.tsx`: Quick file storage list with UUIDv7 badges, checkboxes to toggle chat file scope, multi-file upload, and button to launch `FileStorageModal`.
   - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders inline storage images (`/api/files/{file_id}/content`) with click-to-open preview and displays `file_id` (UUIDv7) in citation badges and source inspector modals.
 

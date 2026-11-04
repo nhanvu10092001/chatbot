@@ -46,6 +46,6 @@ async def test_stream_to_ws_injects_langfuse_callback_direct_route():
                 session_id="test_session_id",
                 user_id="user_1",
                 tags=["chat_stream"],
-                metadata={"num_messages": 1},
+                metadata={"num_messages": 1, "selected_file_ids": []},
             )
             mock_flush.assert_called_once_with(mock_handler)

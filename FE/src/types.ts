@@ -65,6 +65,7 @@ export interface Message {
   timestamp: number;
   modelUsed?: string;
   error?: boolean;
+  errorMessage?: string;
   status?: 'sending' | 'sent' | 'delivered' | 'read';
 }
 

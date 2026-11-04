@@ -59,6 +59,11 @@ export default function App() {
   const messageHandlerRef = useRef<((data: any) => void) | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   const connectWebSocket = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN || wsRef.current?.readyState === WebSocket.CONNECTING) {
@@ -84,6 +89,44 @@ export default function App() {
 
     ws.onclose = (event) => {
       wsRef.current = null;
+      // Terminate any hanging stream if WebSocket closes unexpectedly
+      setIsStreaming((streaming) => {
+        if (streaming) {
+          setSessions((prev) => {
+            const next = prev.map((s) => {
+              if (s.id === activeSessionIdRef.current) {
+                const msgs = [...s.messages];
+                if (msgs.length > 0 && msgs[msgs.length - 1].role === 'model') {
+                  const last = msgs[msgs.length - 1];
+                  const updatedToolCalls = last.toolCalls ? { ...last.toolCalls } : undefined;
+                  if (updatedToolCalls) {
+                    for (const k of Object.keys(updatedToolCalls)) {
+                      const idx = Number(k);
+                      if (updatedToolCalls[idx].status !== 'completed') {
+                        updatedToolCalls[idx].status = 'error';
+                      }
+                    }
+                  }
+                  msgs[msgs.length - 1] = {
+                    ...last,
+                    error: true,
+                    errorMessage: 'Mất kết nối với máy chủ. Vui lòng kiểm tra lại kết nối và thử lại.',
+                    content: last.content || 'Mất kết nối với máy chủ trong quá trình xử lý. Vui lòng bấm Thử lại.',
+                    toolCalls: updatedToolCalls,
+                  };
+                }
+                return { ...s, messages: msgs };
+              }
+              return s;
+            });
+            localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+            return next;
+          });
+        }
+        return false;
+      });
+      messageHandlerRef.current = null;
+
       if (!event.wasClean) {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttemptRef.current), 30000);
         reconnectAttemptRef.current++;
@@ -93,6 +136,8 @@ export default function App() {
     };
 
     ws.onerror = () => {
+      setIsStreaming(false);
+      messageHandlerRef.current = null;
       ws.close();
     };
   }, []);
@@ -601,8 +646,21 @@ export default function App() {
       } else if (msgType === 'done') {
         finalizeStream();
       } else if (msgType === 'cancelled') {
+        if (!accumulatedText.trim()) {
+          accumulatedText = 'Quá trình phản hồi đã bị dừng.';
+        }
         finalizeStream();
       } else if (msgType === 'error') {
+        const errorToolCalls = Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+        if (errorToolCalls) {
+          for (const k of Object.keys(errorToolCalls)) {
+            const idx = Number(k);
+            if (errorToolCalls[idx] && errorToolCalls[idx].status !== 'completed') {
+              errorToolCalls[idx].status = 'error';
+            }
+          }
+        }
+        const errText = parsed.error || 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại.';
         setSessions((prev) => {
           const next = prev.map((s) => {
             if (s.id === sessionToUse.id) {
@@ -612,8 +670,10 @@ export default function App() {
                   m.id === assistantMessageId
                     ? {
                         ...m,
-                        content: parsed.error || 'An error occurred during processing. Please try again.',
+                        content: accumulatedText ? `${accumulatedText}\n\n⚠️ ${errText}` : errText,
                         error: true,
+                        errorMessage: errText,
+                        toolCalls: errorToolCalls,
                       }
                     : m
                 ),
@@ -629,15 +689,20 @@ export default function App() {
       }
     };
 
+    const sanitizedOutgoing = updatedMessages
+      .filter((m) => !m.error && (m.content || '').trim().length > 0)
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+        error: m.error,
+        ...(m.attachments ? { attachments: m.attachments } : {}),
+      }));
+
     wsRef.current!.send(JSON.stringify({
       type: 'chat',
       session_id: sessionToUse.id,
       selected_file_ids: activeScopedIds || [],
-      messages: updatedMessages.map((m) => ({
-        role: m.role,
-        content: m.content,
-        ...(m.attachments ? { attachments: m.attachments } : {}),
-      })),
+      messages: sanitizedOutgoing,
       config: {
         systemInstruction: config.systemInstruction,
         temperature: config.temperature,
@@ -645,6 +710,54 @@ export default function App() {
         topK: config.topK,
       },
     }));
+  };
+
+  const handleRetryMessage = (messageId: string) => {
+    if (isStreaming) return;
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (!currentSession) return;
+
+    const msgIndex = currentSession.messages.findIndex((m) => m.id === messageId);
+    if (msgIndex === -1) return;
+
+    // Find the user message associated with this failed turn (the one right before it)
+    let userMsgIndex = -1;
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (currentSession.messages[i].role === 'user') {
+        userMsgIndex = i;
+        break;
+      }
+    }
+    if (userMsgIndex === -1) return;
+
+    const userMsg = currentSession.messages[userMsgIndex];
+
+    // Remove the failed message and the user message from the session
+    const cleanedMessages = currentSession.messages.filter(
+      (_, idx) => idx !== msgIndex && idx !== userMsgIndex
+    );
+
+    const updatedSessions = sessions.map((s) =>
+      s.id === currentSession.id ? { ...s, messages: cleanedMessages } : s
+    );
+    saveSessionsToLocal(updatedSessions);
+
+    // Re-send the user's prompt
+    setTimeout(() => {
+      handleSendMessage(userMsg.content, userMsg.attachments, userMsg.selectedFileIds);
+    }, 50);
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    if (isStreaming) return;
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (!currentSession) return;
+
+    const cleanedMessages = currentSession.messages.filter((m) => m.id !== messageId);
+    const updatedSessions = sessions.map((s) =>
+      s.id === currentSession.id ? { ...s, messages: cleanedMessages } : s
+    );
+    saveSessionsToLocal(updatedSessions);
   };
 
   const handleStopGeneration = () => {
@@ -699,6 +812,8 @@ export default function App() {
       <ChatArea
         session={activeSession}
         onSendMessage={handleSendMessage}
+        onRetryMessage={handleRetryMessage}
+        onDeleteMessage={handleDeleteMessage}
         isStreaming={isStreaming}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
         onStopGeneration={handleStopGeneration}

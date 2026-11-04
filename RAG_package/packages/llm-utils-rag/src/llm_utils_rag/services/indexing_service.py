@@ -201,8 +201,15 @@ class IndexingService:
 
     @staticmethod
     async def _aclose_resource(obj: Any) -> None:
-        """Safely close underlying httpx/AsyncOpenAI/AsyncAnthropic clients before loop shutdown."""
+        """Safely close underlying httpx/AsyncOpenAI clients before temporary loop shutdown.
+
+        Note: Do NOT close ChatAnthropic's shared `_async_client` because `langchain_anthropic`
+        caches the underlying `httpx.AsyncClient` globally via `@lru_cache`
+        (`_get_default_async_httpx_client`).
+        """
         if obj is None:
+            return
+        if type(obj).__name__ == "ChatAnthropic":
             return
         for attr in ("_async_client", "http_async_client"):
             client = getattr(obj, attr, None)

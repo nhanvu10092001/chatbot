@@ -73,6 +73,141 @@ def prune_tool_messages(
     return pruned
 
 
+def sanitize_and_normalize_messages(
+    messages: Sequence[Any],
+) -> List[BaseMessage]:
+    """Sanitizes and normalizes conversation messages to prevent LLM API 400 errors and context poisoning.
+
+    Guarantees:
+    1. Removes empty messages (whitespace-only or empty content).
+    2. Removes failed/error messages (marked with error=True or known error fallbacks).
+    3. Merges consecutive same-role messages (e.g., Human + Human -> single Human with joined text).
+    4. Enforces strict alternating role sequence: HumanMessage -> AIMessage -> HumanMessage.
+    5. Strips orphaned leading AIMessages so conversation always begins with a HumanMessage.
+    6. Ensures every message content is a non-empty string.
+    """
+    if not messages:
+        return []
+
+    # Common automated error strings to discard from assistant history
+    known_error_patterns = (
+        "an error occurred during processing",
+        "mất kết nối với máy chủ",
+        "connection lost while generating",
+        "internal server error",
+        "error during agent execution",
+    )
+
+    extracted: List[tuple[str, str]] = []
+
+    for m in messages:
+        # Extract role, content, and error flag
+        if hasattr(m, "role"):
+            r = str(m.role).lower()
+            c = getattr(m, "content", "")
+            err = getattr(m, "error", False)
+        elif isinstance(m, HumanMessage):
+            r = "user"
+            c = m.content
+            err = False
+        elif isinstance(m, AIMessage):
+            r = "assistant"
+            c = m.content
+            err = False
+        elif isinstance(m, SystemMessage):
+            r = "system"
+            c = m.content
+            err = False
+        elif isinstance(m, dict):
+            r = str(m.get("role", "")).lower()
+            c = m.get("content", "")
+            err = bool(m.get("error", False))
+        else:
+            c = str(m)
+            r = "user"
+            err = False
+
+        if err:
+            logger.debug("sanitize_messages: Discarding message flagged with error=True")
+            continue
+
+        # Content string conversion
+        content_str = ""
+        if isinstance(c, str):
+            content_str = c.strip()
+        elif isinstance(c, list):
+            # Multimodal content block list
+            parts = []
+            for part in c:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    parts.append(part.get("text", ""))
+                elif isinstance(part, str):
+                    parts.append(part)
+            content_str = "".join(parts).strip()
+        elif c is not None:
+            content_str = str(c).strip()
+
+        # Reject empty content
+        if not content_str:
+            logger.debug(f"sanitize_messages: Discarding empty message for role={r}")
+            continue
+
+        # Check for known assistant error messages
+        normalized_role = "user" if r in ("user", "human") else ("assistant" if r in ("assistant", "model", "ai") else r)
+        if normalized_role == "assistant":
+            lower_c = content_str.lower()
+            if any(err_pat in lower_c for err_pat in known_error_patterns):
+                logger.debug(f"sanitize_messages: Discarding known error message in assistant turn: '{content_str[:50]}...'")
+                continue
+
+        extracted.append((normalized_role, content_str))
+
+    if not extracted:
+        return []
+
+    # Merge consecutive same-role messages & build valid BaseMessage objects
+    normalized: List[BaseMessage] = []
+    system_msg: Optional[SystemMessage] = None
+
+    for role, text in extracted:
+        if role == "system":
+            if system_msg is None:
+                system_msg = SystemMessage(content=text)
+            else:
+                system_msg.content = f"{system_msg.content}\n\n{text}"
+            continue
+
+        if not normalized:
+            # First message MUST be HumanMessage for valid conversation start
+            if role == "user":
+                normalized.append(HumanMessage(content=text))
+            else:
+                logger.debug(f"sanitize_messages: Dropping orphaned leading assistant message: '{text[:40]}...'")
+            continue
+
+        last_msg = normalized[-1]
+        if role == "user":
+            if isinstance(last_msg, HumanMessage):
+                # Consecutive user messages: merge into one
+                last_msg.content = f"{last_msg.content}\n\n{text}".strip()
+            else:
+                normalized.append(HumanMessage(content=text))
+        elif role == "assistant":
+            if isinstance(last_msg, AIMessage):
+                # Consecutive assistant messages: merge into one
+                last_msg.content = f"{last_msg.content}\n\n{text}".strip()
+            else:
+                normalized.append(AIMessage(content=text))
+
+    # Assemble final list with system message (if any)
+    final_messages: List[BaseMessage] = []
+    if system_msg:
+        final_messages.append(system_msg)
+    final_messages.extend(normalized)
+
+    return final_messages
+
+
 def trim_chat_history(
     messages: Sequence[BaseMessage],
     max_messages: int = 12,
@@ -81,28 +216,32 @@ def trim_chat_history(
     """Trims chat history to a sliding window of recent messages while ensuring valid turn structure.
 
     Ensures:
-    1. Preserves SystemMessage at index 0 if include_system=True.
-    2. Always starts on a HumanMessage for valid chat model input format.
-    3. Keeps the most recent conversational context within `max_messages`.
-    4. Deterministic with zero LLM invocations.
+    1. Sanitizes and normalizes messages (no empty content, alternating roles).
+    2. Preserves SystemMessage at index 0 if include_system=True.
+    3. Always starts on a HumanMessage for valid chat model input format.
+    4. Keeps the most recent conversational context within `max_messages`.
+    5. Deterministic with zero LLM invocations.
     """
-    if not messages or len(messages) <= max_messages:
-        return list(messages)
+    if not messages:
+        return []
+
+    sanitized = sanitize_and_normalize_messages(messages)
+    if not sanitized or len(sanitized) <= max_messages:
+        return sanitized
 
     system_msg: Optional[BaseMessage] = None
     chat_msgs: List[BaseMessage] = []
 
-    for m in messages:
+    for m in sanitized:
         if isinstance(m, SystemMessage) and system_msg is None:
             system_msg = m
         else:
             chat_msgs.append(m)
 
-    # Take the last max_messages
     effective_limit = max(2, max_messages - (1 if system_msg and include_system else 0))
     recent_msgs = chat_msgs[-effective_limit:]
 
-    # Ensure start_on='human'
+    # Ensure starts on HumanMessage
     first_human_idx = -1
     for idx, m in enumerate(recent_msgs):
         if isinstance(m, HumanMessage):

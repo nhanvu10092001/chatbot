@@ -9,6 +9,7 @@ class Message(BaseModel):
     content: str
     attachments: Optional[List[Dict[str, Any]]] = None
     selected_file_ids: Optional[List[str]] = None
+    error: Optional[bool] = None
 
 
 class ChatStreamRequest(BaseModel):

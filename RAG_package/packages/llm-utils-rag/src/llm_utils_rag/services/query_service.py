@@ -321,8 +321,17 @@ class QueryService:
 
     @staticmethod
     async def _aclose_resource(obj: Any) -> None:
-        """Safely close underlying httpx/AsyncOpenAI/AsyncAnthropic clients before loop shutdown."""
+        """Safely close underlying httpx/AsyncOpenAI clients before temporary loop shutdown.
+
+        Note: Do NOT close ChatAnthropic's shared `_async_client` because `langchain_anthropic`
+        caches the underlying `httpx.AsyncClient` globally via `@lru_cache`
+        (`_get_default_async_httpx_client`). Closing it permanently breaks all
+        `ChatAnthropic` instances on the main event loop with
+        `RuntimeError: Cannot send a request, as the client has been closed.`
+        """
         if obj is None:
+            return
+        if type(obj).__name__ == "ChatAnthropic":
             return
         for attr in ("_async_client", "http_async_client"):
             client = getattr(obj, attr, None)

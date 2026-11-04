@@ -241,21 +241,19 @@ async def _stream_to_ws(
 
         # 2. Dynamic Query Routing (only when no files/images are explicitly selected/attached)
         if last_user_msg and not has_scoped_context:
+            accumulated_direct = ""
             try:
                 from app.services.registry import get_services
                 from app.services.router_service import get_router_service
+                from app.agent.context_optimizer import sanitize_and_normalize_messages
                 route_res = get_router_service().route(last_user_msg)
                 if route_res.route == "direct":
                     logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
                     llm = get_services().llm
-                    direct_msgs = []
-                    for m in messages:
-                        if m.role == "user":
-                            direct_msgs.append(HumanMessage(content=m.content))
-                        else:
-                            direct_msgs.append(AIMessage(content=m.content))
+                    direct_msgs = sanitize_and_normalize_messages(messages)
+                    if not direct_msgs:
+                        direct_msgs = [HumanMessage(content=last_user_msg)]
 
-                    accumulated_direct = ""
                     direct_cfg = {"callbacks": callbacks} if callbacks else None
                     async for chunk in llm.astream(direct_msgs, config=direct_cfg):
                         raw_c = getattr(chunk, "content", "")
@@ -275,6 +273,11 @@ async def _stream_to_ws(
                     await websocket.send_json({"type": "done"})
                     return
             except Exception as e:
+                if accumulated_direct:
+                    # If we already streamed chunks, don't fall back to agent graph to avoid duplicate/conflicting tokens
+                    logger.error(f"Error during direct routing stream after emitting tokens: {e}", exc_info=True)
+                    await websocket.send_json({"type": "error", "error": f"Error during direct conversation: {str(e)}"})
+                    return
                 logger.warning(f"Direct routing fallback to agent graph: {e}")
 
         from app.agent.context_optimizer import trim_chat_history
@@ -292,6 +295,13 @@ async def _stream_to_ws(
                 raw_formatted.append(AIMessage(content=msg.content))
 
         formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
+
+        if not formatted_messages:
+            logger.warning("No valid messages found after sanitization; creating fallback message")
+            content_with_scope = last_user_msg or "Hello"
+            if scope_note:
+                content_with_scope = f"{content_with_scope}\n\n{scope_note}".strip()
+            formatted_messages = [HumanMessage(content=content_with_scope)]
 
         if len(raw_formatted) != len(formatted_messages):
             logger.info(
