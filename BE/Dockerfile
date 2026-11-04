@@ -37,6 +37,13 @@ RUN uv pip install --system \
     -e /app/RAG_package/packages/llm-utils-graph-rag \
     -e /app/RAG_package/packages/agent_tool_packages
 
+# 2b. Install mq_packages for Kafka producer usage
+COPY mq_packages /app/mq_packages
+RUN uv pip install --system -e /app/mq_packages
+
+# Install httpx for webhook client
+RUN uv pip install --system httpx>=0.24.0
+
 # 3. Copy Backend application source code
 COPY BE /app/BE
 WORKDIR /app/BE

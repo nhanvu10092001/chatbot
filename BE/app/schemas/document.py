@@ -8,7 +8,7 @@ class DocumentResponse(BaseModel):
     id: int
     filename: str
     minio_key: str
-    status: str
+    status: str  # pending | processing | indexed | deleting | deleted | failed
     entity_count: Optional[int] = None
     relationship_count: Optional[int] = None
     created_at: str

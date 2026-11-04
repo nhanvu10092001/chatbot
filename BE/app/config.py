@@ -122,6 +122,51 @@ class Settings:
         self.minio_secure = _parse_bool(os.getenv("MINIO_SECURE") or minio_dict.get("secure") or False)
         self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or "documents"
 
+        # Message Queue Configuration
+        mq_dict = config_dict.get("message_queue", {})
+        self.mq_type = os.getenv("MQ_TYPE") or mq_dict.get("type") or "kafka"
+        self.mq_broker_url = (
+            os.getenv("MQ_BROKER_URL")
+            or mq_dict.get("broker_url")
+            or "localhost:9092"
+        )
+        self.mq_index_topic = (
+            os.getenv("MQ_INDEX_TOPIC")
+            or mq_dict.get("index_topic")
+            or "document.index"
+        )
+        self.mq_delete_topic = (
+            os.getenv("MQ_DELETE_TOPIC")
+            or mq_dict.get("delete_topic")
+            or "document.delete"
+        )
+        self.mq_consumer_group = (
+            os.getenv("MQ_CONSUMER_GROUP")
+            or mq_dict.get("consumer_group")
+            or "rag-workers"
+        )
+        self.mq_max_retries = int(
+            os.getenv("MQ_MAX_RETRIES") or mq_dict.get("max_retries") or 3
+        )
+
+        # Webhook Configuration
+        webhook_dict = config_dict.get("webhook", {})
+        self.webhook_base_url = (
+            os.getenv("WEBHOOK_BASE_URL")
+            or webhook_dict.get("base_url")
+            or "http://localhost:8000"
+        )
+        self.webhook_secret = (
+            os.getenv("WEBHOOK_SECRET")
+            or webhook_dict.get("secret")
+            or ""
+        )
+        self.webhook_timeout = int(
+            os.getenv("WEBHOOK_TIMEOUT")
+            or webhook_dict.get("timeout")
+            or 10
+        )
+
         # Agent & Recursion Config
         agent_dict = config_dict.get("agent", {})
         self.recursion_limit = int(

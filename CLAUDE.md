@@ -46,6 +46,30 @@
 9. **`llm-utils-mcp`**: Model Context Protocol (MCP) server, FastMCP integrations, and OpenAPI transformation utilities.
 10. **`agent_tool_packages`**: Standalone tool library (`agent-tool-library`) implementing utility tools compatible with LangChain.
 
+### Microservice Architecture (Workers + Message Queue)
+
+The system uses an **event-driven microservice architecture** for heavy background tasks (document indexing and deletion). The FastAPI API server publishes task messages to **Kafka** (KRaft mode, no ZooKeeper) via the `mq_packages` library. Independent consumer workers process the tasks asynchronously and fire **HMAC-SHA256 signed webhooks** back to the API to update document status in PostgreSQL.
+
+```
+  ┌────────────┐   produce    ┌───────────────┐   consume    ┌──────────────────┐
+  │  FastAPI    │ ──────────► │  Kafka (KRaft) │ ──────────► │  Index Worker    │
+  │  Backend    │             │                │             │  Delete Worker   │
+  │             │ ◄────────── │  DLQ Topics    │ ◄────────── │  DLQ Scheduler   │
+  └────────────┘   webhook    └───────────────┘   retry      └──────────────────┘
+       │ HMAC-SHA256                                               │
+       └──────────────────────────────────────────────────────────┘
+```
+
+- **Producer**: `BE/app/services/mq_producer_service.py` — Singleton service injected via FastAPI dependency. Serializes `IndexTaskMessage` / `DeleteTaskMessage` and publishes to `document.index` / `document.delete` topics.
+- **Workers** (`workers/`):
+  - `base_worker.py` — `BaseWorker(AbstractConsumer)` with exponential backoff retries, DLQ routing after max retries, and HMAC-SHA256 signed webhook callbacks.
+  - `index_worker.py` — Fetches file from MinIO → runs full RAG indexing pipeline (parse → chunk → embed → store vectors) → webhook `status=indexed`.
+  - `delete_worker.py` — Deletes vectors from PGVector → deletes file from MinIO → webhook `status=deleted`.
+  - `dlq_scheduler.py` — Every 5 minutes, drains `*.dlq` topics and re-enqueues failed messages (up to `DLQ_MAX_RETRIES=5` times).
+- **Webhook**: `BE/app/routers/webhook_router.py` — `POST /api/internal/webhooks/task-complete` verifies HMAC-SHA256 signature with 5-minute replay protection, then updates document status in PostgreSQL and invalidates semantic cache.
+- **Kafka Topics**: `document.index`, `document.delete`, `document.index.dlq`, `document.delete.dlq` (auto-created by `kafka-init` container).
+- **Kafka UI**: Provectus Kafka UI on port `8090` for topic/consumer group monitoring.
+
 ### Backend Architecture (`BE/`)
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis with numbered `[1]`, `[2]` bracket citations). Invocations in `chat_router.py` pass a configurable `recursion_limit` (default: 100, configurable via `AGENT_RECURSION_LIMIT` / `RECURSION_LIMIT` env or `agent.recursion_limit` in YAML) to support long multi-turn tool loops without hitting LangGraph's default 25-step cap. Features `create_traced_task_tool` patching DeepAgents to inject `RunnableConfig` into subagent delegations, ensuring full hierarchical Langfuse tracing with `subagent:<name>` tags.
@@ -63,7 +87,8 @@
   - `registry.py`: Thread-safe, lazy-initialized singleton manager (`get_services()`) managing shared RAG services (`RAGPlugin`, `IndexingService`, `QueryService`, `DeletionService`, `Reranker`).
   - `cache_service.py`: High-speed `SemanticCacheService` backed by PostgreSQL (`semantic_query_cache`) with cosine similarity matching ($\ge 0.95$) and automatic invalidation on document indexing/deletion.
   - `router_service.py`: `QueryRouterService` for fast intent classification, routing conversational greetings and non-factual chat directly to the LLM while dispatching informational questions to full Agentic RAG.
-  - `document_service.py`: Manages PostgreSQL document metadata and async background vector indexing/deletion pipelines.
+  - `document_service.py`: Manages PostgreSQL document metadata (`save_document_metadata`, `update_document_status`, `list_documents`). Indexing and deletion are delegated to Kafka consumer workers.
+  - `mq_producer_service.py`: Singleton Kafka message producer injected as a FastAPI dependency. Publishes `IndexTaskMessage` and `DeleteTaskMessage` to Kafka topics.
   - `file_storage.py`: Handles raw file upload storage and retrieval using MinIO S3 object storage.
   - `langfuse_service.py`: Centralized Langfuse observability and distributed tracing service providing request-scoped `CallbackHandler` instances, session tracking, subagent tagging, and safe event flushing.
 
@@ -92,10 +117,12 @@ graph_rag/
 │   │   │   └── tools.py           # Vector RAG structured tool (search_documents)
 │   │   ├── services/              # Application logic & service registry
 │   │   │   ├── registry.py        # Thread-safe lazy RAG service registry
-│   │   │   ├── document_service.py# Document metadata & background vector indexing
+│   │   │   ├── document_service.py# Document metadata (save, update status, list)
+│   │   │   ├── mq_producer_service.py # Singleton Kafka message producer
 │   │   │   └── file_storage.py    # MinIO S3 object storage service
-│   │   ├── routers/               # FastAPI route definitions (chat, config, docs)
-│   │   ├── schemas/               # Pydantic request/response models
+│   │   ├── routers/               # FastAPI route definitions (chat, config, docs, webhooks)
+│   │   ├── schemas/               # Pydantic request/response models (incl. task_messages.py)
+│   │   ├── utils/                 # Utility modules (hmac_signing.py)
 │   │   ├── config.py              # Configuration manager & YAML parser
 │   │   ├── database.py            # SQLAlchemy database sessions
 │   │   └── models.py              # ORM models (Document)
@@ -112,6 +139,19 @@ graph_rag/
 │   ├── verify_custom_modals.cjs   # Deletion modal verification script
 │   ├── package.json               # Node.js dependencies & scripts
 │   └── vite.config.ts             # Vite build configuration
+├── workers/                       # Kafka Consumer Microservices
+│   ├── base_worker.py            # BaseWorker: retry, DLQ, HMAC webhook
+│   ├── index_worker.py           # Document indexing consumer
+│   ├── delete_worker.py          # Document deletion consumer
+│   ├── dlq_scheduler.py          # DLQ auto-retry scheduler (every 5min)
+│   ├── worker_config.py          # WorkerSettings env-based config loader
+│   ├── Dockerfile                # Multi-stage build (BE deps + mq_packages + RAG)
+│   ├── docker-entrypoint.sh      # Waits for Kafka, PG, MinIO before start
+│   ├── requirements.txt          # Worker-specific Python dependencies
+│   └── scripts/
+│       └── create_topics.sh      # Manual Kafka topic creation script
+├── mq_packages/                   # Message Queue abstraction library
+│   └── src/mq/                   # Factory pattern: Kafka, RabbitMQ, Redis Streams
 ├── RAG_package/                   # Monorepo Workspace Container
 │   ├── Makefile                   # Makefile shortcuts for demos and environment setup
 │   ├── pyproject.toml             # UV workspace configuration
@@ -154,10 +194,14 @@ docker compose -f docker-compose.mac.yml up --build -d
 
 ### 2. Local Development Setup
 
-#### Infrastructure Setup (Docker Databases & Observability)
+#### Infrastructure Setup (Docker Databases, Message Queue & Observability)
 ```bash
-docker compose up postgres minio langfuse -d
+docker compose up postgres minio kafka kafka-init langfuse -d
 ```
+
+- **Kafka UI (Message Queue Monitoring on Port 8090)**:
+  - URL: `http://localhost:8090`
+  - Inspect topics (`document.index`, `document.delete`, `*.dlq`), consumer groups, offsets, and message contents.
 
 - **Langfuse Observability Dashboard (Self-hosted on Port 3001)**:
   - URL: `http://localhost:3001`
@@ -186,3 +230,34 @@ make setup-all
   cp .env.example .env
   npm run dev
   ```
+
+- **Worker Processes (requires Kafka running)**:
+  ```bash
+  # Index worker (consumes document.index topic)
+  python -m workers.index_worker
+
+  # Delete worker (consumes document.delete topic)
+  python -m workers.delete_worker
+
+  # DLQ retry scheduler (checks every 5 minutes)
+  python -m workers.dlq_scheduler
+  ```
+
+---
+
+## Environment Variables (MQ & Workers)
+
+| Variable | Default | Description |
+|---|---|---|
+| `MQ_TYPE` | `kafka` | Message broker type (kafka / rabbitmq / redis) |
+| `MQ_BROKER_URL` | `localhost:9092` | Kafka bootstrap server(s) |
+| `MQ_INDEX_TOPIC` | `document.index` | Topic for indexing tasks |
+| `MQ_DELETE_TOPIC` | `document.delete` | Topic for deletion tasks |
+| `MQ_CONSUMER_GROUP` | `rag-workers` | Kafka consumer group ID |
+| `MQ_MAX_RETRIES` | `3` | Max retry attempts before DLQ |
+| `WEBHOOK_BASE_URL` | `http://localhost:8000` | API base URL for worker webhooks |
+| `WEBHOOK_SECRET` | (required) | HMAC-SHA256 shared secret |
+| `WEBHOOK_TIMEOUT` | `10` | Webhook HTTP timeout (seconds) |
+| `DLQ_RETRY_INTERVAL_SECONDS` | `300` | DLQ scheduler poll interval |
+| `DLQ_MAX_RETRIES` | `5` | Max DLQ re-enqueue attempts |
+| `DLQ_CONSUMER_GROUP` | `dlq-scheduler` | Kafka consumer group for DLQ scheduler |

@@ -222,3 +222,22 @@ langfuse:
   release: "0.1.0"
   environment: "development"
 
+# -----------------------------------------------------------------------------
+# Message Queue Configuration (Kafka)
+# -----------------------------------------------------------------------------
+message_queue:
+  type: "kafka"
+  broker_url: "kafka:29092"            # Internal Docker network address
+  index_topic: "document.index"
+  delete_topic: "document.delete"
+  consumer_group: "rag-workers"
+  max_retries: 3
+
+# -----------------------------------------------------------------------------
+# Webhook Configuration (Worker → API callbacks, HMAC-SHA256 signed)
+# -----------------------------------------------------------------------------
+webhook:
+  base_url: "http://backend:8000"
+  secret: "change-me-in-production"
+  timeout: 10
+

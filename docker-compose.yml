@@ -40,6 +40,88 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # Kafka Broker (KRaft mode — no ZooKeeper)
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: graph_rag_kafka
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      # KRaft mode (no ZooKeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Listeners
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # Cluster
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 1073741824
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:29092 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - graph_rag_net
+
+  # ---------------------------------------------------------------------------
+  # Kafka UI (Provectus)
+  # ---------------------------------------------------------------------------
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: graph_rag_kafka_ui
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: graph-rag-cluster
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      DYNAMIC_CONFIG_ENABLED: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - graph_rag_net
+
+  # ---------------------------------------------------------------------------
+  # Kafka Topic Initializer (runs once, creates topics, then exits)
+  # ---------------------------------------------------------------------------
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: graph_rag_kafka_init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        echo "Creating Kafka topics..."
+        kafka-topics --bootstrap-server kafka:29092 --create --topic document.index --partitions 3 --replication-factor 1 --if-not-exists
+        kafka-topics --bootstrap-server kafka:29092 --create --topic document.delete --partitions 3 --replication-factor 1 --if-not-exists
+        kafka-topics --bootstrap-server kafka:29092 --create --topic document.index.dlq --partitions 1 --replication-factor 1 --if-not-exists
+        kafka-topics --bootstrap-server kafka:29092 --create --topic document.delete.dlq --partitions 1 --replication-factor 1 --if-not-exists
+        echo "Topics created:"
+        kafka-topics --bootstrap-server kafka:29092 --list
+        echo "Done."
+    networks:
+      - graph_rag_net
+
   paddleocr:
     image: vllm/vllm-openai:latest
     container_name: graph_rag_paddleocr
@@ -151,10 +233,15 @@ services:
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
       LANGFUSE_RELEASE: ${LANGFUSE_RELEASE:-0.1.0}
       LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-development}
+      MQ_TYPE: kafka
+      MQ_BROKER_URL: kafka:29092
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
     depends_on:
       postgres:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
       paddleocr:
         condition: service_healthy
@@ -231,6 +318,148 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # Index Worker (Document Indexing Consumer)
+  # ---------------------------------------------------------------------------
+  index-worker:
+    build:
+      context: .
+      dockerfile: workers/Dockerfile
+    container_name: graph_rag_index_worker
+    restart: unless-stopped
+    command: ["python", "-m", "workers.index_worker"]
+    environment:
+      MQ_TYPE: kafka
+      MQ_BROKER_URL: kafka:29092
+      MQ_INDEX_TOPIC: document.index
+      MQ_CONSUMER_GROUP: rag-workers
+      MQ_MAX_RETRIES: "3"
+      WEBHOOK_BASE_URL: http://backend:8000
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PG_DATABASE: ${PG_DATABASE:-graph_rag_db}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      RAG_CONFIG_PATH: /app/BE/graph_rag_config.yaml
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      LLM_MODEL: ${LLM_MODEL:-claude-haiku-4-5-20251001}
+      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./BE:/app/BE
+      - ./RAG_package:/app/RAG_package
+      - ./workers:/app/workers
+      - ./mq_packages:/app/mq_packages
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - graph_rag_net
+
+  # ---------------------------------------------------------------------------
+  # Delete Worker (Document Deletion Consumer)
+  # ---------------------------------------------------------------------------
+  delete-worker:
+    build:
+      context: .
+      dockerfile: workers/Dockerfile
+    container_name: graph_rag_delete_worker
+    restart: unless-stopped
+    command: ["python", "-m", "workers.delete_worker"]
+    environment:
+      MQ_TYPE: kafka
+      MQ_BROKER_URL: kafka:29092
+      MQ_DELETE_TOPIC: document.delete
+      MQ_CONSUMER_GROUP: rag-workers
+      MQ_MAX_RETRIES: "3"
+      WEBHOOK_BASE_URL: http://backend:8000
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PG_DATABASE: ${PG_DATABASE:-graph_rag_db}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      RAG_CONFIG_PATH: /app/BE/graph_rag_config.yaml
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      LLM_MODEL: ${LLM_MODEL:-claude-haiku-4-5-20251001}
+      EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./BE:/app/BE
+      - ./RAG_package:/app/RAG_package
+      - ./workers:/app/workers
+      - ./mq_packages:/app/mq_packages
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - graph_rag_net
+
+  # ---------------------------------------------------------------------------
+  # DLQ Auto-Retry Scheduler
+  # ---------------------------------------------------------------------------
+  dlq-scheduler:
+    build:
+      context: .
+      dockerfile: workers/Dockerfile
+    container_name: graph_rag_dlq_scheduler
+    restart: unless-stopped
+    command: ["python", "-m", "workers.dlq_scheduler"]
+    environment:
+      MQ_TYPE: kafka
+      MQ_BROKER_URL: kafka:29092
+      MQ_INDEX_TOPIC: document.index
+      MQ_DELETE_TOPIC: document.delete
+      MQ_CONSUMER_GROUP: rag-workers
+      DLQ_CONSUMER_GROUP: dlq-scheduler
+      DLQ_RETRY_INTERVAL_SECONDS: "300"
+      DLQ_MAX_RETRIES: "5"
+      WEBHOOK_BASE_URL: http://backend:8000
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./workers:/app/workers
+      - ./mq_packages:/app/mq_packages
+    networks:
+      - graph_rag_net
+
 networks:
   graph_rag_net:
     driver: bridge
@@ -240,3 +469,4 @@ volumes:
   minio_data:
   paddle_ocr_cache:
   embedding_cache:
+  kafka_data:
