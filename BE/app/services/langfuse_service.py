@@ -36,7 +36,7 @@ def _ensure_langfuse_client() -> None:
 
 
 def _get_callback_handler_cls():
-    """Lazily import CallbackHandler to prevent startup overhead when disabled."""
+    """Lazily import CallbackHandler from langfuse.callback."""
     global _CallbackHandler, _callback_import_attempted
     if _CallbackHandler is not None:
         return _CallbackHandler
@@ -45,17 +45,17 @@ def _get_callback_handler_cls():
 
     _callback_import_attempted = True
     try:
+        from langfuse.callback import CallbackHandler
+        _CallbackHandler = CallbackHandler
+        return _CallbackHandler
+    except ImportError:
         try:
             from langfuse.langchain import CallbackHandler
             _CallbackHandler = CallbackHandler
             return _CallbackHandler
         except ImportError:
-            from langfuse.callback import CallbackHandler
-            _CallbackHandler = CallbackHandler
-            return _CallbackHandler
-    except ImportError:
-        logger.warning("Langfuse package is not installed. Tracing is disabled.")
-        return None
+            logger.warning("Langfuse package is not installed. Tracing is disabled.")
+            return None
     except Exception as e:
         logger.warning(f"Failed to import Langfuse CallbackHandler: {e}")
         return None
