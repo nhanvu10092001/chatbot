@@ -39,14 +39,21 @@ class IndexingService:
     # ── Shared preparation ─────────────────────────────────────────────
 
     def _validate_and_extract_file(self, context: Dict[str, Any]):
-        """Validate file and return (file_obj, collection_name, filename)."""
+        """Validate file and return (file_obj, collection_name, filename, file_id)."""
         file_obj = context.get("context")
-        if not is_supported_file(file_obj):
+        text_content = context.get("text_content")
+        if text_content is None and not is_supported_file(file_obj):
             raise ValueError(f"File type not supported: {getattr(file_obj, 'documents_name', 'unknown')}")
         default_coll = "documents"
         collection_name = getattr(file_obj, "collection_name", None) or context.get("collection_name") or default_coll
-        filename = getattr(file_obj, "documents_name", "unknown") or "unknown"
-        return file_obj, collection_name, filename
+        filename = (
+            context.get("filename")
+            or getattr(file_obj, "documents_name", None)
+            or getattr(file_obj, "name", None)
+            or "unknown"
+        )
+        file_id = context.get("file_id") or getattr(file_obj, "file_id", None) or filename
+        return file_obj, collection_name, filename, str(file_id)
 
     def _create_embeddings(self):
         """Create embeddings model from config."""
@@ -64,13 +71,15 @@ class IndexingService:
             "vector_store", {}
         ).get("provider", "qdrant")
 
-    def _apply_doc_metadata(self, texts: List[Document], filename: str):
-        """Stamp each chunk with source filename metadata."""
+    def _apply_doc_metadata(self, texts: List[Document], filename: str, file_id: Optional[str] = None):
+        """Stamp each chunk with source file_id (UUIDv7) and filename metadata."""
+        effective_id = str(file_id or filename)
         for text in texts:
             if not text.metadata:
                 text.metadata = {}
             text.metadata["filename"] = filename
-            text.metadata["unique_filename"] = filename
+            text.metadata["file_id"] = effective_id
+            text.metadata["unique_filename"] = effective_id
 
     # ── Chunking ───────────────────────────────────────────────────────
 
@@ -114,14 +123,19 @@ class IndexingService:
     def index_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Index documents synchronously."""
         timer = PipelineTimer()
-        file_obj, collection_name, filename = self._validate_and_extract_file(context)
+        file_obj, collection_name, filename, file_id = self._validate_and_extract_file(context)
 
         with timer.stage("extraction"):
-            try:
-                content_string, extraction_meta = extract_text_from_file(file_obj, config=self.config)
-                metadata = file_obj.metadata if hasattr(file_obj, "metadata") else {}
-            except Exception as e:
-                raise ValueError(f"Error extracting content from File object: {e}")
+            if context.get("text_content") is not None:
+                content_string = str(context.get("text_content") or "")
+                extraction_meta = context.get("extraction_metadata") or {"file_type": "text", "extractor": "direct"}
+                metadata = context.get("metadata") or {}
+            else:
+                try:
+                    content_string, extraction_meta = extract_text_from_file(file_obj, config=self.config)
+                    metadata = file_obj.metadata if hasattr(file_obj, "metadata") else {}
+                except Exception as e:
+                    raise ValueError(f"Error extracting content from File object: {e}")
 
         with timer.stage("cleaning"):
             raw_chars = len(content_string)
@@ -137,7 +151,7 @@ class IndexingService:
 
         with timer.stage("chunking"):
             texts = self._chunk_documents(documents, embeddings, llm=llm, filename=filename)
-            self._apply_doc_metadata(texts, filename)
+            self._apply_doc_metadata(texts, filename, file_id=file_id)
 
         with timer.stage("vectorstore_create"):
             vectorstore = VectorStoreFactory.create_vectorstore_with_config(
@@ -162,12 +176,13 @@ class IndexingService:
                     vectorstore.close()
 
         logger.info(
-            "indexing.completed collection=%s chunks=%d total=%.1fms",
-            collection_name, len(texts), timer.total_ms,
+            "indexing.completed collection=%s file_id=%s chunks=%d total=%.1fms",
+            collection_name, file_id, len(texts), timer.total_ms,
         )
 
         return {
             "status": "success",
+            "file_id": file_id,
             "indexed_documents": len(texts),
             "collection_name": collection_name,
             "vector_provider": vector_provider,
@@ -177,6 +192,7 @@ class IndexingService:
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
+                "content_preview": content_string[:600],
                 **extraction_meta,
             },
         }
@@ -186,14 +202,19 @@ class IndexingService:
     async def index_async(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Index documents asynchronously with batched concurrent insertion."""
         timer = PipelineTimer()
-        file_obj, collection_name, filename = self._validate_and_extract_file(context)
+        file_obj, collection_name, filename, file_id = self._validate_and_extract_file(context)
 
         with timer.stage("extraction"):
-            try:
-                content_string, extraction_meta = await extract_file_content_async(file_obj, config=self.config)
-                metadata = file_obj.metadata if hasattr(file_obj, "metadata") else {}
-            except Exception as e:
-                raise ValueError(f"Error extracting content from File object: {e}")
+            if context.get("text_content") is not None:
+                content_string = str(context.get("text_content") or "")
+                extraction_meta = context.get("extraction_metadata") or {"file_type": "text", "extractor": "direct"}
+                metadata = context.get("metadata") or {}
+            else:
+                try:
+                    content_string, extraction_meta = await extract_file_content_async(file_obj, config=self.config)
+                    metadata = file_obj.metadata if hasattr(file_obj, "metadata") else {}
+                except Exception as e:
+                    raise ValueError(f"Error extracting content from File object: {e}")
 
         with timer.stage("cleaning"):
             raw_chars = len(content_string)
@@ -209,7 +230,7 @@ class IndexingService:
 
         with timer.stage("chunking"):
             texts = await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
-            self._apply_doc_metadata(texts, filename)
+            self._apply_doc_metadata(texts, filename, file_id=file_id)
 
         with timer.stage("vectorstore_create"):
             vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
@@ -241,12 +262,13 @@ class IndexingService:
             await vectorstore.aclose()
 
         logger.info(
-            "indexing.async.completed collection=%s chunks=%d total=%.1fms",
-            collection_name, len(texts), timer.total_ms,
+            "indexing.async.completed collection=%s file_id=%s chunks=%d total=%.1fms",
+            collection_name, file_id, len(texts), timer.total_ms,
         )
 
         return {
             "status": "success",
+            "file_id": file_id,
             "indexed_documents": len(texts),
             "collection_name": collection_name,
             "vector_provider": vector_provider,
@@ -256,6 +278,7 @@ class IndexingService:
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
+                "content_preview": content_string[:600],
                 **extraction_meta,
             },
         }

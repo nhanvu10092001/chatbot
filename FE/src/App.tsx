@@ -7,10 +7,18 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
 import ChatArea from './components/ChatArea';
 import SettingsModal from './components/SettingsModal';
-import { ChatSession, Message, ModelConfig, ToolCallState } from './types';
+import FileStorageModal from './components/FileStorageModal';
+import {
+  ChatSession,
+  Message,
+  ModelConfig,
+  ToolCallState,
+  StorageFileItem,
+  ChatAttachment,
+} from './types';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
-  "You are a professional, polite, and reliable AI assistant. " +
+  "You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. " +
   "Provide clear, accurate, well-structured answers using Markdown format " +
   "and write in natural English unless the user requests a different language.";
 
@@ -41,8 +49,11 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
 
-  const [documents, setDocuments] = useState<any[]>([]);
+  const [documents, setDocuments] = useState<StorageFileItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
+  const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
+  const [inspectFileId, setInspectFileId] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const messageHandlerRef = useRef<((data: any) => void) | null>(null);
@@ -101,13 +112,13 @@ export default function App() {
 
   const fetchDocuments = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/documents`);
+      const res = await fetch(`${API_BASE}/api/files`);
       if (res.ok) {
         const data = await res.json();
         setDocuments(data);
       }
     } catch (e) {
-      console.error('Error fetching documents', e);
+      console.error('Error fetching storage files', e);
     }
   };
 
@@ -117,26 +128,73 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const handleUploadFile = async (file: File) => {
+  const handleToggleSelectFile = (id: string) => {
+    setSelectedFileIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleOpenStorageModal = (fileId?: string) => {
+    if (fileId) {
+      setInspectFileId(fileId);
+    }
+    setIsStorageModalOpen(true);
+  };
+
+  const handleUploadFile = async (filesInput: File | FileList | File[]) => {
+    const fileArray: File[] =
+      filesInput instanceof File
+        ? [filesInput]
+        : Array.from(filesInput as FileList | File[]);
+    if (fileArray.length === 0) return;
+
     setIsUploading(true);
+    try {
+      for (const file of fileArray) {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch(`${API_BASE}/api/files/upload`, {
+          method: 'POST',
+          body: formData,
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(`Upload failed for "${file.name}": ${err.detail || 'Unknown error'}`);
+        }
+      }
+      await fetchDocuments();
+    } catch (e) {
+      console.error('Error uploading file:', e);
+      alert('Connection error when uploading file!');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleUploadChatImage = async (file: File): Promise<ChatAttachment | null> => {
     const formData = new FormData();
     formData.append('file', file);
     try {
-      const res = await fetch(`${API_BASE}/api/documents/upload`, {
+      const res = await fetch(`${API_BASE}/api/files/chat-image`, {
         method: 'POST',
         body: formData,
       });
-      if (res.ok) {
-        await fetchDocuments();
-      } else {
+      if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(`Document upload failed: ${err.detail || 'Unknown error'}`);
+        alert(`Chat image upload failed: ${err.detail || 'Unknown error'}`);
+        return null;
       }
+      const data = await res.json();
+      return {
+        temp_key: data.temp_key,
+        filename: data.filename,
+        preview_url: data.preview_url,
+        mime_type: data.mime_type,
+      };
     } catch (e) {
-      console.error('Error uploading document:', e);
-      alert('Connection error when uploading document!');
-    } finally {
-      setIsUploading(false);
+      console.error('Error uploading chat image:', e);
+      alert('Connection error when uploading chat image!');
+      return null;
     }
   };
 
@@ -214,7 +272,11 @@ export default function App() {
     saveSessionsToLocal(updatedSessions);
   };
 
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (
+    text: string,
+    attachments?: ChatAttachment[],
+    scopedIds?: string[]
+  ) => {
     if (isStreaming) return;
 
     let currentSession = sessions.find((s) => s.id === activeSessionId);
@@ -236,12 +298,16 @@ export default function App() {
       sessionToUse = currentSession;
     }
 
+    const activeScopedIds = scopedIds ?? (selectedFileIds.length > 0 ? selectedFileIds : undefined);
+
     const userMessage: Message = {
       id: crypto.randomUUID(),
       role: 'user',
       content: text,
       timestamp: Date.now(),
       status: 'sending',
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
+      ...(activeScopedIds && activeScopedIds.length > 0 ? { selectedFileIds: activeScopedIds } : {}),
     };
 
     const isFirstMessage = sessionToUse.messages.length === 0;
@@ -566,7 +632,12 @@ export default function App() {
     wsRef.current!.send(JSON.stringify({
       type: 'chat',
       session_id: sessionToUse.id,
-      messages: updatedMessages.map((m) => ({ role: m.role, content: m.content })),
+      selected_file_ids: activeScopedIds || [],
+      messages: updatedMessages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        ...(m.attachments ? { attachments: m.attachments } : {}),
+      })),
       config: {
         systemInstruction: config.systemInstruction,
         temperature: config.temperature,
@@ -582,20 +653,21 @@ export default function App() {
     }
   };
 
-  const handleDeleteDocument = async (id: number) => {
+  const handleDeleteDocument = async (id: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/documents/${id}`, {
+      const res = await fetch(`${API_BASE}/api/files/${id}`, {
         method: 'DELETE',
       });
       if (res.ok) {
+        setSelectedFileIds((prev) => prev.filter((fid) => fid !== id));
         await fetchDocuments();
       } else {
         const err = await res.json().catch(() => ({}));
-        alert(`Document deletion failed: ${err.detail || 'Unknown error'}`);
+        alert(`File deletion failed: ${err.detail || 'Unknown error'}`);
       }
     } catch (e) {
-      console.error('Error deleting document:', e);
-      alert('Connection error when deleting document!');
+      console.error('Error deleting file:', e);
+      alert('Connection error when deleting file!');
     }
   };
 
@@ -618,6 +690,10 @@ export default function App() {
         onUploadFile={handleUploadFile}
         onDeleteDocument={handleDeleteDocument}
         onRefreshDocuments={fetchDocuments}
+        onOpenStorageModal={handleOpenStorageModal}
+        selectedFileIds={selectedFileIds}
+        onToggleSelectFile={handleToggleSelectFile}
+        apiBase={API_BASE}
       />
 
       <ChatArea
@@ -626,6 +702,28 @@ export default function App() {
         isStreaming={isStreaming}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
         onStopGeneration={handleStopGeneration}
+        files={documents}
+        selectedFileIds={selectedFileIds}
+        onToggleSelectFile={handleToggleSelectFile}
+        onSetSelectedFileIds={setSelectedFileIds}
+        onUploadChatImage={handleUploadChatImage}
+        onOpenStorageModal={handleOpenStorageModal}
+        apiBase={API_BASE}
+      />
+
+      <FileStorageModal
+        isOpen={isStorageModalOpen}
+        onClose={() => setIsStorageModalOpen(false)}
+        files={documents}
+        isUploading={isUploading}
+        onUploadFiles={handleUploadFile}
+        onDeleteFile={handleDeleteDocument}
+        onRefreshFiles={fetchDocuments}
+        selectedFileIds={selectedFileIds}
+        onToggleSelectFile={handleToggleSelectFile}
+        onSetSelectedFileIds={setSelectedFileIds}
+        apiBase={API_BASE}
+        initialInspectFileId={inspectFileId}
       />
 
       <SettingsModal

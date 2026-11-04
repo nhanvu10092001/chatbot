@@ -130,9 +130,10 @@ class BaseWorker(AbstractConsumer):
             self._sign_and_send_webhook(
                 {
                     "task_type": data["task_type"],
-                    "doc_id": doc_id,
+                    "doc_id": str(doc_id),
                     "status": result.get("status", "indexed"),
                     "chunk_count": result.get("chunk_count"),
+                    "extras": result.get("extras"),
                     "correlation_id": correlation_id,
                 }
             )

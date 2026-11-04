@@ -1,9 +1,9 @@
-"""Document deletion consumer worker."""
+"""Unified file & image deletion consumer worker (UUIDv7 file_id)."""
 
-import os
-import sys
 import logging
+import os
 import signal
+import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "BE"))
@@ -20,7 +20,7 @@ logger = logging.getLogger("workers.delete")
 
 
 class DeleteWorker(BaseWorker):
-    """Consumes delete tasks: remove vectors → remove from MinIO."""
+    """Consumes delete tasks: remove vectors from PGVector (`documents` & `images`) → remove file & thumbnail from MinIO."""
 
     def __init__(self, consumer):
         super().__init__(consumer, topic_name=worker_settings.mq_delete_topic)
@@ -36,6 +36,8 @@ class DeleteWorker(BaseWorker):
         return self._services
 
     def _delete_from_minio(self, minio_key: str):
+        if not minio_key:
+            return
         import boto3
         from botocore.client import Config
 
@@ -53,34 +55,43 @@ class DeleteWorker(BaseWorker):
         )
 
     def execute(self, data: dict) -> dict:
-        doc_id = data["doc_id"]
+        doc_id = str(data["doc_id"])
         filename = data["filename"]
         minio_key = data["minio_key"]
+        thumbnail_key = data.get("thumbnail_key")
 
-        logger.info(f"Deleting document {doc_id} ('{filename}')...")
+        logger.info(f"Deleting file {doc_id} ('{filename}')...")
 
-        # 1. Delete vectors from PGVector
-        try:
-            services = self._get_services()
-            services.deletion_service.delete_sync(
-                {
-                    "action": "delete",
-                    "collection_name": "documents",
-                    "unique_filename": filename,
-                }
-            )
-            logger.info(f"Vectors deleted for doc {doc_id}.")
-        except Exception as e:
-            logger.warning(f"Failed to delete vectors for doc {doc_id}: {e}")
+        services = self._get_services()
 
-        # 2. Delete file from MinIO
+        # 1. Delete vectors from PGVector 'documents' collection (by UUIDv7 file_id and fallback filename)
+        for coll in ("documents", "images"):
+            try:
+                services.deletion_service.delete_sync(
+                    {
+                        "action": "delete",
+                        "collection_name": coll,
+                        "file_id": doc_id,
+                        "unique_filename": doc_id,
+                    }
+                )
+            except Exception as e:
+                logger.debug(f"Vector cleanup on collection '{coll}' for {doc_id}: {e}")
+
+        # 2. Delete original file from MinIO
         try:
             self._delete_from_minio(minio_key)
-            logger.info(f"File deleted from MinIO for doc {doc_id}.")
+            logger.info(f"File deleted from MinIO for {doc_id}.")
         except Exception as e:
-            logger.warning(
-                f"Failed to delete from MinIO for doc {doc_id}: {e}"
-            )
+            logger.warning(f"Failed to delete '{minio_key}' from MinIO for {doc_id}: {e}")
+
+        # 3. Delete thumbnail from MinIO if present
+        if thumbnail_key:
+            try:
+                self._delete_from_minio(thumbnail_key)
+                logger.info(f"Thumbnail deleted from MinIO for {doc_id}.")
+            except Exception as e:
+                logger.warning(f"Failed to delete thumbnail '{thumbnail_key}' for {doc_id}: {e}")
 
         return {"status": "deleted"}
 

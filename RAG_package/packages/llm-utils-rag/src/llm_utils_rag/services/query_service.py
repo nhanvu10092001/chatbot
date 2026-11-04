@@ -45,9 +45,20 @@ class QueryService:
 
     def _build_metadata_filter(self, context: Dict[str, Any]) -> dict:
         filter_dict = {}
-        fn = context.get("filename", None)
-        if fn is not None:
-            filter_dict["filename"] = fn
+        file_ids = context.get("file_ids")
+        file_id = context.get("file_id")
+        fn = context.get("filename")
+
+        if file_ids and isinstance(file_ids, (list, tuple, set)):
+            clean_ids = [str(fid).strip() for fid in file_ids if fid and str(fid).strip()]
+            if len(clean_ids) == 1:
+                filter_dict["file_id"] = clean_ids[0]
+            elif len(clean_ids) > 1:
+                filter_dict["file_id"] = {"$in": clean_ids}
+        elif file_id and str(file_id).strip():
+            filter_dict["file_id"] = str(file_id).strip()
+        elif fn is not None and str(fn).strip():
+            filter_dict["filename"] = str(fn).strip()
         return filter_dict
 
     def _build_retriever(self, context, vectorstore, llm):
@@ -289,6 +300,7 @@ class QueryService:
         for i, doc in enumerate(docs):
             meta = doc.metadata if hasattr(doc, "metadata") else {}
             sources.append({
+                "file_id": meta.get("file_id") or meta.get("unique_filename") or "",
                 "filename": meta.get("filename", "unknown"),
                 "chunk_id": meta.get("chunk_id", i),
                 "chunk_method": meta.get("chunk_method", "unknown"),

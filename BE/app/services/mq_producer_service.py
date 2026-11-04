@@ -1,6 +1,5 @@
-"""Message Queue producer service for dispatching background tasks."""
+"""Message Queue producer service for dispatching background tasks (UUIDv7 file_id)."""
 
-import json
 import logging
 import os
 import threading
@@ -18,7 +17,6 @@ class MQProducerService:
     """Thread-safe singleton wrapper around mq_packages producer."""
 
     def __init__(self):
-        # Set MQ_BROKER_URL env var for mq_packages factory
         os.environ.setdefault("MQ_BROKER_URL", settings.mq_broker_url)
         from mq import create_factory
         self.factory = create_factory(settings.mq_type)
@@ -29,11 +27,20 @@ class MQProducerService:
             self._producers[topic_name] = self.factory.create_producer(topic_name)
         return self._producers[topic_name]
 
-    def send_index_task(self, doc_id: int, minio_key: str, filename: str) -> str:
-        """Dispatch a document indexing task. Returns correlation_id."""
+    def send_index_task(
+        self,
+        doc_id: str,
+        minio_key: str,
+        filename: str,
+        file_type: str = "document",
+        mime_type: str = "application/octet-stream",
+    ) -> str:
+        """Dispatch a file/image indexing task (by UUIDv7 doc_id). Returns correlation_id."""
         from app.schemas.task_messages import IndexTaskMessage
         msg = IndexTaskMessage(
-            doc_id=doc_id,
+            doc_id=str(doc_id),
+            file_type=file_type,
+            mime_type=mime_type,
             minio_key=minio_key,
             filename=filename,
             max_retries=settings.mq_max_retries,
@@ -41,26 +48,33 @@ class MQProducerService:
         producer = self._get_producer(settings.mq_index_topic)
         producer.send(msg.model_dump())
         logger.info(
-            f"Produced index task for doc {doc_id} "
-            f"(correlation_id={msg.correlation_id})"
+            f"Produced index task for file {doc_id} (type={file_type}, "
+            f"correlation_id={msg.correlation_id})"
         )
         return msg.correlation_id
 
     def send_delete_task(
-        self, doc_id: int, filename: str, minio_key: str
+        self,
+        doc_id: str,
+        filename: str,
+        minio_key: str,
+        file_type: str = "document",
+        thumbnail_key: Optional[str] = None,
     ) -> str:
-        """Dispatch a document deletion task. Returns correlation_id."""
+        """Dispatch a file/image deletion task (by UUIDv7 doc_id). Returns correlation_id."""
         from app.schemas.task_messages import DeleteTaskMessage
         msg = DeleteTaskMessage(
-            doc_id=doc_id,
+            doc_id=str(doc_id),
+            file_type=file_type,
             filename=filename,
             minio_key=minio_key,
+            thumbnail_key=thumbnail_key,
             max_retries=settings.mq_max_retries,
         )
         producer = self._get_producer(settings.mq_delete_topic)
         producer.send(msg.model_dump())
         logger.info(
-            f"Produced delete task for doc {doc_id} "
+            f"Produced delete task for file {doc_id} "
             f"(correlation_id={msg.correlation_id})"
         )
         return msg.correlation_id

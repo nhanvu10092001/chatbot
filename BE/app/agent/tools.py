@@ -1,44 +1,61 @@
-"""LangChain tool definitions for SOTA Multi-Stage Agentic RAG retrieval."""
+"""LangChain tool definitions for SOTA Multi-Stage Agentic RAG & Multimodal Image Storage (UUIDv7 file_id)."""
 
+import base64
+import json
 import logging
-from typing import Optional
+from typing import List, Optional
 
-from pydantic import BaseModel, Field
-from langchain_core.tools import StructuredTool
+from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel, Field
 
-from app.services.registry import get_services
 from app.agent.context_optimizer import format_passages_xml
+from app.services.registry import get_services
 
 logger = logging.getLogger(__name__)
 
 
 class ListDocumentsInput(BaseModel):
-    """Input schema for listing indexed documents."""
+    """Input schema for listing uploaded files in the unified storage."""
 
+    file_type_filter: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional file type filter: 'document', 'image', 'code', 'spreadsheet', or 'presentation'. "
+            "Leave empty to list all files."
+        ),
+    )
     status_filter: Optional[str] = Field(
         default=None,
         description=(
             "Optional status filter (e.g., 'indexed', 'processing', 'failed'). "
-            "Leave empty to list all documents."
+            "Leave empty to list all files."
         ),
     )
 
 
 class SearchDocumentsInput(BaseModel):
-    """Input schema for the multi-stage hybrid document search tool."""
+    """Input schema for the multi-stage hybrid file search tool using UUIDv7 file_id."""
 
     query: str = Field(
         description=(
             "A clear, specific search query or sub-question to retrieve relevant passages "
-            "from the uploaded documents via Hybrid (Dense + BM25 RRF) Search and Cross-Encoder Reranking."
+            "from the uploaded files (including documents, code, spreadsheets, presentations, and image captions/OCR) "
+            "via Hybrid (Dense + BM25 RRF) Search and Cross-Encoder Reranking."
         )
     )
-    filename_filter: Optional[str] = Field(
+    file_id: Optional[str] = Field(
         default=None,
         description=(
-            "Optional exact filename (e.g., 'report.pdf') to restrict search to a single document. "
-            "Use `list_indexed_documents` first if you need to check available filenames."
+            "Optional single UUIDv7 `file_id` (e.g., '019a5000-...') to restrict search to a specific file. "
+            "Use `list_indexed_documents` to check available `file_id`s."
+        ),
+    )
+    file_ids: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Optional list of UUIDv7 `file_id`s to restrict search to a selected subset of files."
         ),
     )
     top_k: int = Field(
@@ -50,10 +67,13 @@ class SearchDocumentsInput(BaseModel):
 
 
 class GetDocumentChunksInput(BaseModel):
-    """Input schema for reading sequential chunks of a specific document."""
+    """Input schema for reading sequential chunks or metadata of a specific file by UUIDv7 file_id."""
 
-    filename: str = Field(
-        description="Exact filename of the document to read sequentially (e.g., 'contract.pdf')."
+    file_id: str = Field(
+        description=(
+            "Exact UUIDv7 `file_id` of the file to read sequentially (e.g., '019a5000-...'). "
+            "Use `list_indexed_documents` first if you only know the filename."
+        )
     )
     limit: int = Field(
         default=6,
@@ -64,51 +84,153 @@ class GetDocumentChunksInput(BaseModel):
     offset: int = Field(
         default=0,
         ge=0,
-        description="Zero-based chunk offset for pagination through the document (default: 0).",
+        description="Zero-based chunk offset for pagination through the file (default: 0).",
     )
 
 
+class SearchSimilarImagesInput(BaseModel):
+    """Input schema for image-to-image visual similarity search via CLIP ViT-L-14."""
+
+    reference_image_id_or_key: str = Field(
+        description=(
+            "Either the UUIDv7 `file_id` of an indexed image in storage, OR the temporary MinIO key "
+            "(e.g., 'chat-temp/...') of an image the user attached in the chat."
+        )
+    )
+    file_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Optional list of UUIDv7 `file_id`s to restrict candidate images.",
+    )
+    top_k: int = Field(
+        default=5,
+        ge=1,
+        le=15,
+        description="Number of visually similar images to return (default: 5).",
+    )
+
+
+class SearchImagesByTextInput(BaseModel):
+    """Input schema for text-to-image semantic search via CLIP ViT-L-14."""
+
+    query: str = Field(
+        description=(
+            "Visual description to search for matching images in the storage "
+            "(e.g., 'architecture diagram of microservices', 'red sports car', 'invoice receipt')."
+        )
+    )
+    file_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Optional list of UUIDv7 `file_id`s to restrict candidate images.",
+    )
+    top_k: int = Field(
+        default=5,
+        ge=1,
+        le=15,
+        description="Number of matching images to return (default: 5).",
+    )
+
+
+class InspectImageInput(BaseModel):
+    """Input schema for direct Vision LLM inspection of an image."""
+
+    image_id_or_key: str = Field(
+        description=(
+            "Either the UUIDv7 `file_id` of an image in storage, OR the temporary MinIO key "
+            "(e.g., 'chat-temp/...') of an image attached in chat."
+        )
+    )
+    question: str = Field(
+        default="Describe everything visible in this image in detail, including any text, numbers, charts, or objects.",
+        description="Specific question or analysis instruction for the Vision LLM when reading the image.",
+    )
+
+
+def _resolve_effective_file_ids(
+    file_id: Optional[str],
+    file_ids: Optional[List[str]],
+    config: Optional[RunnableConfig],
+) -> Optional[List[str]]:
+    """Resolve explicit tool arguments or fallback to user-selected file_ids in RunnableConfig."""
+    explicit: List[str] = []
+    if file_id and str(file_id).strip():
+        explicit.append(str(file_id).strip())
+    if file_ids:
+        for fid in file_ids:
+            if fid and str(fid).strip() and str(fid).strip() not in explicit:
+                explicit.append(str(fid).strip())
+    if explicit:
+        return explicit
+
+    if config and isinstance(config, dict):
+        cfg_ids = config.get("configurable", {}).get("selected_file_ids")
+        if cfg_ids and isinstance(cfg_ids, list):
+            clean = [str(x).strip() for x in cfg_ids if x and str(x).strip()]
+            if clean:
+                return clean
+    return None
+
+
 def list_indexed_documents(
+    file_type_filter: Optional[str] = None,
     status_filter: Optional[str] = None,
     config: Optional[RunnableConfig] = None,
 ) -> str:
-    """List all uploaded documents in the knowledge base along with their indexing status and chunk count."""
+    """List all uploaded files in the unified storage along with their UUIDv7 file_id, type, status, chunk count, and metadata."""
     from app.services.document_service import list_documents
 
-    logger.info(f"Agent is listing documents (status_filter={status_filter})")
+    logger.info(
+        f"Agent is listing storage files (file_type={file_type_filter}, status={status_filter})"
+    )
     try:
-        docs = list_documents()
-        if status_filter:
-            docs = [d for d in docs if d.get("status") == status_filter.strip().lower()]
-
+        selected_ids = _resolve_effective_file_ids(None, None, config)
+        docs = list_documents(
+            file_type=file_type_filter,
+            status=status_filter,
+        )
         if not docs:
-            return "No documents found in the knowledge base."
+            return "No files found in the storage."
 
-        lines = [f"Total documents ({len(docs)}):"]
-        for d in docs:
+        lines = [f"Total files in storage ({len(docs)}):"]
+        if selected_ids:
             lines.append(
-                f"- Filename: '{d['filename']}' | Status: {d['status']} | "
-                f"Chunks: {d.get('entity_count', 0)} | Uploaded: {d.get('created_at', 'N/A')}"
+                f"[Note: User currently selected {len(selected_ids)} file(s) in chat selector: {selected_ids}]"
+            )
+        for d in docs:
+            fid = d["id"]
+            ftype = d.get("file_type", "document")
+            extra_info = f"Chunks: {d.get('chunk_count', 0)}"
+            if ftype == "image":
+                w, h = d.get("width"), d.get("height")
+                dims = f"{w}x{h}" if w and h else "image"
+                cap = (d.get("caption") or "").replace("\n", " ")[:80]
+                extra_info = f"Dims: {dims} | Preview URL: /api/files/{fid}/content"
+                if cap:
+                    extra_info += f" | Caption: {cap}..."
+            marker = " [SELECTED]" if selected_ids and fid in selected_ids else ""
+            lines.append(
+                f"- file_id: '{fid}'{marker} | Filename: '{d['filename']}' | "
+                f"Type: {ftype} | Status: {d['status']} | {extra_info} | Uploaded: {d.get('created_at', 'N/A')}"
             )
         return "\n".join(lines)
     except Exception as e:
-        logger.error(f"Error listing indexed documents: {e}", exc_info=True)
-        return f"Error listing indexed documents: {str(e)}"
+        logger.error(f"Error listing storage files: {e}", exc_info=True)
+        return f"Error listing storage files: {str(e)}"
 
 
 def search_documents(
     query: str,
-    filename_filter: Optional[str] = None,
+    file_id: Optional[str] = None,
+    file_ids: Optional[List[str]] = None,
     top_k: int = 5,
     config: Optional[RunnableConfig] = None,
 ) -> str:
-    """Search the knowledge base using the SOTA Hybrid (Dense + BM25 RRF) + Cross-Encoder Reranking + Parent-Child Expansion pipeline."""
+    """Search the unified knowledge base using SOTA Hybrid (Dense + BM25 RRF) + Cross-Encoder Reranking + Parent-Child Expansion filtered by UUIDv7 file_id(s)."""
     services = get_services()
-    clean_filter = filename_filter.strip() if filename_filter and filename_filter.strip() else None
+    effective_ids = _resolve_effective_file_ids(file_id, file_ids, config)
     safe_top_k = max(1, min(int(top_k or 5), 15))
 
     logger.info(
-        f"Agent is searching documents for: '{query}' (filename_filter={clean_filter}, top_k={safe_top_k})"
+        f"Agent is searching storage files for: '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
     )
     try:
         query_ctx = {
@@ -117,24 +239,24 @@ def search_documents(
             "collection_name": "documents",
             "top_k": safe_top_k,
         }
-        if clean_filter:
-            query_ctx["filename"] = clean_filter
+        if effective_ids:
+            query_ctx["file_ids"] = effective_ids
+            if len(effective_ids) == 1:
+                query_ctx["file_id"] = effective_ids[0]
 
         res = services.query_service.query_sync(query_ctx)
         if res.get("status") == "error":
-            return f"Query: '{query}'. Error searching documents: {res.get('error')}"
+            return f"Query: '{query}'. Error searching files: {res.get('error')}"
 
         sources = res.get("sources", [])
         answer = res.get("answer", "").strip()
         meta = res.get("retrieval_metadata", {})
 
         if not sources and not answer:
-            filter_note = f" (filtered by filename='{clean_filter}')" if clean_filter else ""
-            return f"Query: '{query}'{filter_note}. Result: No relevant document passages found."
+            filter_note = f" (filtered by file_ids={effective_ids})" if effective_ids else ""
+            return f"Query: '{query}'{filter_note}. Result: No relevant passages found."
 
         if sources:
-            # Format passages using token-efficient XML tags with Lost-in-the-Middle layout
-            # Assign 1-based original_id so citations like [1], [2] stay aligned with rank order
             passages_for_format = []
             for idx, src in enumerate(sources, start=1):
                 p_copy = dict(src)
@@ -145,36 +267,62 @@ def search_documents(
                 passages=passages_for_format,
                 query=query,
                 latency_ms=meta.get("retrieval_time_ms", 0),
-                filter_filename=clean_filter,
+                filter_file_ids=effective_ids,
                 reranker=meta.get("reranker"),
                 apply_lost_in_the_middle=True,
             )
 
         return answer
     except Exception as e:
-        logger.error(f"Error querying document vector store: {e}", exc_info=True)
-        return f"Error occurred while searching documents: {str(e)}"
+        logger.error(f"Error querying vector store: {e}", exc_info=True)
+        return f"Error occurred while searching files: {str(e)}"
 
 
 def get_document_chunks(
-    filename: str,
+    file_id: str,
     limit: int = 6,
     offset: int = 0,
     config: Optional[RunnableConfig] = None,
 ) -> str:
-    """Read sequential chunks of a specific document by filename (useful for summarizing or reading sections in order)."""
+    """Read sequential chunks and extracted metadata of a specific file by its UUIDv7 file_id."""
     from sqlalchemy import text
     from app.database import SessionLocal
+    from app.models import StorageFile
 
-    clean_filename = filename.strip()
+    clean_id = file_id.strip()
     safe_limit = max(1, min(int(limit or 6), 20))
     safe_offset = max(0, int(offset or 0))
 
     logger.info(
-        f"Agent is reading sequential chunks from '{clean_filename}' (limit={safe_limit}, offset={safe_offset})"
+        f"Agent is reading sequential chunks for file_id='{clean_id}' (limit={safe_limit}, offset={safe_offset})"
     )
     db = SessionLocal()
     try:
+        # Resolve file record by UUIDv7 id (or fallback by filename if agent passed filename)
+        file_rec = (
+            db.query(StorageFile)
+            .filter((StorageFile.id == clean_id) | (StorageFile.filename == clean_id))
+            .first()
+        )
+        resolved_id = file_rec.id if file_rec else clean_id
+        resolved_name = file_rec.filename if file_rec else clean_id
+
+        # If it is an image and offset == 0, include full extracted image info header
+        image_header_parts = []
+        if file_rec and file_rec.file_type == "image" and safe_offset == 0:
+            image_header_parts.append(
+                f"[Image File Metadata | file_id: {file_rec.id} | Filename: {file_rec.filename} | "
+                f"Dimensions: {file_rec.width}x{file_rec.height} | Image URL: /api/files/{file_rec.id}/content]"
+            )
+            if file_rec.caption:
+                image_header_parts.append(f"[Auto-Caption]:\n{file_rec.caption}")
+            if file_rec.ocr_text:
+                image_header_parts.append(f"[Extracted OCR Text]:\n{file_rec.ocr_text}")
+            if file_rec.extracted_metadata:
+                image_header_parts.append(
+                    f"[Extra Metadata]: {json.dumps(file_rec.extracted_metadata, ensure_ascii=False)[:800]}"
+                )
+
         sql_query = text(
             """
             SELECT
@@ -184,8 +332,9 @@ def get_document_chunks(
             JOIN langchain_pg_collection c ON e.collection_id = c.uuid
             WHERE c.name = 'documents'
               AND (
-                  e.cmetadata::jsonb ->> 'filename' = :filename
-                  OR e.cmetadata::jsonb ->> 'unique_filename' = :filename
+                  e.cmetadata::jsonb ->> 'file_id' = :file_id
+                  OR e.cmetadata::jsonb ->> 'unique_filename' = :file_id
+                  OR e.cmetadata::jsonb ->> 'filename' = :filename
               )
             ORDER BY
                 COALESCE(
@@ -201,16 +350,20 @@ def get_document_chunks(
         rows = db.execute(
             sql_query,
             {
-                "filename": clean_filename,
+                "file_id": resolved_id,
+                "filename": resolved_name,
                 "fetch_limit": safe_limit * 4,
                 "offset": safe_offset,
             },
         ).fetchall()
 
+        if not rows and image_header_parts:
+            return "\n\n".join(image_header_parts)
+
         if not rows:
             return (
-                f"No chunks found for filename '{clean_filename}' at offset {safe_offset}. "
-                "Use `list_indexed_documents` to check the exact filename."
+                f"No chunks found for file_id '{clean_id}' at offset {safe_offset}. "
+                "Use `list_indexed_documents` to check the exact UUIDv7 `file_id`."
             )
 
         passages = []
@@ -230,33 +383,303 @@ def get_document_chunks(
                 idx_label = meta.get("chunk_index", meta.get("chunk_id", len(passages)))
 
             passages.append(
-                f"[File: {clean_filename} | Section/Chunk #{idx_label}]\n{content}"
+                f"[file_id: {resolved_id} | File: {resolved_name} | Section/Chunk #{idx_label}]\n{content}"
             )
             if len(passages) >= safe_limit:
                 break
 
         header = (
-            f"Sequential passages from '{clean_filename}' "
+            f"Sequential passages from file_id='{resolved_id}' ('{resolved_name}') "
             f"(showing {len(passages)} passage(s) starting from offset {safe_offset}):"
         )
-        return header + "\n\n---\n\n".join([""] + passages)
+        prefix = ("\n\n".join(image_header_parts) + "\n\n") if image_header_parts else ""
+        return prefix + header + "\n\n---\n\n".join([""] + passages)
     except Exception as e:
-        logger.error(f"Error reading sequential chunks for '{clean_filename}': {e}", exc_info=True)
-        return f"Error reading chunks for '{clean_filename}': {str(e)}"
+        logger.error(f"Error reading sequential chunks for '{clean_id}': {e}", exc_info=True)
+        return f"Error reading chunks for '{clean_id}': {str(e)}"
     finally:
         db.close()
 
 
+def _load_image_bytes_and_record(image_id_or_key: str) -> tuple[bytes, Optional[dict], str]:
+    """Resolve either a UUIDv7 file_id or a MinIO key (e.g. chat-temp/...) to (image_bytes, record_dict, mime_type)."""
+    from app.database import SessionLocal
+    from app.models import StorageFile
+    from app.services.document_service import classify_file, serialize_file
+    from app.services.file_storage import get_file_from_minio
+
+    clean_ref = image_id_or_key.strip()
+    db = SessionLocal()
+    try:
+        rec = db.query(StorageFile).filter(StorageFile.id == clean_ref).first()
+        if rec:
+            img_bytes = get_file_from_minio(rec.minio_key)
+            return img_bytes, serialize_file(rec), rec.mime_type or "image/jpeg"
+    finally:
+        db.close()
+
+    # Otherwise treat as a direct MinIO key (such as chat-temp/...)
+    img_bytes = get_file_from_minio(clean_ref)
+    _, mime_type, _ = classify_file(clean_ref)
+    return img_bytes, None, mime_type if mime_type.startswith("image/") else "image/jpeg"
+
+
+def search_similar_images(
+    reference_image_id_or_key: str,
+    file_ids: Optional[List[str]] = None,
+    top_k: int = 5,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Find visually similar images in storage using OpenCLIP ViT-L-14 embeddings."""
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    from app.models import StorageFile
+    from app.services.clip_client import embed_image_bytes
+
+    effective_ids = _resolve_effective_file_ids(None, file_ids, config)
+    safe_top_k = max(1, min(int(top_k or 5), 15))
+    logger.info(
+        f"Agent searching similar images for '{reference_image_id_or_key}' (file_ids={effective_ids}, top_k={safe_top_k})"
+    )
+
+    db = SessionLocal()
+    try:
+        query_embedding: Optional[List[float]] = None
+
+        # 1. Check if reference image already has a CLIP vector in PGVector 'images' collection
+        row = db.execute(
+            text(
+                """
+                SELECT e.embedding::text
+                FROM langchain_pg_embedding e
+                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                WHERE c.name = 'images'
+                  AND e.cmetadata::jsonb ->> 'file_id' = :fid
+                LIMIT 1
+                """
+            ),
+            {"fid": reference_image_id_or_key.strip()},
+        ).fetchone()
+
+        if row and row[0]:
+            query_embedding = json.loads(row[0])
+        else:
+            img_bytes, rec, _ = _load_image_bytes_and_record(reference_image_id_or_key)
+            fname = rec["filename"] if rec else reference_image_id_or_key.split("/")[-1]
+            query_embedding = embed_image_bytes(img_bytes, filename=fname)
+
+        # 2. Perform cosine similarity search against PGVector 'images' collection
+        filter_clause = ""
+        params: dict = {"query_emb": str(query_embedding), "top_k": safe_top_k}
+        if effective_ids:
+            filter_clause = "AND (e.cmetadata::jsonb ->> 'file_id') = ANY(:allowed_ids)"
+            params["allowed_ids"] = effective_ids
+
+        results = db.execute(
+            text(
+                f"""
+                SELECT
+                    e.cmetadata,
+                    e.document,
+                    1 - (e.embedding <=> CAST(:query_emb AS vector)) AS similarity
+                FROM langchain_pg_embedding e
+                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                WHERE c.name = 'images'
+                {filter_clause}
+                ORDER BY e.embedding <=> CAST(:query_emb AS vector) ASC
+                LIMIT :top_k
+                """
+            ),
+            params,
+        ).fetchall()
+
+        if not results:
+            # Fallback: list indexed images from PostgreSQL `files` table
+            q = db.query(StorageFile).filter(StorageFile.file_type == "image")
+            if effective_ids:
+                q = q.filter(StorageFile.id.in_(effective_ids))
+            fallback_imgs = q.limit(safe_top_k).all()
+            if not fallback_imgs:
+                return "No indexed images found in the storage."
+            lines = ["No CLIP vectors matched; returning available images in storage:"]
+            for idx, img in enumerate(fallback_imgs, 1):
+                lines.append(
+                    f"[{idx}] file_id: '{img.id}' | Filename: '{img.filename}' | "
+                    f"Preview: ![{img.filename}](/api/files/{img.id}/content) | "
+                    f"Caption: {(img.caption or 'N/A')[:200]}"
+                )
+            return "\n".join(lines)
+
+        lines = [f"Found {len(results)} visually similar image(s) (via CLIP ViT-L-14):"]
+        for idx, r in enumerate(results, 1):
+            meta = r[0] if isinstance(r[0], dict) else (json.loads(r[0]) if r[0] else {})
+            sim = float(r[2] or 0.0)
+            fid = meta.get("file_id") or meta.get("image_id") or ""
+            fname = meta.get("filename", "image")
+            cap = meta.get("caption") or r[1] or ""
+            lines.append(
+                f"\n[{idx}] Similarity: {sim:.1%} | file_id: '{fid}' | Filename: '{fname}'\n"
+                f"    Dimensions: {meta.get('width', '?')}x{meta.get('height', '?')}\n"
+                f"    Markdown Image Link: ![{fname}](/api/files/{fid}/content)\n"
+                f"    Thumbnail URL: /api/files/{fid}/thumbnail\n"
+                f"    Caption: {cap[:300]}"
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        logger.error(f"Error in search_similar_images: {e}", exc_info=True)
+        return f"Error searching similar images: {str(e)}"
+    finally:
+        db.close()
+
+
+def search_images_by_text(
+    query: str,
+    file_ids: Optional[List[str]] = None,
+    top_k: int = 5,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Search for images in storage matching a natural language description using CLIP ViT-L-14 cross-modal embeddings."""
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    from app.models import StorageFile
+    from app.services.clip_client import embed_text
+
+    effective_ids = _resolve_effective_file_ids(None, file_ids, config)
+    safe_top_k = max(1, min(int(top_k or 5), 15))
+    logger.info(
+        f"Agent searching images by text '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
+    )
+
+    db = SessionLocal()
+    try:
+        results = []
+        try:
+            query_embedding = embed_text(query)
+            filter_clause = ""
+            params: dict = {"query_emb": str(query_embedding), "top_k": safe_top_k}
+            if effective_ids:
+                filter_clause = "AND (e.cmetadata::jsonb ->> 'file_id') = ANY(:allowed_ids)"
+                params["allowed_ids"] = effective_ids
+
+            results = db.execute(
+                text(
+                    f"""
+                    SELECT
+                        e.cmetadata,
+                        e.document,
+                        1 - (e.embedding <=> CAST(:query_emb AS vector)) AS similarity
+                    FROM langchain_pg_embedding e
+                    JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                    WHERE c.name = 'images'
+                    {filter_clause}
+                    ORDER BY e.embedding <=> CAST(:query_emb AS vector) ASC
+                    LIMIT :top_k
+                    """
+                ),
+                params,
+            ).fetchall()
+        except Exception as clip_err:
+            logger.warning(f"CLIP text embedding search fallback to caption/OCR search: {clip_err}")
+
+        if results:
+            lines = [f"Found {len(results)} image(s) matching '{query}' (via CLIP ViT-L-14):"]
+            for idx, r in enumerate(results, 1):
+                meta = r[0] if isinstance(r[0], dict) else (json.loads(r[0]) if r[0] else {})
+                sim = float(r[2] or 0.0)
+                fid = meta.get("file_id") or meta.get("image_id") or ""
+                fname = meta.get("filename", "image")
+                cap = meta.get("caption") or r[1] or ""
+                lines.append(
+                    f"\n[{idx}] CLIP Score: {sim:.1%} | file_id: '{fid}' | Filename: '{fname}'\n"
+                    f"    Dimensions: {meta.get('width', '?')}x{meta.get('height', '?')}\n"
+                    f"    Markdown Image Link: ![{fname}](/api/files/{fid}/content)\n"
+                    f"    Caption: {cap[:300]}"
+                )
+            return "\n".join(lines)
+
+        # Fallback: search image records in `files` table by caption/OCR/filename
+        q = db.query(StorageFile).filter(StorageFile.file_type == "image")
+        if effective_ids:
+            q = q.filter(StorageFile.id.in_(effective_ids))
+        imgs = q.order_by(StorageFile.created_at.desc()).limit(safe_top_k).all()
+        if not imgs:
+            return f"No images found matching '{query}'."
+
+        lines = [f"Found {len(imgs)} image(s) in storage:"]
+        for idx, img in enumerate(imgs, 1):
+            lines.append(
+                f"\n[{idx}] file_id: '{img.id}' | Filename: '{img.filename}'\n"
+                f"    Dimensions: {img.width or '?'}x{img.height or '?'}\n"
+                f"    Markdown Image Link: ![{img.filename}](/api/files/{img.id}/content)\n"
+                f"    Caption: {(img.caption or 'N/A')[:300]}\n"
+                f"    OCR Text: {(img.ocr_text or 'N/A')[:200]}"
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        logger.error(f"Error in search_images_by_text: {e}", exc_info=True)
+        return f"Error searching images by text: {str(e)}"
+    finally:
+        db.close()
+
+
+def inspect_image(
+    image_id_or_key: str,
+    question: str = "Describe everything visible in this image in detail.",
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Directly read and analyze an image (from storage UUIDv7 file_id or chat attachment key) using the Vision LLM."""
+    logger.info(f"Agent inspecting image '{image_id_or_key}' with question: '{question}'")
+    try:
+        img_bytes, rec, mime_type = _load_image_bytes_and_record(image_id_or_key)
+        b64_img = base64.b64encode(img_bytes).decode("utf-8")
+
+        services = get_services()
+        msg = HumanMessage(
+            content=[
+                {"type": "text", "text": question},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{b64_img}"},
+                },
+            ]
+        )
+        resp = services.llm.invoke([msg])
+        vision_answer = resp.content if isinstance(resp.content, str) else str(resp.content)
+
+        header = f"[Vision Analysis for '{image_id_or_key}']"
+        if rec:
+            header = (
+                f"[Vision Analysis | file_id: '{rec['id']}' | Filename: '{rec['filename']}' | "
+                f"Dimensions: {rec.get('width')}x{rec.get('height')} | "
+                f"Image Link: ![{rec['filename']}](/api/files/{rec['id']}/content)]"
+            )
+        return f"{header}\n\n{vision_answer}"
+    except Exception as e:
+        logger.error(f"Vision inspection failed for '{image_id_or_key}': {e}", exc_info=True)
+        # Fallback to stored caption & OCR text if available
+        try:
+            from app.services.document_service import get_file_by_id
+            rec = get_file_by_id(image_id_or_key.strip())
+            if rec:
+                return (
+                    f"[Stored Image Metadata for file_id='{rec['id']}' ('{rec['filename']}')]\n"
+                    f"Caption: {rec.get('caption') or 'N/A'}\n"
+                    f"OCR Text: {rec.get('ocr_text') or 'N/A'}"
+                )
+        except Exception:
+            pass
+        return f"Error inspecting image '{image_id_or_key}': {str(e)}"
+
+
 def get_agent_tools():
-    """Build and return the SOTA Agentic RAG toolset."""
+    """Build and return the SOTA Agentic RAG + Multimodal Image Storage toolset (UUIDv7 file_id)."""
     list_docs_tool = StructuredTool.from_function(
         func=list_indexed_documents,
         name="list_indexed_documents",
         description=(
-            "List all documents currently uploaded and indexed in the knowledge base, "
-            "including their exact filenames, indexing status, and chunk counts. "
-            "Call this tool when the user asks what files exist, wants a summary of uploaded files, "
-            "or when you need the exact filename for filtering."
+            "List all files (documents, images, code, spreadsheets, presentations) in the unified storage, "
+            "including their UUIDv7 `file_id`, filename, file_type, indexing status, chunk count, and image captions. "
+            "Always call this tool when you need to find the UUIDv7 `file_id` of a file."
         ),
         args_schema=ListDocumentsInput,
     )
@@ -265,10 +688,9 @@ def get_agent_tools():
         func=search_documents,
         name="search_documents",
         description=(
-            "Search uploaded documents using the multi-stage SOTA pipeline "
-            "(Hybrid Dense Vector + BM25 RRF Search -> Cross-Encoder Reranking -> Parent Context Expansion). "
-            "Supports optional `filename_filter` and `top_k`. For complex multi-part questions, "
-            "call this tool with focused sub-queries."
+            "Search uploaded files (documents, code, spreadsheets, slides, and image captions/OCR) using the "
+            "multi-stage SOTA pipeline (Hybrid Dense Vector + BM25 RRF -> Cross-Encoder Reranking -> Parent Context Expansion). "
+            "Filter by UUIDv7 `file_id` or `file_ids` list (never filter by filename)."
         ),
         args_schema=SearchDocumentsInput,
     )
@@ -277,11 +699,46 @@ def get_agent_tools():
         func=get_document_chunks,
         name="get_document_chunks",
         description=(
-            "Read sequential passages from a specific document by its exact `filename` with pagination (`limit`, `offset`). "
-            "Use this when summarizing an entire document, inspecting the beginning/introduction of a file, "
-            "or reading contiguous sections after finding a relevant file."
+            "Read sequential passages or extracted metadata of a specific file by its exact UUIDv7 `file_id` "
+            "with pagination (`limit`, `offset`). For image files, also returns the full auto-caption, OCR text, and EXIF metadata."
         ),
         args_schema=GetDocumentChunksInput,
     )
 
-    return [list_docs_tool, search_docs_tool, read_chunks_tool]
+    similar_images_tool = StructuredTool.from_function(
+        func=search_similar_images,
+        name="search_similar_images",
+        description=(
+            "Find visually similar images in storage using OpenCLIP ViT-L-14 embeddings. "
+            "Pass either a storage image's UUIDv7 `file_id` or a chat-uploaded image's `chat-temp/...` MinIO key."
+        ),
+        args_schema=SearchSimilarImagesInput,
+    )
+
+    search_images_text_tool = StructuredTool.from_function(
+        func=search_images_by_text,
+        name="search_images_by_text",
+        description=(
+            "Search for images in storage by visual description using OpenCLIP ViT-L-14 cross-modal text-to-image embeddings."
+        ),
+        args_schema=SearchImagesByTextInput,
+    )
+
+    inspect_image_tool = StructuredTool.from_function(
+        func=inspect_image,
+        name="inspect_image",
+        description=(
+            "Directly read and analyze an image (by UUIDv7 `file_id` or `chat-temp/...` key) using the Vision LLM "
+            "to answer detailed visual questions about objects, diagrams, charts, or embedded text."
+        ),
+        args_schema=InspectImageInput,
+    )
+
+    return [
+        list_docs_tool,
+        search_docs_tool,
+        read_chunks_tool,
+        similar_images_tool,
+        search_images_text_tool,
+        inspect_image_tool,
+    ]

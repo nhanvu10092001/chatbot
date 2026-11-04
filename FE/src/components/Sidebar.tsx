@@ -6,9 +6,10 @@
 import React, { useState } from 'react';
 import {
   Plus, MessageSquare, Trash2, Edit3, Settings, Check, X,
-  Bot, ChevronRight, Upload
+  Bot, ChevronRight, Upload, HardDrive, CheckSquare, Square, Eye
 } from 'lucide-react';
-import { ChatSession } from '../types';
+import { ChatSession, StorageFileItem } from '../types';
+import { ALLOWED_UPLOAD_ACCEPT, getFileTypeIcon } from './FileStorageModal';
 
 interface SidebarProps {
   sessions: ChatSession[];
@@ -20,11 +21,15 @@ interface SidebarProps {
   onOpenSettings: () => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
-  documents: any[];
+  documents: StorageFileItem[];
   isUploading: boolean;
-  onUploadFile: (file: File) => void;
-  onDeleteDocument: (id: number) => void;
+  onUploadFile: (files: FileList | File[]) => void;
+  onDeleteDocument: (id: string) => void;
   onRefreshDocuments: () => void;
+  onOpenStorageModal: (inspectFileId?: string) => void;
+  selectedFileIds: string[];
+  onToggleSelectFile: (id: string) => void;
+  apiBase: string;
 }
 
 export default function Sidebar({
@@ -42,14 +47,19 @@ export default function Sidebar({
   onUploadFile,
   onDeleteDocument,
   onRefreshDocuments,
+  onOpenStorageModal,
+  selectedFileIds,
+  onToggleSelectFile,
+  apiBase,
 }: SidebarProps) {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const [confirmDeletingDoc, setConfirmDeletingDoc] = useState<any | null>(null);
+  const [confirmDeletingDoc, setConfirmDeletingDoc] = useState<StorageFileItem | null>(null);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      onUploadFile(e.target.files[0]);
+      onUploadFile(e.target.files);
+      e.target.value = '';
     }
   };
 
@@ -98,7 +108,7 @@ export default function Sidebar({
             </div>
             <div>
               <h1 className="text-sm font-bold text-slate-800 tracking-tight">RAG Assistant</h1>
-              <p className="text-[10px] text-slate-400 font-medium">Knowledge Assistant</p>
+              <p className="text-[10px] text-slate-400 font-medium">Multimodal Storage &amp; RAG</p>
             </div>
           </div>
           <button
@@ -225,79 +235,168 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* Document Manager */}
-        <div className="border-t border-slate-200 bg-white p-4 space-y-3 shrink-0">
+        {/* File Storage Manager */}
+        <div className="border-t border-slate-200 bg-white p-4 space-y-2.5 shrink-0">
           <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 tracking-wider font-mono">
-            <span>RAG DOCUMENTS</span>
+            <span className="flex items-center gap-1.5">
+              <span>FILE STORAGE ({documents.length})</span>
+              {selectedFileIds.length > 0 && (
+                <span className="px-1.5 py-0.2 bg-indigo-100 text-indigo-700 rounded-full text-[9px]">
+                  {selectedFileIds.length} active
+                </span>
+              )}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onOpenStorageModal()}
+                className="text-indigo-600 hover:text-indigo-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0 flex items-center gap-1"
+                title="Open full File Storage Manager"
+              >
+                <HardDrive className="w-3 h-3" />
+                Manage
+              </button>
+              <button
+                onClick={onRefreshDocuments}
+                className="text-slate-500 hover:text-slate-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {/* Open Storage Modal + Quick Upload */}
+          <div className="grid grid-cols-2 gap-1.5">
             <button
-              onClick={onRefreshDocuments}
-              className="text-indigo-600 hover:text-indigo-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0"
+              type="button"
+              onClick={() => onOpenStorageModal()}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-[11px] font-semibold cursor-pointer transition"
+              id="open-storage-modal-btn"
             >
-              Refresh
+              <HardDrive className="w-3.5 h-3.5 text-indigo-600" />
+              Storage UI
             </button>
+
+            <div className="relative">
+              <input
+                type="file"
+                multiple
+                accept={ALLOWED_UPLOAD_ACCEPT}
+                onChange={handleFileUpload}
+                className="hidden"
+                id="rag-file-upload"
+                disabled={isUploading}
+              />
+              <label
+                htmlFor="rag-file-upload"
+                className={`w-full flex items-center justify-center gap-1.5 px-2.5 py-2 border border-dashed rounded-xl text-[11px] font-semibold cursor-pointer transition-all ${
+                  isUploading
+                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'border-indigo-200 hover:border-indigo-400 bg-indigo-50/30 hover:bg-indigo-50/60 text-indigo-600'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {isUploading ? 'Uploading...' : 'Upload Files'}
+              </label>
+            </div>
           </div>
 
-          {/* File Upload */}
-          <div className="relative">
-            <input
-              type="file"
-              accept=".txt,.md,.pdf"
-              onChange={handleFileUpload}
-              className="hidden"
-              id="rag-file-upload"
-              disabled={isUploading}
-            />
-            <label
-              htmlFor="rag-file-upload"
-              className={`w-full flex items-center justify-center gap-2 px-3 py-2 border border-dashed rounded-xl text-xs font-medium cursor-pointer transition-all ${
-                isUploading
-                  ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                  : 'border-indigo-200 hover:border-indigo-400 bg-indigo-50/20 hover:bg-indigo-50/40 text-indigo-600'
-              }`}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {isUploading ? 'Uploading...' : 'Upload document (.pdf, .txt, .md)'}
-            </label>
-          </div>
-
-          {/* Document List */}
-          <div className="max-h-[140px] overflow-y-auto space-y-1.5 pr-1">
+          {/* File List */}
+          <div className="max-h-[165px] overflow-y-auto space-y-1.5 pr-1">
             {documents.length === 0 ? (
-              <p className="text-[10px] text-slate-400 text-center py-2 font-medium">No documents uploaded</p>
+              <p className="text-[10px] text-slate-400 text-center py-2 font-medium">
+                No files uploaded yet (docs, images, code, sheets)
+              </p>
             ) : (
-              documents.map((doc) => (
-                <div key={doc.id} className="flex flex-col p-2 bg-slate-50 border border-slate-100 rounded-lg text-[10px] space-y-0.5 shadow-sm">
-                  <div className="flex items-center justify-between font-medium">
-                    <span className="truncate max-w-[110px] text-slate-700 font-semibold" title={doc.filename}>{doc.filename}</span>
-                    <div className="flex items-center gap-1">
-                      <span className={`px-1.5 py-0.5 rounded text-[8px] font-semibold tracking-wider font-mono ${
-                        doc.status === 'indexed' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' :
-                        doc.status === 'processing' ? 'bg-indigo-50 text-indigo-600 border border-indigo-100 animate-pulse' :
-                        doc.status === 'failed' ? 'bg-rose-50 text-rose-600 border border-rose-100' :
-                        'bg-slate-100 text-slate-600 border border-slate-200'
-                      }`}>
-                        {doc.status.toUpperCase()}
+              documents.map((doc) => {
+                const isSelected = selectedFileIds.includes(doc.id);
+                const isImage = doc.file_type === 'image';
+                const thumbSrc = doc.thumbnail_url
+                  ? `${apiBase}${doc.thumbnail_url}`
+                  : isImage && doc.content_url
+                    ? `${apiBase}${doc.content_url}`
+                    : null;
+
+                return (
+                  <div
+                    key={doc.id}
+                    onClick={() => onOpenStorageModal(doc.id)}
+                    className={`flex flex-col p-2 rounded-lg text-[10px] space-y-1 shadow-2xs transition cursor-pointer border ${
+                      isSelected
+                        ? 'bg-indigo-50/50 border-indigo-200'
+                        : 'bg-slate-50 hover:bg-slate-100/70 border-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-medium gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSelectFile(doc.id);
+                          }}
+                          className="text-slate-400 hover:text-indigo-600 p-0 bg-transparent border-0 cursor-pointer shrink-0"
+                          title={isSelected ? 'Deselect from chat scope' : 'Select file (UUIDv7) for chat scope'}
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
+                          ) : (
+                            <Square className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+
+                        {isImage && thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={doc.filename}
+                            className="w-5 h-5 rounded object-cover shrink-0 border border-slate-200"
+                          />
+                        ) : (
+                          <span className="shrink-0">{getFileTypeIcon(doc.file_type, 'w-3.5 h-3.5')}</span>
+                        )}
+
+                        <span className="truncate text-slate-700 font-semibold" title={doc.filename}>
+                          {doc.filename}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[8px] font-semibold tracking-wider font-mono ${
+                            doc.status === 'indexed'
+                              ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                              : doc.status === 'processing'
+                                ? 'bg-indigo-50 text-indigo-600 border border-indigo-100 animate-pulse'
+                                : doc.status === 'failed'
+                                  ? 'bg-rose-50 text-rose-600 border border-rose-100'
+                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {doc.status.toUpperCase()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeletingDoc(doc);
+                          }}
+                          className="text-slate-400 hover:text-rose-600 p-0.5 rounded hover:bg-slate-200/50 transition cursor-pointer flex items-center justify-center border-0 bg-transparent"
+                          title="Delete file"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono pl-5">
+                      <span title={`UUIDv7: ${doc.id}`}>ID: {String(doc.id).slice(0, 8)}…</span>
+                      <span className="flex items-center gap-1.5">
+                        {doc.chunk_count > 0 && <span>Chunks: {doc.chunk_count}</span>}
+                        <Eye className="w-2.5 h-2.5 text-slate-400" />
                       </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeletingDoc(doc);
-                        }}
-                        className="text-slate-400 hover:text-rose-600 p-0.5 rounded hover:bg-slate-200/50 transition cursor-pointer flex items-center justify-center border-0 bg-transparent"
-                        title="Delete document"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
                     </div>
                   </div>
-                  {doc.entity_count > 0 && (
-                    <div className="flex items-center justify-end text-[9px] text-slate-400 font-mono gap-1 pt-0.5">
-                      <span>Chunks: {doc.entity_count}</span>
-                    </div>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -318,12 +417,12 @@ export default function Sidebar({
         </div>
       </aside>
 
-      {/* Modal: Delete Document */}
+      {/* Modal: Delete File */}
       {confirmDeletingDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-sm transition-opacity duration-200">
           <div className="relative w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden flex flex-col p-6 animate-in fade-in zoom-in-95 duration-200 text-slate-800 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-rose-600 tracking-wider uppercase font-mono">Delete Document</h3>
+              <h3 className="text-sm font-bold text-rose-600 tracking-wider uppercase font-mono">Delete File</h3>
               <button
                 type="button"
                 onClick={() => setConfirmDeletingDoc(null)}
@@ -333,7 +432,7 @@ export default function Sidebar({
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed font-medium">
-              Are you sure you want to delete document <strong>"{confirmDeletingDoc.filename}"</strong>? This action will remove the document from the database and all associated vector chunks.
+              Are you sure you want to delete <strong>"{confirmDeletingDoc.filename}"</strong> (UUIDv7: <code className="text-[10px] bg-slate-100 px-1 py-0.5 rounded">{String(confirmDeletingDoc.id).slice(0, 13)}…</code>)? This action will remove the file from MinIO and delete all associated text/CLIP vectors.
             </p>
             <div className="flex justify-end gap-2 text-xs pt-1">
               <button

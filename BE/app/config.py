@@ -177,6 +177,24 @@ class Settings:
             or 100
         )
 
+        # CLIP & Image Service Config
+        image_dict = config_dict.get("image_service", {})
+        self.clip_service_url = (
+            os.getenv("CLIP_SERVICE_URL")
+            or image_dict.get("clip_service_url")
+            or "http://localhost:8084"
+        )
+        self.image_auto_caption = _parse_bool(
+            os.getenv("IMAGE_AUTO_CAPTION")
+            if os.getenv("IMAGE_AUTO_CAPTION") is not None
+            else image_dict.get("auto_caption", True)
+        )
+        self.image_auto_ocr = _parse_bool(
+            os.getenv("IMAGE_AUTO_OCR")
+            if os.getenv("IMAGE_AUTO_OCR") is not None
+            else image_dict.get("auto_ocr", True)
+        )
+
         # Langfuse Observability Config
         lf_dict = config_dict.get("langfuse", {})
         lf_env_enabled = os.getenv("LANGFUSE_ENABLED")

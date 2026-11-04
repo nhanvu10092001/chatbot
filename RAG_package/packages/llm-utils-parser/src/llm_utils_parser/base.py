@@ -18,7 +18,7 @@ FILE_TYPE_MAP: Dict[str, List[str]] = {
         ".xml", ".yaml", ".yml", ".css", ".ini", ".cfg", ".toml",
     ],
     "pdf": [".pdf"],
-    "image": [".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp"],
+    "image": [".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"],
     "html": [".html", ".htm"],
     "docx": [".docx", ".doc"],
     "pptx": [".pptx", ".ppt"],

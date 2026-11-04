@@ -241,3 +241,15 @@ webhook:
   secret: "change-me-in-production"
   timeout: 10
 
+# -----------------------------------------------------------------------------
+# Unified File & Multimodal Image Service Configuration (OpenCLIP ViT-L-14)
+# -----------------------------------------------------------------------------
+image_service:
+  enabled: true
+  clip_service_url: "http://clip-service:8084"
+  model_name: "ViT-L-14"
+  max_file_size_mb: 50
+  thumbnail_size: [300, 300]
+  auto_caption: true
+  auto_ocr: true
+

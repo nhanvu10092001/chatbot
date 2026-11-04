@@ -7,46 +7,60 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Send, Bot, User, Loader2, Sparkles,
   Menu, Terminal, HelpCircle, FileText, ArrowDown,
-  Check, CheckCheck, Clock, Square, Bookmark
+  Check, CheckCheck, Clock, Square, Bookmark,
+  FolderOpen, ChevronDown, ImagePlus, X, Search,
+  CheckSquare, Square as SquareIcon, HardDrive, Eye
 } from 'lucide-react';
-import { ChatSession, Message, Citation } from '../types';
+import { ChatSession, Message, Citation, StorageFileItem, ChatAttachment } from '../types';
 import MarkdownRenderer from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallGroup';
 import ThinkingPanel from './ThinkingPanel';
 import CitationInspectorModal from './CitationInspectorModal';
+import { getFileTypeIcon } from './FileStorageModal';
 
 interface ChatAreaProps {
   session: ChatSession | null;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (
+    text: string,
+    attachments?: ChatAttachment[],
+    selectedFileIds?: string[]
+  ) => void;
   isStreaming: boolean;
   onToggleMobile: () => void;
   onStopGeneration?: () => void;
+  files: StorageFileItem[];
+  selectedFileIds: string[];
+  onToggleSelectFile: (id: string) => void;
+  onSetSelectedFileIds: (ids: string[]) => void;
+  onUploadChatImage: (file: File) => Promise<ChatAttachment | null>;
+  onOpenStorageModal: (inspectFileId?: string) => void;
+  apiBase: string;
 }
 
 const STARTER_PROMPTS = [
   {
-    icon: <Terminal className="w-4 h-4 text-indigo-500" />,
-    label: "Write Code",
-    detail: "Create a JavaScript string reversal function with detailed error handling and optimization.",
-    prompt: "Write a JavaScript function to reverse a string with handling for invalid input, along with detailed explanation."
+    icon: <HardDrive className="w-4 h-4 text-indigo-500" />,
+    label: "Explore Storage",
+    detail: "List all indexed files, images, and code in my storage with their UUIDv7 IDs.",
+    prompt: "List all indexed files in my storage along with their UUIDv7 file IDs, types, and summaries."
   },
   {
-    icon: <HelpCircle className="w-4 h-4 text-sky-500" />,
-    label: "Explain Concept",
-    detail: "Explain how WebSockets work compared to REST APIs.",
-    prompt: "Please explain how WebSockets work compared to traditional REST APIs, and when a business should prioritize each."
+    icon: <ImagePlus className="w-4 h-4 text-pink-500" />,
+    label: "Find Images by Description",
+    detail: "Search stored images using CLIP semantic text-to-image search.",
+    prompt: "Search my image storage for diagrams, charts, or screenshots and describe what you find."
   },
   {
     icon: <FileText className="w-4 h-4 text-amber-500" />,
-    label: "Draft Document",
-    detail: "Write an email to a business partner explaining a server outage and compensation policy.",
-    prompt: "Write a professional email to a business partner explaining this morning's cloud server outage and proposing a service fee refund policy."
+    label: "Summarize Selected Files",
+    detail: "Analyze and synthesize key takeaways from the files selected in the dropdown.",
+    prompt: "Please summarize the key points and extracted information from my selected storage files."
   },
   {
     icon: <Sparkles className="w-4 h-4 text-violet-500" />,
-    label: "System Design",
-    detail: "Propose a database schema for an e-commerce system.",
-    prompt: "Outline a standard SQL database schema for a basic e-commerce system (including Users, Products, Orders, OrderItems)."
+    label: "Cross-File Analysis",
+    detail: "Compare information across documents, spreadsheets, code, and images.",
+    prompt: "Compare the contents across my uploaded files and highlight any connections or discrepancies."
   }
 ];
 
@@ -56,13 +70,52 @@ export default function ChatArea({
   isStreaming,
   onToggleMobile,
   onStopGeneration,
+  files,
+  selectedFileIds,
+  onToggleSelectFile,
+  onSetSelectedFileIds,
+  onUploadChatImage,
+  onOpenStorageModal,
+  apiBase,
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
   const [isCitationModalOpen, setIsCitationModalOpen] = useState(false);
+
+  // File selector dropdown state
+  const [isFileDropdownOpen, setIsFileDropdownOpen] = useState(false);
+  const [fileSearchQuery, setFileSearchQuery] = useState('');
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Chat image attachments state
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const chatImageInputRef = useRef<HTMLInputElement>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const indexedFiles = files.filter((f) => f.status === 'indexed');
+  const filteredDropdownFiles = files.filter((f) => {
+    if (!fileSearchQuery.trim()) return true;
+    const q = fileSearchQuery.toLowerCase();
+    return (
+      f.filename.toLowerCase().includes(q) ||
+      f.id.toLowerCase().includes(q) ||
+      f.file_type.toLowerCase().includes(q)
+    );
+  });
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsFileDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleCitationClick = (citation: Citation) => {
     setSelectedCitation(citation);
@@ -85,10 +138,63 @@ export default function ChatArea({
     setShowScrollBtn(!isNearBottom);
   };
 
+  const handleAttachImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    const file = e.target.files[0];
+    e.target.value = '';
+    setIsUploadingAttachment(true);
+    try {
+      const uploaded = await onUploadChatImage(file);
+      if (uploaded) {
+        setAttachments((prev) => [...prev, uploaded]);
+      }
+    } finally {
+      setIsUploadingAttachment(false);
+    }
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) {
+          setIsUploadingAttachment(true);
+          try {
+            const uploaded = await onUploadChatImage(file);
+            if (uploaded) {
+              setAttachments((prev) => [...prev, uploaded]);
+            }
+          } finally {
+            setIsUploadingAttachment(false);
+          }
+        }
+        break;
+      }
+    }
+  };
+
+  const removeAttachment = (idx: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleSend = () => {
-    if (!input.trim() || isStreaming) return;
-    onSendMessage(input.trim());
+    if ((!input.trim() && attachments.length === 0) || isStreaming) return;
+    const textToSend =
+      input.trim() ||
+      (attachments.length > 0
+        ? 'Please inspect this uploaded image and search for visually similar images in storage.'
+        : '');
+    onSendMessage(
+      textToSend,
+      attachments.length > 0 ? attachments : undefined,
+      selectedFileIds.length > 0 ? selectedFileIds : undefined
+    );
     setInput('');
+    setAttachments([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -97,6 +203,8 @@ export default function ChatArea({
       handleSend();
     }
   };
+
+  const getFileById = (id: string) => files.find((f) => f.id === id);
 
   return (
     <section className="flex-1 flex flex-col bg-white text-slate-900 h-full relative overflow-hidden" id="chat-area">
@@ -119,21 +227,38 @@ export default function ChatArea({
                 </div>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span className="text-[10px] text-slate-400 font-medium">Ready</span>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {selectedFileIds.length > 0
+                      ? `Scoped to ${selectedFileIds.length} UUIDv7 file(s)`
+                      : `Ready • ${indexedFiles.length} indexed file(s) in storage`}
+                  </span>
                 </div>
               </>
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800">RAG Assistant</h2>
+                  <h2 className="text-sm font-semibold text-slate-800">RAG &amp; Multimodal Storage Assistant</h2>
                 </div>
-                <p className="text-[10px] text-slate-400 font-medium">Select or create a conversation to start</p>
+                <p className="text-[10px] text-slate-400 font-medium">Select files from storage or start a conversation</p>
               </>
             )}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenStorageModal()}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-xs font-semibold transition cursor-pointer"
+            title="Open Unified File Storage Manager"
+          >
+            <HardDrive className="w-3.5 h-3.5 text-indigo-600" />
+            <span className="hidden sm:inline">File Storage</span>
+            <span className="px-1.5 py-0.2 bg-white text-slate-600 rounded-md text-[10px] font-mono border border-slate-200">
+              {files.length}
+            </span>
+          </button>
+
           {isStreaming && (
             <div className="flex items-center gap-1.5 px-3 py-1 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-full text-[10px] font-semibold">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -156,9 +281,13 @@ export default function ChatArea({
               <div className="p-4 bg-gradient-to-br from-indigo-50 to-indigo-100/60 border border-indigo-100 rounded-2xl shadow-sm">
                 <Bot className="w-10 h-10 text-indigo-600" />
               </div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-800 mt-2">Hello! How can I help you today?</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-800 mt-2">
+                Unified File Storage &amp; Multimodal RAG
+              </h1>
               <p className="text-slate-500 text-sm max-w-md leading-relaxed">
-                Vector &amp; Hybrid RAG Knowledge Retrieval System powered by PostgreSQL pgvector and LangGraph is ready to assist you.
+                Upload documents, images, code, spreadsheets, or slides. Select specific files by{' '}
+                <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded font-mono text-indigo-600">UUIDv7</code>{' '}
+                in the dropdown below or attach an image to find visually similar images with CLIP ViT-L-14.
               </p>
             </div>
 
@@ -170,7 +299,11 @@ export default function ChatArea({
                     key={idx}
                     onClick={() => {
                       if (!session) {
-                        onSendMessage(starter.prompt);
+                        onSendMessage(
+                          starter.prompt,
+                          undefined,
+                          selectedFileIds.length > 0 ? selectedFileIds : undefined
+                        );
                       } else {
                         setInput(starter.prompt);
                       }
@@ -241,6 +374,45 @@ export default function ChatArea({
                       )}
                     </div>
 
+                    {/* User message attachments & scoped file pills */}
+                    {isUser && ((message.attachments && message.attachments.length > 0) || (message.selectedFileIds && message.selectedFileIds.length > 0)) && (
+                      <div className="flex flex-wrap gap-1.5 justify-end mb-1">
+                        {message.attachments?.map((att, idx) => (
+                          <div
+                            key={idx}
+                            className="relative rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs p-1 flex items-center gap-2"
+                          >
+                            <img
+                              src={att.preview_url.startsWith('http') ? att.preview_url : `${apiBase}${att.preview_url}`}
+                              alt={att.filename}
+                              className="w-14 h-14 object-cover rounded-lg"
+                            />
+                            <div className="pr-2 text-[10px] text-slate-600 max-w-[120px]">
+                              <div className="font-semibold truncate">{att.filename}</div>
+                              <div className="text-slate-400 font-mono">Chat Image</div>
+                            </div>
+                          </div>
+                        ))}
+                        {message.selectedFileIds?.map((fid) => {
+                          const fObj = getFileById(fid);
+                          return (
+                            <span
+                              key={fid}
+                              onClick={() => onOpenStorageModal(fid)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer hover:bg-indigo-100"
+                              title={`UUIDv7: ${fid}`}
+                            >
+                              {getFileTypeIcon(fObj?.file_type || 'document', 'w-3 h-3')}
+                              <span className="max-w-[110px] truncate font-sans font-medium">
+                                {fObj ? fObj.filename : `${fid.slice(0, 8)}…`}
+                              </span>
+                              <span className="text-indigo-400">({fid.slice(0, 6)})</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div className={`p-4 rounded-2xl shadow-sm border ${
                       isUser
                         ? 'bg-slate-100 text-slate-800 rounded-tr-none border-slate-200/60'
@@ -266,6 +438,7 @@ export default function ChatArea({
                               content={message.content}
                               citations={message.citations}
                               onCitationClick={handleCitationClick}
+                              apiBase={apiBase}
                             />
                           )}
 
@@ -281,10 +454,15 @@ export default function ChatArea({
                                   type="button"
                                   onClick={() => handleCitationClick(c)}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200/80 hover:border-indigo-200 transition cursor-pointer"
-                                  title={`Click to inspect passage from ${c.filename}`}
+                                  title={`Click to inspect passage from ${c.filename}${c.file_id ? ` (UUIDv7: ${c.file_id})` : ''}`}
                                 >
                                   <span className="font-mono font-bold text-[10px] text-indigo-600">[{c.id}]</span>
                                   <span className="max-w-[130px] truncate">{c.filename}</span>
+                                  {c.file_id && (
+                                    <span className="text-[9px] font-mono text-slate-400">
+                                      #{c.file_id.slice(0, 6)}
+                                    </span>
+                                  )}
                                 </button>
                               ))}
                             </div>
@@ -327,7 +505,7 @@ export default function ChatArea({
       {showScrollBtn && (
         <button
           onClick={() => scrollToBottom('smooth')}
-          className="absolute bottom-24 right-6 md:right-10 p-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl shadow-md transition hover:scale-105 cursor-pointer z-10"
+          className="absolute bottom-28 right-6 md:right-10 p-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-500 hover:text-slate-800 rounded-xl shadow-md transition hover:scale-105 cursor-pointer z-10"
           title="Scroll to bottom"
           id="scroll-to-bottom-btn"
         >
@@ -337,53 +515,347 @@ export default function ChatArea({
 
       {/* Input Tray */}
       <footer className="p-4 md:p-6 bg-gradient-to-t from-white via-white/95 to-transparent border-t border-slate-200/60">
-        <div className="max-w-3xl mx-auto relative">
-          <div className="bg-slate-50 border border-slate-200 focus-within:border-indigo-500/80 focus-within:bg-white rounded-2xl shadow-sm transition-all p-2 flex items-end gap-2">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                !session
-                  ? "Select a suggestion above or enter a question to start..."
-                  : "Type a message... (Shift+Enter for new line)"
-              }
-              rows={1}
-              className="flex-1 max-h-36 min-h-[36px] bg-transparent resize-none border-0 text-slate-800 placeholder:text-slate-400 focus:outline-none focus-visible:outline-none px-3 py-2 text-sm leading-relaxed"
-              id="chat-input-textarea"
-            />
+        <div className="max-w-3xl mx-auto relative space-y-2">
+          {/* Active Scoped Files & Attached Chat Images Bar */}
+          {(selectedFileIds.length > 0 || attachments.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 px-1">
+              {/* Attached Chat Images */}
+              {attachments.map((att, idx) => (
+                <div
+                  key={`att-${idx}`}
+                  className="flex items-center gap-2 pl-1.5 pr-2 py-1 bg-pink-50/70 border border-pink-200 rounded-xl text-xs text-pink-900 shadow-2xs"
+                >
+                  <img
+                    src={att.preview_url.startsWith('http') ? att.preview_url : `${apiBase}${att.preview_url}`}
+                    alt={att.filename}
+                    className="w-8 h-8 rounded-lg object-cover border border-pink-200"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[11px] truncate max-w-[120px]">{att.filename}</div>
+                    <div className="text-[9px] text-pink-600 font-mono">Ready for Vision / CLIP Search</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(idx)}
+                    className="p-0.5 text-pink-400 hover:text-pink-700 rounded-md bg-transparent border-0 cursor-pointer"
+                    title="Remove image"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
 
-            <div className="flex items-center gap-2 pr-1 pb-1">
-              {input.length > 0 && (
-                <span className="text-[10px] text-slate-400 font-mono font-medium hidden sm:inline-block">
-                  {input.length} characters
-                </span>
+              {/* Quick action chips when an image is attached */}
+              {attachments.length > 0 && !input.trim() && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setInput('Find visually similar images in my storage and compare them with this uploaded image.')}
+                    className="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-lg text-[10px] font-semibold cursor-pointer transition"
+                  >
+                    🔍 Find Similar Images
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInput('Inspect this image in detail, extract any visible text/OCR, and explain what it shows.')}
+                    className="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-600 border border-indigo-200 rounded-lg text-[10px] font-semibold cursor-pointer transition"
+                  >
+                    👁️ Inspect Image (Vision)
+                  </button>
+                </div>
               )}
 
-              <button
-                type="button"
-                onClick={isStreaming ? onStopGeneration : handleSend}
-                disabled={!isStreaming && !input.trim()}
-                className={`p-2 font-medium rounded-xl transition cursor-pointer active:scale-[0.97] shadow-sm ${
-                  isStreaming
-                    ? 'bg-red-500 hover:bg-red-600 text-white'
-                    : 'bg-indigo-600 hover:bg-indigo-700 disabled:opacity-30 text-white'
-                }`}
-                id={isStreaming ? "stop-msg-btn" : "send-msg-btn"}
-                title={isStreaming ? "Stop generation" : "Send message"}
-              >
-                {isStreaming ? (
-                  <Square className="w-4 h-4 fill-current" />
-                ) : (
-                  <Send className="w-4 h-4" />
+              {/* Selected UUIDv7 Storage File Chips */}
+              {selectedFileIds.map((fid) => {
+                const fileObj = getFileById(fid);
+                return (
+                  <span
+                    key={fid}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50/80 border border-indigo-200 text-indigo-800 rounded-xl text-[11px] font-medium shadow-2xs"
+                    title={`Scoped UUIDv7: ${fid}`}
+                  >
+                    {getFileTypeIcon(fileObj?.file_type || 'document', 'w-3.5 h-3.5')}
+                    <span className="truncate max-w-[130px] font-semibold">
+                      {fileObj ? fileObj.filename : 'File'}
+                    </span>
+                    <span className="font-mono text-[9px] text-indigo-500 bg-white px-1 py-0.2 rounded border border-indigo-100">
+                      {fid.slice(0, 8)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleSelectFile(fid)}
+                      className="text-indigo-400 hover:text-indigo-700 p-0 bg-transparent border-0 cursor-pointer"
+                      title="Remove from scope"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
+
+              {selectedFileIds.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onSetSelectedFileIds([])}
+                  className="text-[10px] text-slate-400 hover:text-rose-600 font-mono underline px-1 bg-transparent border-0 cursor-pointer"
+                >
+                  Clear scope
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Main Input Box with Toolbar */}
+          <div className="bg-slate-50 border border-slate-200 focus-within:border-indigo-500/80 focus-within:bg-white rounded-2xl shadow-sm transition-all p-2 flex flex-col gap-1.5">
+            {/* Top Toolbar inside Input Box: File Dropdown Selector + Attach Image */}
+            <div className="flex items-center justify-between px-1.5 pt-0.5 border-b border-slate-200/50 pb-1.5">
+              <div className="flex items-center gap-2">
+                {/* Dropdown File Selector */}
+                <div className="relative" ref={dropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsFileDropdownOpen((v) => !v)}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold transition cursor-pointer border ${
+                      selectedFileIds.length > 0
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                    id="file-scope-dropdown-btn"
+                    title="Select specific files (by UUIDv7) from your storage to interact with in chat"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedFileIds.length === 0
+                        ? `All Storage Files (${files.length})`
+                        : `${selectedFileIds.length} File${selectedFileIds.length > 1 ? 's' : ''} Selected (UUIDv7)`}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+                  </button>
+
+                  {/* Popover Dropdown */}
+                  {isFileDropdownOpen && (
+                    <div className="absolute bottom-full left-0 mb-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-xl z-30 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150">
+                      <div className="p-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-700 font-mono uppercase tracking-wider">
+                          Scope Chat by File ID (UUIDv7)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSetSelectedFileIds(files.map((f) => f.id))}
+                            className="text-[10px] text-indigo-600 hover:underline font-semibold bg-transparent border-0 cursor-pointer p-0"
+                          >
+                            Select All
+                          </button>
+                          <span className="text-slate-300">•</span>
+                          <button
+                            type="button"
+                            onClick={() => onSetSelectedFileIds([])}
+                            className="text-[10px] text-slate-500 hover:text-rose-600 hover:underline font-semibold bg-transparent border-0 cursor-pointer p-0"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Search inside dropdown */}
+                      <div className="p-2 border-b border-slate-100">
+                        <div className="flex items-center gap-2 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
+                          <Search className="w-3.5 h-3.5 text-slate-400" />
+                          <input
+                            type="text"
+                            value={fileSearchQuery}
+                            onChange={(e) => setFileSearchQuery(e.target.value)}
+                            placeholder="Filter by filename, UUIDv7, or type..."
+                            className="w-full text-xs bg-transparent border-0 focus:outline-none text-slate-800"
+                          />
+                        </div>
+                      </div>
+
+                      {/* File items */}
+                      <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                        {filteredDropdownFiles.length === 0 ? (
+                          <div className="p-6 text-center text-xs text-slate-400">
+                            No matching files in storage.
+                          </div>
+                        ) : (
+                          filteredDropdownFiles.map((f) => {
+                            const isSelected = selectedFileIds.includes(f.id);
+                            const isImg = f.file_type === 'image';
+                            const thumb = f.thumbnail_url
+                              ? `${apiBase}${f.thumbnail_url}`
+                              : isImg && f.content_url
+                                ? `${apiBase}${f.content_url}`
+                                : null;
+
+                            return (
+                              <div
+                                key={f.id}
+                                onClick={() => onToggleSelectFile(f.id)}
+                                className={`flex items-center justify-between px-3 py-2 text-xs cursor-pointer transition ${
+                                  isSelected ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  {isSelected ? (
+                                    <CheckSquare className="w-4 h-4 text-indigo-600 shrink-0" />
+                                  ) : (
+                                    <SquareIcon className="w-4 h-4 text-slate-300 shrink-0" />
+                                  )}
+
+                                  {isImg && thumb ? (
+                                    <img
+                                      src={thumb}
+                                      alt={f.filename}
+                                      className="w-7 h-7 rounded-md object-cover shrink-0 border border-slate-200"
+                                    />
+                                  ) : (
+                                    <span className="shrink-0">{getFileTypeIcon(f.file_type, 'w-4 h-4')}</span>
+                                  )}
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-semibold text-slate-800 truncate">{f.filename}</div>
+                                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono">
+                                      <span>UUIDv7: {f.id.slice(0, 8)}…</span>
+                                      <span>•</span>
+                                      <span className="uppercase">{f.file_type}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold ${
+                                      f.status === 'indexed'
+                                        ? 'bg-emerald-50 text-emerald-600'
+                                        : 'bg-amber-50 text-amber-600'
+                                    }`}
+                                  >
+                                    {f.status}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setIsFileDropdownOpen(false);
+                                      onOpenStorageModal(f.id);
+                                    }}
+                                    className="p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-slate-200/60 bg-transparent border-0 cursor-pointer"
+                                    title="Inspect extracted content & metadata"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="p-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {selectedFileIds.length === 0
+                            ? 'Searching all storage files'
+                            : `${selectedFileIds.length} UUIDv7 file(s) scoped`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsFileDropdownOpen(false);
+                            onOpenStorageModal();
+                          }}
+                          className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 bg-transparent border-0 cursor-pointer"
+                        >
+                          <HardDrive className="w-3 h-3" />
+                          Open Storage Manager
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Upload Chat Image for Visual Search / Vision Inspection */}
+                <input
+                  ref={chatImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAttachImageChange}
+                  className="hidden"
+                  id="chat-image-upload-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => chatImageInputRef.current?.click()}
+                  disabled={isUploadingAttachment || isStreaming}
+                  className="flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-pink-50 text-slate-700 hover:text-pink-700 border border-slate-200 hover:border-pink-200 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                  title="Attach an image to search visually similar images (CLIP) or inspect directly with Vision LLM"
+                  id="attach-chat-image-btn"
+                >
+                  {isUploadingAttachment ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-pink-600" />
+                  ) : (
+                    <ImagePlus className="w-3.5 h-3.5 text-pink-500" />
+                  )}
+                  <span>{isUploadingAttachment ? 'Uploading...' : 'Attach Image'}</span>
+                </button>
+              </div>
+
+              <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">
+                UUIDv7 Mode • CLIP ViT-L-14
+              </span>
+            </div>
+
+            {/* Textarea & Send Button Row */}
+            <div className="flex items-end gap-2">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                placeholder={
+                  attachments.length > 0
+                    ? "Ask about the attached image or find similar images in storage..."
+                    : selectedFileIds.length > 0
+                      ? `Ask about your ${selectedFileIds.length} selected UUIDv7 file(s)...`
+                      : "Type a message or paste an image... (Shift+Enter for new line)"
+                }
+                rows={1}
+                className="flex-1 max-h-36 min-h-[36px] bg-transparent resize-none border-0 text-slate-800 placeholder:text-slate-400 focus:outline-none focus-visible:outline-none px-3 py-2 text-sm leading-relaxed"
+                id="chat-input-textarea"
+              />
+
+              <div className="flex items-center gap-2 pr-1 pb-1">
+                {input.length > 0 && (
+                  <span className="text-[10px] text-slate-400 font-mono font-medium hidden sm:inline-block">
+                    {input.length} chars
+                  </span>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={isStreaming ? onStopGeneration : handleSend}
+                  disabled={!isStreaming && !input.trim() && attachments.length === 0}
+                  className={`p-2 font-medium rounded-xl transition cursor-pointer active:scale-[0.97] shadow-sm ${
+                    isStreaming
+                      ? 'bg-red-500 hover:bg-red-600 text-white'
+                      : 'bg-indigo-600 hover:bg-indigo-700 disabled:opacity-30 text-white'
+                  }`}
+                  id={isStreaming ? "stop-msg-btn" : "send-msg-btn"}
+                  title={isStreaming ? "Stop generation" : "Send message"}
+                >
+                  {isStreaming ? (
+                    <Square className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="flex justify-between items-center mt-2 px-1 text-[10px] text-slate-400 leading-relaxed font-mono">
-            <span>Press Enter to send, Shift + Enter for a new line.</span>
-            <span>Graph RAG Assistant</span>
+          <div className="flex justify-between items-center mt-1 px-1 text-[10px] text-slate-400 leading-relaxed font-mono">
+            <span>Enter to send • Paste image to attach • Scope files via dropdown</span>
+            <span>Multimodal Storage &amp; RAG Assistant</span>
           </div>
         </div>
       </footer>

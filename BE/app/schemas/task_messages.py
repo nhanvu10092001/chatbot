@@ -1,7 +1,7 @@
 """Shared message schemas for MQ task payloads and webhook callbacks."""
 
 from enum import Enum
-from typing import Optional
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
 
@@ -22,9 +22,11 @@ class DocumentStatus(str, Enum):
 # --- MQ Message Payloads ---
 
 class IndexTaskMessage(BaseModel):
-    """Message produced to document.index topic."""
+    """Message produced to document.index topic (supports unified UUIDv7 file_id)."""
     task_type: TaskType = TaskType.INDEX
-    doc_id: int
+    doc_id: str  # UUIDv7 file_id
+    file_type: str = "document"
+    mime_type: str = "application/octet-stream"
     minio_key: str
     filename: str
     attempt: int = 1
@@ -35,11 +37,13 @@ class IndexTaskMessage(BaseModel):
 
 
 class DeleteTaskMessage(BaseModel):
-    """Message produced to document.delete topic."""
+    """Message produced to document.delete topic (supports unified UUIDv7 file_id)."""
     task_type: TaskType = TaskType.DELETE
-    doc_id: int
+    doc_id: str  # UUIDv7 file_id
+    file_type: str = "document"
     filename: str
     minio_key: str
+    thumbnail_key: Optional[str] = None
     attempt: int = 1
     max_retries: int = 3
     correlation_id: str = Field(
@@ -52,8 +56,9 @@ class DeleteTaskMessage(BaseModel):
 class WebhookTaskComplete(BaseModel):
     """Payload sent from worker → API webhook endpoint (HMAC-signed)."""
     task_type: TaskType
-    doc_id: int
+    doc_id: str  # UUIDv7 file_id
     status: DocumentStatus
     chunk_count: Optional[int] = None
     error: Optional[str] = None
     correlation_id: Optional[str] = None
+    extras: Optional[Dict[str, Any]] = None

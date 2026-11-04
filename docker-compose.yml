@@ -236,6 +236,9 @@ services:
       MQ_TYPE: kafka
       MQ_BROKER_URL: kafka:29092
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
+      CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
+      IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
       postgres:
         condition: service_healthy
@@ -354,6 +357,9 @@ services:
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
+      CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
+      IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
       kafka:
         condition: service_healthy
@@ -409,6 +415,9 @@ services:
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
+      CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
+      IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
       kafka:
         condition: service_healthy
@@ -460,6 +469,31 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # OpenCLIP ViT-L-14 Multimodal Embedding Microservice
+  # ---------------------------------------------------------------------------
+  clip-service:
+    build:
+      context: ./clip-service
+      dockerfile: Dockerfile
+    container_name: graph_rag_clip_service
+    restart: unless-stopped
+    ports:
+      - "8084:8084"
+    environment:
+      CLIP_MODEL: ${CLIP_MODEL:-ViT-L-14}
+      CLIP_PRETRAINED: ${CLIP_PRETRAINED:-openai}
+    volumes:
+      - clip_model_cache:/root/.cache
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8084/health || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - graph_rag_net
+
 networks:
   graph_rag_net:
     driver: bridge
@@ -470,3 +504,4 @@ volumes:
   paddle_ocr_cache:
   embedding_cache:
   kafka_data:
+  clip_model_cache:

@@ -16,12 +16,14 @@ interface MarkdownRendererProps {
   content: string;
   citations?: Citation[];
   onCitationClick?: (citation: Citation) => void;
+  apiBase?: string;
 }
 
 export default function MarkdownRenderer({
   content,
   citations,
   onCitationClick,
+  apiBase = '',
 }: MarkdownRendererProps) {
   const citationsMap = new Map<number, Citation>();
   if (citations && citations.length > 0) {
@@ -99,16 +101,43 @@ export default function MarkdownRenderer({
           ),
 
           // Styled links
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-indigo-600 hover:text-indigo-500 underline font-medium transition"
-            >
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const resolvedHref =
+              href && href.startsWith('/api/') && apiBase ? `${apiBase}${href}` : href;
+            return (
+              <a
+                href={resolvedHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-indigo-600 hover:text-indigo-500 underline font-medium transition"
+              >
+                {children}
+              </a>
+            );
+          },
+
+          // Inline / gallery images from storage (/api/files/{file_id}/content)
+          img: ({ src, alt }) => {
+            const resolvedSrc =
+              src && src.startsWith('/api/') && apiBase ? `${apiBase}${src}` : src;
+            return (
+              <span className="inline-block my-2 max-w-sm rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shadow-xs">
+                <a href={resolvedSrc} target="_blank" rel="noopener noreferrer" title="Click to open full image">
+                  <img
+                    src={resolvedSrc}
+                    alt={alt || 'Storage image'}
+                    className="max-h-64 w-auto object-contain mx-auto block"
+                    loading="lazy"
+                  />
+                </a>
+                {alt && (
+                  <span className="block px-3 py-1.5 text-[11px] text-slate-600 bg-white border-t border-slate-100 font-medium truncate">
+                    {alt}
+                  </span>
+                )}
+              </span>
+            );
+          },
 
           // Styled list items with citations
           ul: ({ children }) => <ul className="list-disc pl-5 mb-3 space-y-1">{children}</ul>,

@@ -152,6 +152,7 @@ def format_passages_xml(
     query: str,
     latency_ms: int = 0,
     filter_filename: Optional[str] = None,
+    filter_file_ids: Optional[List[str]] = None,
     reranker: Optional[str] = None,
     apply_lost_in_the_middle: bool = True,
 ) -> str:
@@ -161,8 +162,12 @@ def format_passages_xml(
     and provide unambiguous semantic boundary delimiters for modern LLMs.
     """
     if not passages:
-        filter_note = f" (filtered by filename='{filter_filename}')" if filter_filename else ""
-        return f"Query: '{query}'{filter_note}. Result: No relevant document passages found."
+        filter_note = ""
+        if filter_file_ids:
+            filter_note = f" (filtered by file_ids={filter_file_ids})"
+        elif filter_filename:
+            filter_note = f" (filtered by file='{filter_filename}')"
+        return f"Query: '{query}'{filter_note}. Result: No relevant passages found."
 
     processed_passages = passages
     if apply_lost_in_the_middle:
@@ -174,8 +179,10 @@ def format_passages_xml(
         f"Passages returned: {len(passages)}",
         f"Latency: {latency_ms}ms",
     ]
-    if filter_filename:
-        header_parts.append(f"Filter: filename='{filter_filename}'")
+    if filter_file_ids:
+        header_parts.append(f"Filter file_ids: {filter_file_ids}")
+    elif filter_filename:
+        header_parts.append(f"Filter: file='{filter_filename}'")
     if reranker:
         header_parts.append(f"Reranker: {reranker}")
 
@@ -184,11 +191,14 @@ def format_passages_xml(
     passage_blocks = []
     for p in processed_passages:
         p_id = p.get("original_id") or p.get("id") or 1
+        file_id = p.get("file_id") or p.get("unique_filename") or ""
         fname = p.get("filename", "unknown")
         chunk_id = p.get("chunk_id", 0)
         content = (p.get("content") or "").strip()
 
         score_attrs = []
+        if file_id:
+            score_attrs.append(f'file_id="{file_id}"')
         if p.get("rerank_score") is not None:
             score_attrs.append(f'rerank="{p["rerank_score"]:.4f}"')
         if p.get("mmr_rank") is not None:

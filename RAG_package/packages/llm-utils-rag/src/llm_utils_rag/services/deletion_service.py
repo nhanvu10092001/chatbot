@@ -31,16 +31,16 @@ class DeletionService:
     # ── Public API ─────────────────────────────────────────────────────
 
     def delete_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
-        """Delete vectors synchronously by unique_filename."""
+        """Delete vectors synchronously by file_id or unique_filename."""
         collection_name = context.get("collection_name")
         if not collection_name:
             raise ValueError("collection_name is required for deletion")
 
-        unique_filename = context.get("unique_filename")
+        unique_filename = context.get("file_id") or context.get("unique_filename")
         if not unique_filename:
-            raise ValueError("unique_filename is required for deletion")
+            raise ValueError("file_id or unique_filename is required for deletion")
 
-        result = self._delete_from_configured_store(collection_name, unique_filename)
+        result = self._delete_from_configured_store(collection_name, str(unique_filename))
 
         if result["success"]:
             message = (
@@ -101,14 +101,18 @@ class DeletionService:
             delete_query = sql.SQL(
                 """
                 DELETE FROM langchain_pg_embedding
-                WHERE (cmetadata::jsonb ->> 'unique_filename' = %s OR cmetadata::jsonb ->> 'filename' = %s)
+                WHERE (
+                    cmetadata::jsonb ->> 'file_id' = %s
+                    OR cmetadata::jsonb ->> 'unique_filename' = %s
+                    OR cmetadata::jsonb ->> 'filename' = %s
+                )
                 AND collection_id = (
                     SELECT uuid FROM langchain_pg_collection
                     WHERE name = %s
                 )
                 """
             )
-            cursor.execute(delete_query, (unique_filename, unique_filename, collection_name))
+            cursor.execute(delete_query, (unique_filename, unique_filename, unique_filename, collection_name))
             deleted_count = cursor.rowcount
             conn.commit()
             cursor.close()

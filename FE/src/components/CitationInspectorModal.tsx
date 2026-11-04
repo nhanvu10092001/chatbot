@@ -54,8 +54,9 @@ export default function CitationInspectorModal({
                   {citation.filename}
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Chunk #{citation.chunk_id} • Verified Grounded Source
+              <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                Chunk #{citation.chunk_id}
+                {citation.file_id ? ` • UUIDv7: ${citation.file_id}` : ' • Verified Grounded Source'}
               </p>
             </div>
           </div>

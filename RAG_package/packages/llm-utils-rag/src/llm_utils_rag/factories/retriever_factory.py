@@ -39,10 +39,11 @@ class RetrieverFactory:
             raise ValueError(f"Unsupported retriever provider: {provider}")
 
         search_kwargs = {**provider_config.pop("search_kwargs", {}), "filter": metadata}
-        if "filename" in search_kwargs.get("filter", {}):
+        filter_obj = search_kwargs.get("filter") or {}
+        if any(k in filter_obj for k in ("filename", "file_id")):
             search_kwargs.update(
                 {
-                    "k": 100  # Large k to ensure filename filtering works effectively
+                    "k": 100  # Large k to ensure file_id / filename filtering works effectively
                 }
             )
         search_type = provider_config.pop("search_type", "similarity")

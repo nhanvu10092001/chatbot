@@ -68,6 +68,17 @@ class WorkerSettings:
             str(Path(__file__).parent.parent / "BE" / "graph_rag_config.yaml"),
         )
 
+        # CLIP & Image Service
+        self.clip_service_url = os.getenv(
+            "CLIP_SERVICE_URL", "http://localhost:8084"
+        )
+        self.image_auto_caption = os.getenv(
+            "IMAGE_AUTO_CAPTION", "true"
+        ).lower() in ("true", "1", "yes")
+        self.image_auto_ocr = os.getenv(
+            "IMAGE_AUTO_OCR", "true"
+        ).lower() in ("true", "1", "yes")
+
     def get_database_url(self) -> str:
         return (
             f"postgresql://{self.pg_user}:{self.pg_password}"

@@ -105,12 +105,30 @@ class BM25Retriever(BaseRetriever):
                 docs = []
 
         if active_filter and docs:
+            def _matches_filter(d_meta: dict, fk: str, fv: Any) -> bool:
+                val = d_meta.get(fk)
+                if val is None and fk in ("filename", "file_id"):
+                    val = d_meta.get("unique_filename")
+                if isinstance(fv, dict) and "$in" in fv:
+                    allowed = set(fv["$in"])
+                    return (
+                        val in allowed
+                        or d_meta.get("unique_filename") in allowed
+                        or d_meta.get("filename") in allowed
+                    )
+                if isinstance(fv, (list, tuple, set)):
+                    allowed = set(fv)
+                    return val in allowed or d_meta.get("unique_filename") in allowed
+                return (
+                    val == fv
+                    or (fk in ("filename", "file_id") and d_meta.get("unique_filename") == fv)
+                )
+
             docs = [
                 d
                 for d in docs
                 if all(
-                    (d.metadata or {}).get(fk) == fv
-                    or (fk == "filename" and (d.metadata or {}).get("unique_filename") == fv)
+                    _matches_filter(d.metadata or {}, fk, fv)
                     for fk, fv in active_filter.items()
                 )
             ]

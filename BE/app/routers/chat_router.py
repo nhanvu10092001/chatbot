@@ -1,4 +1,4 @@
-"""FastAPI router for WebSocket-based chat streaming with server-side cancellation."""
+"""FastAPI router for WebSocket-based chat streaming with server-side cancellation, UUIDv7 file scoping, and multimodal image attachments."""
 
 import asyncio
 import json
@@ -11,7 +11,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.agent.graph import get_compiled_graph
 from app.config import settings
 from app.schemas.chat import Message
-from app.services.langfuse_service import get_langfuse_callback_handler, flush_langfuse
+from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler
 
 logger = logging.getLogger("BE.routers.chat_router")
 
@@ -23,11 +23,11 @@ _MAX_TOOL_OUTPUT_LEN = 10000
 
 
 def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
-    """Extract structured citations from search_documents output (supporting both XML tags and legacy markdown headers)."""
+    """Extract structured citations from search_documents output (including UUIDv7 file_id)."""
     import re
     citations: List[dict[str, Any]] = []
 
-    # 1. Parse XML tags: <passage id="1" file="..." chunk="0" ...>content</passage>
+    # 1. Parse XML tags: <passage id="1" file="..." chunk="0" file_id="..." ...>content</passage>
     xml_pattern = re.compile(
         r'<passage\s+id=[\"\'](\d+)[\"\']\s+file=[\"\']([^\"\']+)[\"\']\s+chunk=[\"\'](\d+)[\"\']([^>]*)>([\s\S]*?)</passage>'
     )
@@ -40,10 +40,14 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             content = match.group(5).strip()
 
             score_dict: dict[str, Any] = {}
+            file_id = ""
             attr_pattern = re.compile(r'(\w+)=[\"\']([^\"\']+)[\"\']')
             for attr_m in attr_pattern.finditer(attrs_raw):
                 k = attr_m.group(1)
                 v = attr_m.group(2)
+                if k == "file_id":
+                    file_id = v
+                    continue
                 try:
                     score_dict[k] = float(v)
                 except ValueError:
@@ -52,6 +56,7 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
             citations.append({
                 "id": p_id,
+                "file_id": file_id,
                 "filename": fname,
                 "chunk_id": chunk_id,
                 "scores": score_dict,
@@ -63,7 +68,6 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             continue
 
     if citations:
-        # Sort citations by id so [1], [2] are strictly ordered
         citations.sort(key=lambda c: c["id"])
         return citations
 
@@ -91,6 +95,7 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
             citations.append({
                 "id": p_id,
+                "file_id": "",
                 "filename": fname,
                 "chunk_id": chunk_id,
                 "scores": score_dict,
@@ -111,7 +116,7 @@ def _default_serializer(o: Any) -> Any:
     if hasattr(o, "dict") and callable(getattr(o, "dict")):
         return o.dict()
     if hasattr(o, "__dict__"):
-        return o.__dict__
+        return o.__dict()
     return str(o)
 
 
@@ -121,8 +126,58 @@ def safe_json_dumps(obj: Any) -> str:
 
 def sanitize_tool_input(tool_input: Any) -> Any:
     if isinstance(tool_input, dict):
-        return {k: sanitize_tool_input(v) if isinstance(v, dict) else v for k, v in tool_input.items() if k not in _INTERNAL_KEYS}
+        return {
+            k: sanitize_tool_input(v) if isinstance(v, dict) else v
+            for k, v in tool_input.items()
+            if k not in _INTERNAL_KEYS
+        }
     return tool_input
+
+
+def _build_scope_and_attachment_context(
+    selected_file_ids: Optional[List[str]],
+    attachments: Optional[List[dict[str, Any]]],
+) -> str:
+    """Build an explicit system/context note for the agent when files are selected by UUIDv7 or images are attached in chat."""
+    notes: List[str] = []
+
+    if selected_file_ids:
+        try:
+            from app.services.document_service import list_documents
+            matched_files = list_documents(file_ids=selected_file_ids)
+            if matched_files:
+                file_lines = [
+                    f"  - file_id='{f['id']}' | filename='{f['filename']}' | type='{f['file_type']}' | status='{f['status']}'"
+                    for f in matched_files
+                ]
+                notes.append(
+                    "[Active File Storage Scope — User selected the following file(s) by UUIDv7 `file_id`:\n"
+                    + "\n".join(file_lines)
+                    + "\nUse these exact `file_id`(s) when calling `search_documents`, `get_document_chunks`, `inspect_image`, or `search_similar_images`.]"
+                )
+            else:
+                notes.append(
+                    f"[Active File Storage Scope — User selected file_ids={selected_file_ids}. Filter your tool calls to these UUIDv7 `file_id`s.]"
+                )
+        except Exception as e:
+            logger.debug(f"Could not resolve selected_file_ids metadata: {e}")
+            notes.append(f"[Active File Storage Scope — Selected UUIDv7 file_ids={selected_file_ids}]")
+
+    if attachments:
+        att_lines = []
+        for att in attachments:
+            mkey = att.get("minio_key") or ""
+            fname = att.get("filename") or "attached_image.jpg"
+            url = att.get("url") or f"/api/files/temp/{mkey}"
+            att_lines.append(f"  - minio_key='{mkey}' | filename='{fname}' | preview='{url}'")
+        notes.append(
+            "[User Attached Image(s) in Chat:\n"
+            + "\n".join(att_lines)
+            + "\nYou can call `inspect_image(image_id_or_key='<minio_key>', question='...')` to directly read/analyze the attached image with Vision LLM, "
+            "or call `search_similar_images(reference_image_id_or_key='<minio_key>')` to find visually similar images in the storage.]"
+        )
+
+    return "\n\n".join(notes)
 
 
 async def _stream_to_ws(
@@ -130,26 +185,36 @@ async def _stream_to_ws(
     messages: List[Message],
     session_id: Optional[str] = None,
     user_id: Optional[str] = None,
+    selected_file_ids: Optional[List[str]] = None,
 ) -> None:
-    from langchain_core.messages import HumanMessage, AIMessage
+    from langchain_core.messages import AIMessage, HumanMessage
 
     langfuse_handler = get_langfuse_callback_handler(
         session_id=session_id,
         user_id=user_id,
         tags=["chat_stream"],
-        metadata={"num_messages": len(messages)},
+        metadata={
+            "num_messages": len(messages),
+            "selected_file_ids": selected_file_ids or [],
+        },
     )
     callbacks = [langfuse_handler] if langfuse_handler else []
 
     try:
         last_user_msg = ""
+        last_attachments: Optional[List[dict[str, Any]]] = None
         for msg in reversed(messages):
-            if msg.role == "user" and msg.content:
-                last_user_msg = msg.content.strip()
+            if msg.role == "user":
+                last_user_msg = (msg.content or "").strip()
+                last_attachments = msg.attachments
+                if not selected_file_ids and msg.selected_file_ids:
+                    selected_file_ids = msg.selected_file_ids
                 break
 
-        # 1. Semantic Cache Lookup (Giai đoạn 1)
-        if last_user_msg:
+        has_scoped_context = bool(selected_file_ids or last_attachments)
+
+        # 1. Semantic Cache Lookup (only when not scoped to specific files/attachments)
+        if last_user_msg and not has_scoped_context:
             try:
                 from app.services.cache_service import get_cache_service
                 cached_result = await get_cache_service().get(last_user_msg)
@@ -170,11 +235,11 @@ async def _stream_to_ws(
             except Exception as e:
                 logger.debug(f"Semantic cache lookup skipped: {e}")
 
-        # 2. Dynamic Query Routing (Giai đoạn 1)
-        if last_user_msg:
+        # 2. Dynamic Query Routing (only when no files/images are explicitly selected/attached)
+        if last_user_msg and not has_scoped_context:
             try:
-                from app.services.router_service import get_router_service
                 from app.services.registry import get_services
+                from app.services.router_service import get_router_service
                 route_res = get_router_service().route(last_user_msg)
                 if route_res.route == "direct":
                     logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
@@ -210,14 +275,18 @@ async def _stream_to_ws(
 
         from app.agent.context_optimizer import trim_chat_history
 
+        scope_note = _build_scope_and_attachment_context(selected_file_ids, last_attachments)
+
         raw_formatted = []
-        for msg in messages:
+        for idx, msg in enumerate(messages):
             if msg.role == "user":
-                raw_formatted.append(HumanMessage(content=msg.content))
+                content_str = msg.content or ""
+                if idx == len(messages) - 1 and scope_note:
+                    content_str = f"{content_str}\n\n{scope_note}".strip()
+                raw_formatted.append(HumanMessage(content=content_str))
             else:
                 raw_formatted.append(AIMessage(content=msg.content))
 
-        # Context Optimizer: Sliding window trimming to prevent context bloat while preserving turn integrity
         formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
 
         if len(raw_formatted) != len(formatted_messages):
@@ -225,7 +294,10 @@ async def _stream_to_ws(
                 f"Context Optimizer: Trimmed chat history from {len(raw_formatted)} to {len(formatted_messages)} messages"
             )
 
-        logger.info(f"Invoking compiled agent graph with {len(formatted_messages)} messages")
+        logger.info(
+            f"Invoking compiled agent graph with {len(formatted_messages)} messages "
+            f"(selected_file_ids={selected_file_ids}, attachments={len(last_attachments or [])})"
+        )
 
         accumulated_agent_text = ""
         accumulated_citations: List[dict[str, Any]] = []
@@ -233,9 +305,13 @@ async def _stream_to_ws(
         agent_config: dict[str, Any] = {
             "recursion_limit": settings.recursion_limit,
             "callbacks": callbacks,
+            "configurable": {
+                "selected_file_ids": selected_file_ids or [],
+            },
             "metadata": {
                 "session_id": session_id,
                 "agent_role": "coordinator",
+                "selected_file_ids": selected_file_ids or [],
             },
             "run_name": "MainAgent",
         }
@@ -336,7 +412,6 @@ async def _stream_to_ws(
                     else:
                         output_str = safe_json_dumps(raw_output)
 
-                # Extract citations if search_documents tool
                 if tool_name == "search_documents":
                     parsed_cits = _parse_citations_from_output(output_str)
                     if parsed_cits:
@@ -370,8 +445,7 @@ async def _stream_to_ws(
         await websocket.send_json({"type": "done"})
         logger.info("Agent response stream completed successfully.")
 
-        # Save to semantic cache if text was generated
-        if last_user_msg and accumulated_agent_text:
+        if last_user_msg and accumulated_agent_text and not has_scoped_context:
             try:
                 from app.services.cache_service import get_cache_service
                 await get_cache_service().set(
@@ -419,9 +493,16 @@ async def ws_chat(websocket: WebSocket) -> None:
                 raw_messages = raw.get("messages", [])
                 session_id = raw.get("session_id") or raw.get("conversation_id")
                 user_id = raw.get("user_id")
+                selected_file_ids = raw.get("selected_file_ids") or []
                 messages = [Message(**m) if isinstance(m, dict) else m for m in raw_messages]
                 streaming_task = asyncio.create_task(
-                    _stream_to_ws(websocket, messages, session_id=session_id, user_id=user_id)
+                    _stream_to_ws(
+                        websocket,
+                        messages,
+                        session_id=session_id,
+                        user_id=user_id,
+                        selected_file_ids=selected_file_ids,
+                    )
                 )
 
             elif msg_type == "cancel":
