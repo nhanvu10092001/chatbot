@@ -205,13 +205,20 @@ class Settings:
 
         self.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY") or lf_dict.get("public_key") or ""
         self.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY") or lf_dict.get("secret_key") or ""
-        self.langfuse_host = (
+        raw_lf_host = (
             os.getenv("LANGFUSE_HOST")
             or os.getenv("LANGFUSE_BASE_URL")
             or os.getenv("LANGFUSE_BASEURL")
             or lf_dict.get("host")
             or "https://cloud.langfuse.com"
-        )
+        ).strip().strip('"').strip("'")
+        if Path("/.dockerenv").exists() and raw_lf_host.rstrip("/") in (
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+        ):
+            self.langfuse_host = "http://langfuse:3000"
+        else:
+            self.langfuse_host = raw_lf_host
         self.langfuse_release = os.getenv("LANGFUSE_RELEASE") or lf_dict.get("release") or "0.1.0"
         self.langfuse_environment = os.getenv("LANGFUSE_ENVIRONMENT") or lf_dict.get("environment") or "development"
 
