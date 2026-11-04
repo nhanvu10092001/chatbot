@@ -57,25 +57,35 @@ The application implements full distributed tracing for multi-turn conversations
    LANGFUSE_ENVIRONMENT=development
    ```
 
-### Option B: Self-Hosted Langfuse via Docker
-If hosting Langfuse locally:
-1. Run Langfuse via Docker Compose:
+### Option B: Self-Hosted Langfuse via Docker Compose (Built-in)
+The project comes with Langfuse v2 pre-configured in `docker-compose.yml` and `docker-compose.mac.yml`:
+1. **Start the Stack** (or start only databases + Langfuse):
    ```bash
-   docker run -d --name langfuse \
-     -p 3001:3000 \
-     -e DATABASE_URL=postgresql://postgres:postgres@localhost:5432/langfuse \
-     -e NEXTAUTH_URL=http://localhost:3001 \
-     -e NEXTAUTH_SECRET=secret \
-     -e SALT=salt \
-     langfuse/langfuse:2
+   # Run full stack including Langfuse:
+   docker compose up -d
+
+   # Or run infrastructure only (Postgres, MinIO, Langfuse):
+   docker compose up postgres minio langfuse -d
    ```
-2. Configure `.env`:
+2. **Access the Web Dashboard**:
+   - URL: **`http://localhost:3001`** (port 3000 is reserved for the Chatbot React frontend)
+   - Pre-bootstrapped Admin Account:
+     - **Email:** `admin@example.com`
+     - **Password:** `admin123456`
+   - Pre-bootstrapped API Keys:
+     - **Public Key:** `pk-lf-local-chatbot-key`
+     - **Secret Key:** `sk-lf-local-chatbot-key`
+3. **Local Backend Configuration (`BE/.env`)**:
+   When running the FastAPI backend locally outside Docker:
    ```bash
    LANGFUSE_ENABLED=true
-   LANGFUSE_PUBLIC_KEY=pk-lf-local_key
-   LANGFUSE_SECRET_KEY=sk-lf-local_key
+   LANGFUSE_PUBLIC_KEY=pk-lf-local-chatbot-key
+   LANGFUSE_SECRET_KEY=sk-lf-local-chatbot-key
    LANGFUSE_HOST=http://localhost:3001
+   LANGFUSE_RELEASE=0.1.0
+   LANGFUSE_ENVIRONMENT=development
    ```
+   Inside Docker Compose, the backend automatically uses `http://langfuse:3000`.
 
 ---
 

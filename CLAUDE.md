@@ -154,10 +154,16 @@ docker compose -f docker-compose.mac.yml up --build -d
 
 ### 2. Local Development Setup
 
-#### Infrastructure Setup (Docker Databases Only)
+#### Infrastructure Setup (Docker Databases & Observability)
 ```bash
-docker compose up postgres minio -d
+docker compose up postgres minio langfuse -d
 ```
+
+- **Langfuse Observability Dashboard (Self-hosted on Port 3001)**:
+  - URL: `http://localhost:3001`
+  - Admin login: `admin@example.com` / `admin123456`
+  - Pre-bootstrapped Keys: `pk-lf-local-chatbot-key` / `sk-lf-local-chatbot-key`
+  - Inspect full trace tree, subagent spans (`subagent:document_analyst`), tool arguments, latency, and token consumption.
 
 #### Workspace Installation
 ```bash
