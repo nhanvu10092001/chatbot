@@ -199,6 +199,30 @@ class IndexingService:
 
     # ── Async indexing ─────────────────────────────────────────────────
 
+    @staticmethod
+    async def _aclose_resource(obj: Any) -> None:
+        """Safely close underlying httpx/AsyncOpenAI/AsyncAnthropic clients before loop shutdown."""
+        if obj is None:
+            return
+        for attr in ("_async_client", "http_async_client"):
+            client = getattr(obj, attr, None)
+            if client is not None:
+                close_fn = getattr(client, "close", None) or getattr(client, "aclose", None)
+                if callable(close_fn):
+                    try:
+                        await close_fn()
+                    except Exception:
+                        pass
+        async_client = getattr(obj, "async_client", None)
+        if async_client is not None:
+            inner = getattr(async_client, "_client", None) or async_client
+            close_fn = getattr(inner, "close", None) or getattr(inner, "aclose", None)
+            if callable(close_fn):
+                try:
+                    await close_fn()
+                except Exception:
+                    pass
+
     async def index_async(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Index documents asynchronously with batched concurrent insertion."""
         timer = PipelineTimer()
@@ -228,38 +252,45 @@ class IndexingService:
         vector_provider = self._get_vector_provider(context)
         documents = [Document(page_content=content_string, metadata=metadata)]
 
-        with timer.stage("chunking"):
-            texts = await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
-            self._apply_doc_metadata(texts, filename, file_id=file_id)
+        vectorstore = None
+        try:
+            with timer.stage("chunking"):
+                texts = await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
+                self._apply_doc_metadata(texts, filename, file_id=file_id)
 
-        with timer.stage("vectorstore_create"):
-            vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
-                provider=vector_provider,
-                embeddings=embeddings,
-                collection_name=collection_name,
-                config=self.config,
+            with timer.stage("vectorstore_create"):
+                vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
+                    provider=vector_provider,
+                    embeddings=embeddings,
+                    collection_name=collection_name,
+                    config=self.config,
+                )
+
+            async def add_batch(batch_docs):
+                return await VectorStoreFactory.add_documents_to_vectorstore_async(
+                    vectorstore=vectorstore, documents=batch_docs
+                )
+
+            batch_size = embeddings_config.get(
+                embeddings_config.get("provider", ""), {}
             )
+            if isinstance(batch_size, dict):
+                batch_size = batch_size.get("indexing_batch_size", 100)
+            else:
+                batch_size = 100
 
-        async def add_batch(batch_docs):
-            return await VectorStoreFactory.add_documents_to_vectorstore_async(
-                vectorstore=vectorstore, documents=batch_docs
-            )
-
-        batch_size = embeddings_config.get(
-            embeddings_config.get("provider", ""), {}
-        )
-        if isinstance(batch_size, dict):
-            batch_size = batch_size.get("indexing_batch_size", 100)
-        else:
-            batch_size = 100
-
-        with timer.stage("vectorstore_insert"):
-            batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
-            batch_uuids = await asyncio.gather(*[add_batch(b) for b in batches])
-            uuids = [uid for batch in batch_uuids if batch for uid in batch]
-
-        if hasattr(vectorstore, "aclose"):
-            await vectorstore.aclose()
+            with timer.stage("vectorstore_insert"):
+                batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
+                batch_uuids = await asyncio.gather(*[add_batch(b) for b in batches])
+                uuids = [uid for batch in batch_uuids if batch for uid in batch]
+        finally:
+            if vectorstore is not None and hasattr(vectorstore, "aclose"):
+                try:
+                    await vectorstore.aclose()
+                except Exception:
+                    pass
+            await self._aclose_resource(llm)
+            await self._aclose_resource(embeddings)
 
         logger.info(
             "indexing.async.completed collection=%s file_id=%s chunks=%d total=%.1fms",

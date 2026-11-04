@@ -319,18 +319,42 @@ class QueryService:
 
     # ── Sync query ─────────────────────────────────────────────────────
 
+    @staticmethod
+    async def _aclose_resource(obj: Any) -> None:
+        """Safely close underlying httpx/AsyncOpenAI/AsyncAnthropic clients before loop shutdown."""
+        if obj is None:
+            return
+        for attr in ("_async_client", "http_async_client"):
+            client = getattr(obj, attr, None)
+            if client is not None:
+                close_fn = getattr(client, "close", None) or getattr(client, "aclose", None)
+                if callable(close_fn):
+                    try:
+                        await close_fn()
+                    except Exception:
+                        pass
+        async_client = getattr(obj, "async_client", None)
+        if async_client is not None:
+            inner = getattr(async_client, "_client", None) or async_client
+            close_fn = getattr(inner, "close", None) or getattr(inner, "aclose", None)
+            if callable(close_fn):
+                try:
+                    await close_fn()
+                except Exception:
+                    pass
+
     def query_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Query documents synchronously (delegates to query_async using async vectorstore)."""
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    return pool.submit(asyncio.run, self.query_async(context)).result()
-            else:
-                return loop.run_until_complete(self.query_async(context))
+            loop = asyncio.get_running_loop()
         except RuntimeError:
-            return asyncio.run(self.query_async(context))
+            loop = None
+
+        if loop is not None and loop.is_running():
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(asyncio.run, self.query_async(context)).result()
+        return asyncio.run(self.query_async(context))
 
     # ── Async query ────────────────────────────────────────────────────
 
@@ -344,27 +368,35 @@ class QueryService:
         context_with_embeddings = {**context, "embeddings": embeddings}
         vector_provider = self._get_vector_provider(context)
 
-        vectorstore = (
-            await VectorStoreFactory.get_existing_vectorstore_async_with_config(
-                provider=vector_provider,
-                embeddings=embeddings,
-                collection_name=collection_name,
-                config=self.config,
+        vectorstore = None
+        llm = None
+        try:
+            vectorstore = (
+                await VectorStoreFactory.get_existing_vectorstore_async_with_config(
+                    provider=vector_provider,
+                    embeddings=embeddings,
+                    collection_name=collection_name,
+                    config=self.config,
+                )
             )
-        )
 
-        llm = LLMFactory.create_llm(self.config.get("llm", {}))
-        retriever = self._build_retriever(context_with_embeddings, vectorstore, llm)
-        chain = self._create_rag_chain(retriever, llm, context=context_with_embeddings)
+            llm = LLMFactory.create_llm(self.config.get("llm", {}))
+            retriever = self._build_retriever(context_with_embeddings, vectorstore, llm)
+            chain = self._create_rag_chain(retriever, llm, context=context_with_embeddings)
 
-        t0 = time.perf_counter()
-        response = await chain.ainvoke({"question": query})
-        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            t0 = time.perf_counter()
+            response = await chain.ainvoke({"question": query})
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
 
-        result, docs = self._parse_response(response)
-
-        if hasattr(vectorstore, "aclose"):
-            await vectorstore.aclose()
+            result, docs = self._parse_response(response)
+        finally:
+            if vectorstore is not None and hasattr(vectorstore, "aclose"):
+                try:
+                    await vectorstore.aclose()
+                except Exception:
+                    pass
+            await self._aclose_resource(llm)
+            await self._aclose_resource(embeddings)
 
         reranking_meta = {}
         if docs and docs[0].metadata.get("rerank_provider"):

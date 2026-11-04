@@ -217,6 +217,41 @@ def list_indexed_documents(
         return f"Error listing storage files: {str(e)}"
 
 
+def _format_search_documents_result(
+    res: dict,
+    query: str,
+    effective_ids: Optional[List[str]],
+) -> str:
+    if res.get("status") == "error":
+        return f"Query: '{query}'. Error searching files: {res.get('error')}"
+
+    sources = res.get("sources", [])
+    answer = res.get("answer", "").strip()
+    meta = res.get("retrieval_metadata", {})
+
+    if not sources and not answer:
+        filter_note = f" (filtered by file_ids={effective_ids})" if effective_ids else ""
+        return f"Query: '{query}'{filter_note}. Result: No relevant passages found."
+
+    if sources:
+        passages_for_format = []
+        for idx, src in enumerate(sources, start=1):
+            p_copy = dict(src)
+            p_copy["original_id"] = idx
+            passages_for_format.append(p_copy)
+
+        return format_passages_xml(
+            passages=passages_for_format,
+            query=query,
+            latency_ms=meta.get("retrieval_time_ms", 0),
+            filter_file_ids=effective_ids,
+            reranker=meta.get("reranker"),
+            apply_lost_in_the_middle=True,
+        )
+
+    return answer
+
+
 def search_documents(
     query: str,
     file_id: Optional[str] = None,
@@ -245,36 +280,43 @@ def search_documents(
                 query_ctx["file_id"] = effective_ids[0]
 
         res = services.query_service.query_sync(query_ctx)
-        if res.get("status") == "error":
-            return f"Query: '{query}'. Error searching files: {res.get('error')}"
-
-        sources = res.get("sources", [])
-        answer = res.get("answer", "").strip()
-        meta = res.get("retrieval_metadata", {})
-
-        if not sources and not answer:
-            filter_note = f" (filtered by file_ids={effective_ids})" if effective_ids else ""
-            return f"Query: '{query}'{filter_note}. Result: No relevant passages found."
-
-        if sources:
-            passages_for_format = []
-            for idx, src in enumerate(sources, start=1):
-                p_copy = dict(src)
-                p_copy["original_id"] = idx
-                passages_for_format.append(p_copy)
-
-            return format_passages_xml(
-                passages=passages_for_format,
-                query=query,
-                latency_ms=meta.get("retrieval_time_ms", 0),
-                filter_file_ids=effective_ids,
-                reranker=meta.get("reranker"),
-                apply_lost_in_the_middle=True,
-            )
-
-        return answer
+        return _format_search_documents_result(res, query, effective_ids)
     except Exception as e:
         logger.error(f"Error querying vector store: {e}", exc_info=True)
+        return f"Error occurred while searching files: {str(e)}"
+
+
+async def search_documents_async(
+    query: str,
+    file_id: Optional[str] = None,
+    file_ids: Optional[List[str]] = None,
+    top_k: int = 5,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Async version of search_documents to run natively on the active event loop."""
+    services = get_services()
+    effective_ids = _resolve_effective_file_ids(file_id, file_ids, config)
+    safe_top_k = max(1, min(int(top_k or 5), 15))
+
+    logger.info(
+        f"Agent is searching storage files (async) for: '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
+    )
+    try:
+        query_ctx = {
+            "action": "query",
+            "query": query,
+            "collection_name": "documents",
+            "top_k": safe_top_k,
+        }
+        if effective_ids:
+            query_ctx["file_ids"] = effective_ids
+            if len(effective_ids) == 1:
+                query_ctx["file_id"] = effective_ids[0]
+
+        res = await services.query_service.query_async(query_ctx)
+        return _format_search_documents_result(res, query, effective_ids)
+    except Exception as e:
+        logger.error(f"Error querying vector store (async): {e}", exc_info=True)
         return f"Error occurred while searching files: {str(e)}"
 
 
@@ -686,6 +728,7 @@ def get_agent_tools():
 
     search_docs_tool = StructuredTool.from_function(
         func=search_documents,
+        coroutine=search_documents_async,
         name="search_documents",
         description=(
             "Search uploaded files (documents, code, spreadsheets, slides, and image captions/OCR) using the "
