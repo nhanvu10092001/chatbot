@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional
 from langchain_core.documents import Document
 from pydantic import BaseModel, Field
 
+from .mmr import apply_mmr_to_documents
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,6 +32,17 @@ class LLMRerankResult(BaseModel):
 
 class BaseReranker(ABC):
     """Abstract base class for document rerankers."""
+
+    def __init__(
+        self,
+        embeddings: Any = None,
+        mmr_enabled: bool = False,
+        mmr_lambda: float = 0.7,
+        **kwargs: Any,
+    ):
+        self.embeddings = embeddings
+        self.mmr_enabled = mmr_enabled
+        self.mmr_lambda = mmr_lambda
 
     @abstractmethod
     async def rerank(
@@ -63,7 +76,20 @@ class BaseReranker(ABC):
 class FlashRankReranker(BaseReranker):
     """Lightweight reranker using FlashRank (no GPU required, ~30ms/query)."""
 
-    def __init__(self, model_name: str = "ms-marco-MiniLM-L-12-v2", **kwargs):
+    def __init__(
+        self,
+        model_name: str = "ms-marco-MiniLM-L-12-v2",
+        embeddings: Any = None,
+        mmr_enabled: bool = False,
+        mmr_lambda: float = 0.7,
+        **kwargs,
+    ):
+        super().__init__(
+            embeddings=embeddings,
+            mmr_enabled=mmr_enabled,
+            mmr_lambda=mmr_lambda,
+            **kwargs,
+        )
         self.model_name = model_name
         self._ranker = None
 
@@ -97,18 +123,26 @@ class FlashRankReranker(BaseReranker):
 
             # Map back to Documents, sorted by score desc
             reranked = []
-            for result in results[:top_k]:
+            for result in results:
                 idx = result["id"]
                 doc = documents[idx]
                 doc.metadata["rerank_score"] = result["score"]
                 doc.metadata["rerank_provider"] = "flashrank"
                 reranked.append(doc)
 
+            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+                return apply_mmr_to_documents(
+                    documents=reranked,
+                    embeddings=self.embeddings,
+                    top_k=top_k,
+                    lambda_mult=self.mmr_lambda,
+                )
+
             logger.info(
-                f"FlashRank reranked {len(documents)} → {len(reranked)} docs "
+                f"FlashRank reranked {len(documents)} → {len(reranked[:top_k])} docs "
                 f"(scores: {[round(r['score'], 3) for r in results[:top_k]]})"
             )
-            return reranked
+            return reranked[:top_k]
 
         except ImportError:
             logger.warning("flashrank not installed, returning docs without reranking")
@@ -134,7 +168,20 @@ class FlashRankReranker(BaseReranker):
 class CrossEncoderReranker(BaseReranker):
     """High-quality reranker using HuggingFace CrossEncoder models."""
 
-    def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3", **kwargs):
+    def __init__(
+        self,
+        model_name: str = "BAAI/bge-reranker-v2-m3",
+        embeddings: Any = None,
+        mmr_enabled: bool = False,
+        mmr_lambda: float = 0.7,
+        **kwargs,
+    ):
+        super().__init__(
+            embeddings=embeddings,
+            mmr_enabled=mmr_enabled,
+            mmr_lambda=mmr_lambda,
+            **kwargs,
+        )
         self.model_name = model_name
         self._model = None
 
@@ -164,16 +211,24 @@ class CrossEncoderReranker(BaseReranker):
             scored_docs.sort(key=lambda x: x[1], reverse=True)
 
             reranked = []
-            for doc, score in scored_docs[:top_k]:
+            for doc, score in scored_docs:
                 doc.metadata["rerank_score"] = float(score)
                 doc.metadata["rerank_provider"] = "cross_encoder"
                 reranked.append(doc)
 
+            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+                return apply_mmr_to_documents(
+                    documents=reranked,
+                    embeddings=self.embeddings,
+                    top_k=top_k,
+                    lambda_mult=self.mmr_lambda,
+                )
+
             logger.info(
-                f"CrossEncoder reranked {len(documents)} → {len(reranked)} docs "
+                f"CrossEncoder reranked {len(documents)} → {len(reranked[:top_k])} docs "
                 f"(top score: {round(scored_docs[0][1], 3) if scored_docs else 0.0})"
             )
-            return reranked
+            return reranked[:top_k]
 
         except ImportError:
             logger.warning("sentence-transformers not installed, returning docs without reranking")
@@ -199,7 +254,21 @@ class CrossEncoderReranker(BaseReranker):
 class LLMReranker(BaseReranker):
     """Reranker using any standard LangChain LLM (GPT, Claude, etc.)."""
 
-    def __init__(self, llm: Any, max_chars_per_doc: int = 1200, **kwargs):
+    def __init__(
+        self,
+        llm: Any,
+        max_chars_per_doc: int = 1200,
+        embeddings: Any = None,
+        mmr_enabled: bool = False,
+        mmr_lambda: float = 0.7,
+        **kwargs,
+    ):
+        super().__init__(
+            embeddings=embeddings,
+            mmr_enabled=mmr_enabled,
+            mmr_lambda=mmr_lambda,
+            **kwargs,
+        )
         self.llm = llm
         self.max_chars_per_doc = max_chars_per_doc
 
@@ -288,14 +357,22 @@ Example Output:
                 ranking = self._parse_ranking(raw_text, len(documents))
 
             reranked = []
-            for position, idx in enumerate(ranking[:top_k]):
+            for position, idx in enumerate(ranking):
                 doc = documents[idx]
-                doc.metadata["rerank_score"] = float(1.0 - (position / len(ranking)))
+                doc.metadata["rerank_score"] = float(1.0 - (position / max(len(ranking), 1)))
                 doc.metadata["rerank_provider"] = "llm"
                 reranked.append(doc)
 
-            logger.info(f"LLM reranked {len(documents)} → {len(reranked)} docs.")
-            return reranked
+            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+                return apply_mmr_to_documents(
+                    documents=reranked,
+                    embeddings=self.embeddings,
+                    top_k=top_k,
+                    lambda_mult=self.mmr_lambda,
+                )
+
+            logger.info(f"LLM reranked {len(documents)} → {len(reranked[:top_k])} docs.")
+            return reranked[:top_k]
 
         except Exception as e:
             logger.error(f"LLM reranking failed: {e}")
@@ -333,14 +410,22 @@ Example Output:
                 ranking = self._parse_ranking(raw_text, len(documents))
 
             reranked = []
-            for position, idx in enumerate(ranking[:top_k]):
+            for position, idx in enumerate(ranking):
                 doc = documents[idx]
-                doc.metadata["rerank_score"] = float(1.0 - (position / len(ranking)))
+                doc.metadata["rerank_score"] = float(1.0 - (position / max(len(ranking), 1)))
                 doc.metadata["rerank_provider"] = "llm"
                 reranked.append(doc)
 
-            logger.info(f"LLM sync reranked {len(documents)} → {len(reranked)} docs.")
-            return reranked
+            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+                return apply_mmr_to_documents(
+                    documents=reranked,
+                    embeddings=self.embeddings,
+                    top_k=top_k,
+                    lambda_mult=self.mmr_lambda,
+                )
+
+            logger.info(f"LLM sync reranked {len(documents)} → {len(reranked[:top_k])} docs.")
+            return reranked[:top_k]
 
         except Exception as e:
             logger.error(f"LLM sync reranking failed: {e}")
@@ -364,12 +449,14 @@ class RerankerFactory:
         cls,
         config: Dict[str, Any],
         llm: Any = None,
+        embeddings: Any = None,
     ) -> Optional[BaseReranker]:
         """Create a reranker from config dict.
 
         Args:
             config: The config dict (reads `reranking` section).
             llm: LLM instance for LLM-based reranker.
+            embeddings: Optional embeddings model for MMR post-reranking diversity.
 
         Returns:
             BaseReranker instance, or None if reranking is disabled.
@@ -380,24 +467,39 @@ class RerankerFactory:
             return None
 
         provider = rerank_config.get("provider", "flashrank").lower()
-        provider_config = rerank_config.get(provider, {})
+        provider_config = rerank_config.get(provider, {}).copy()
+
+        mmr_config = rerank_config.get("mmr", {})
+        mmr_enabled = mmr_config.get("enabled", False)
+        mmr_lambda = float(mmr_config.get("lambda_mult", 0.7))
 
         if provider not in cls._registry:
             logger.warning(f"Unknown reranker provider '{provider}', using flashrank")
             provider = "flashrank"
-            provider_config = rerank_config.get(provider, {})
+            provider_config = rerank_config.get(provider, {}).copy()
 
         reranker_cls = cls._registry[provider]
 
-        if provider == "llm":
-            return reranker_cls(llm=llm, **provider_config)
+        common_kwargs = {
+            "embeddings": embeddings,
+            "mmr_enabled": mmr_enabled,
+            "mmr_lambda": mmr_lambda,
+        }
 
-        return reranker_cls(**provider_config)
+        if provider == "llm":
+            return reranker_cls(llm=llm, **common_kwargs, **provider_config)
+
+        return reranker_cls(**common_kwargs, **provider_config)
 
     # Backward compat aliases
     @classmethod
-    def create(cls, config: Dict[str, Any], llm: Any = None) -> Optional[BaseReranker]:
-        return cls.create_reranker(config, llm=llm)
+    def create(
+        cls,
+        config: Dict[str, Any],
+        llm: Any = None,
+        embeddings: Any = None,
+    ) -> Optional[BaseReranker]:
+        return cls.create_reranker(config, llm=llm, embeddings=embeddings)
 
     @classmethod
     def register(cls, name: str, reranker_cls: type):
@@ -410,9 +512,10 @@ async def rerank_documents(
     config: Dict[str, Any],
     llm: Any = None,
     top_k: Optional[int] = None,
+    embeddings: Any = None,
 ) -> List[Document]:
     """Convenience function to rerank documents asynchronously using config."""
-    reranker = RerankerFactory.create_reranker(config, llm=llm)
+    reranker = RerankerFactory.create_reranker(config, llm=llm, embeddings=embeddings)
     if reranker is None:
         return documents
 
@@ -433,9 +536,10 @@ def rerank_documents_sync(
     config: Dict[str, Any],
     llm: Any = None,
     top_k: Optional[int] = None,
+    embeddings: Any = None,
 ) -> List[Document]:
     """Convenience function to rerank documents synchronously using config."""
-    reranker = RerankerFactory.create_reranker(config, llm=llm)
+    reranker = RerankerFactory.create_reranker(config, llm=llm, embeddings=embeddings)
     if reranker is None:
         return documents
 

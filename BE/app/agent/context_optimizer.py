@@ -191,6 +191,8 @@ def format_passages_xml(
         score_attrs = []
         if p.get("rerank_score") is not None:
             score_attrs.append(f'rerank="{p["rerank_score"]:.4f}"')
+        if p.get("mmr_rank") is not None:
+            score_attrs.append(f'mmr_rank="{p["mmr_rank"]}"')
         if p.get("hybrid_rrf_score") is not None:
             score_attrs.append(f'rrf="{p["hybrid_rrf_score"]:.4f}"')
         elif p.get("relevance_score") is not None:

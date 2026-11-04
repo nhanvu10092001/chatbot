@@ -39,8 +39,8 @@
 2. **`llm-utils-llm`**: Model provider factory (`LLMFactory`, `EmbeddingsFactory`) for OpenAI and Anthropic models.
 3. **`llm-utils-vector`**: Provider implementations for vector stores, including Qdrant and PostgreSQL (`pgvector`).
 4. **`llm-utils-parser`**: Multi-format document parser supporting PDF (PyMuPDF), Office documents, code files, and OCR engine integrations (Tesseract, PaddleOCR, DeepSeek, Docling).
-5. **`llm-utils-reranker`**: Second-stage reranking capabilities including FlashRank, CrossEncoder, and LLM-based rerankers.
-6. **`llm-utils-rag`**: Core RAG package providing `IndexingService`, `QueryService`, `DeletionService`, `ParentChildChunker` (Small-to-Big), `ContextualChunkerWrapper` (Anthropic-style localized chunk contextualization with concurrent async batching), `LateChunkerWrapper` (boundary context framing & character/token span tracking), `QueryTransformPipeline` (Step-Back, Decomposition, Expansion, Contextual), `HybridRetriever` (Dense PGVector + Sparse BM25 via Weighted RRF), Cross-Encoder/FlashRank/LLM Reranking, and `AdaptiveRAGPipeline` (parallel `DocumentGrader` + `QueryRewriter`).
+5. **`llm-utils-reranker`**: Second-stage reranking capabilities including FlashRank, CrossEncoder, LLM-based rerankers, and Maximal Marginal Relevance (MMR) post-reranking diversity selection (`apply_mmr_to_documents`, `compute_mmr`).
+6. **`llm-utils-rag`**: Core RAG package providing `IndexingService`, `QueryService`, `DeletionService`, `ParentChildChunker` (Small-to-Big), `ContextualChunkerWrapper` (Anthropic-style localized chunk contextualization with concurrent async batching), `LateChunkerWrapper` (boundary context framing & character/token span tracking), `QueryTransformPipeline` (Step-Back, Decomposition, Expansion, Contextual), `HybridRetriever` (Dense PGVector + Sparse BM25 via Weighted RRF), Cross-Encoder/FlashRank/LLM Reranking with MMR Diversity Selection, and `AdaptiveRAGPipeline` (parallel `DocumentGrader` + `QueryRewriter`).
 7. **`llm-utils-graph-rag`**: Standalone Graph RAG library package in the monorepo (not used by the active `BE/` & `FE/` application).
 8. **`llm-utils-subagent`**: Wrapper framework for building stateless subagents (Simple, ReAct, and Graph subagents).
 9. **`llm-utils-mcp`**: Model Context Protocol (MCP) server, FastMCP integrations, and OpenAPI transformation utilities.
@@ -57,7 +57,7 @@
   - `security.py`: Guardrail engine checking for prompt injection, jailbreak attempts, and malicious input.
   - `tools.py`: LangChain structured tool declarations exposing 3 SOTA retrieval tools over PostgreSQL `pgvector`:
     - `list_indexed_documents`: Lists all uploaded documents, their status, and chunk counts.
-    - `search_documents`: Runs the 5-stage SOTA retrieval pipeline (Query Transform -> Hybrid Dense+BM25 RRF -> Cross-Encoder Rerank -> Adaptive CRAG -> Parent-Child Expansion) with optional `filename_filter` and `top_k`.
+    - `search_documents`: Runs the 5-stage SOTA retrieval pipeline (Query Transform -> Hybrid Dense+BM25 RRF with expanded candidate pool k=35 -> Cross-Encoder Rerank with MMR Diversity -> Adaptive CRAG -> Parent-Child Expansion) with optional `filename_filter` and `top_k`.
     - `get_document_chunks`: Reads sequential passages of a specific document by `filename` with pagination (`limit`, `offset`).
 - **Services Layer (`BE/app/services/`)**:
   - `registry.py`: Thread-safe, lazy-initialized singleton manager (`get_services()`) managing shared RAG services (`RAGPlugin`, `IndexingService`, `QueryService`, `DeletionService`, `Reranker`).

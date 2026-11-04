@@ -85,9 +85,16 @@ class QueryService:
             return RetrieverFactory.combined_retriever(combined)
         return combined[0]
 
-    def _build_reranker(self, llm):
+    def _build_reranker(self, llm, embeddings=None):
         """Build a reranker from config (or None if disabled)."""
-        return RerankerFactory.create(self.config, llm=llm)
+        if embeddings is None:
+            try:
+                embeddings_config = self.config.get("embeddings", {})
+                embeddings = EmbeddingsFactory.create_embeddings(embeddings_config)
+            except Exception as e:
+                logger.debug("Could not initialize embeddings for reranker MMR: %s", e)
+                embeddings = None
+        return RerankerFactory.create(self.config, llm=llm, embeddings=embeddings)
 
     def _create_rag_chain(
         self,
@@ -99,7 +106,8 @@ class QueryService:
         context = context or {}
         rag_config = self.config.get("retrieval", {})
         use_semantic = rag_config.get("use_semantic_chain", False)
-        reranker = self._build_reranker(llm)
+        embeddings = context.get("embeddings")
+        reranker = self._build_reranker(llm, embeddings=embeddings)
         rerank_top_k = int(
             context.get("top_k")
             or self.config.get("reranking", {}).get("top_k", 5)
@@ -288,6 +296,8 @@ class QueryService:
                 "category": meta.get("category"),
                 "relevance_score": meta.get("similarity_score"),
                 "rerank_score": meta.get("rerank_score"),
+                "mmr_score": meta.get("mmr_score"),
+                "mmr_rank": meta.get("mmr_rank"),
                 "hybrid_rrf_score": meta.get("hybrid_rrf_score"),
                 "bm25_score": meta.get("bm25_score"),
                 "retrieved_via_child": meta.get("retrieved_via_child"),
@@ -319,6 +329,7 @@ class QueryService:
         embeddings = EmbeddingsFactory.create_embeddings(
             self.config.get("embeddings", {})
         )
+        context_with_embeddings = {**context, "embeddings": embeddings}
         vector_provider = self._get_vector_provider(context)
 
         vectorstore = (
@@ -331,8 +342,8 @@ class QueryService:
         )
 
         llm = LLMFactory.create_llm(self.config.get("llm", {}))
-        retriever = self._build_retriever(context, vectorstore, llm)
-        chain = self._create_rag_chain(retriever, llm, context=context)
+        retriever = self._build_retriever(context_with_embeddings, vectorstore, llm)
+        chain = self._create_rag_chain(retriever, llm, context=context_with_embeddings)
 
         t0 = time.perf_counter()
         response = await chain.ainvoke({"question": query})

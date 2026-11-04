@@ -9,6 +9,10 @@ from .reranker import (
     rerank_documents,
     rerank_documents_sync,
 )
+from .mmr import (
+    compute_mmr,
+    apply_mmr_to_documents,
+)
 
 __all__ = [
     "BaseReranker",
@@ -18,4 +22,6 @@ __all__ = [
     "RerankerFactory",
     "rerank_documents",
     "rerank_documents_sync",
+    "compute_mmr",
+    "apply_mmr_to_documents",
 ]

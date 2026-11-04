@@ -34,15 +34,15 @@ retriever:
   hybrid:
     dense_weight: 0.7
     sparse_weight: 0.3
-    k: 15
-    bm25_k: 15
+    k: 30
+    bm25_k: 30
     bm25_params:
       k1: 1.5
       b: 0.75
   vector_store_retriever:
     search_type: "similarity"
     search_kwargs:
-      k: 15
+      k: 35
 
 # Pre-Retrieval Query Transformation Pipeline
 # Note: Can be enabled for standalone RAG queries; when using the Deep Agent loop,
@@ -68,6 +68,12 @@ reranking:
   enabled: true
   provider: "cross_encoder" # "flashrank" | "cross_encoder" | "llm"
   top_k: 5
+  candidate_k: 20
+
+  # Maximal Marginal Relevance (MMR) for post-reranking diversity and deduplication
+  mmr:
+    enabled: true
+    lambda_mult: 0.7  # 0.7 = 70% relevance + 30% diversity
 
   # Configuration block for FlashRank provider
   flashrank:
