@@ -1,5 +1,6 @@
 """Semantic Cache Service for high-speed query response caching."""
 
+import asyncio
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -48,56 +49,64 @@ class SemanticCacheService:
             if hasattr(embeddings_model, "aembed_query"):
                 query_vec = await embeddings_model.aembed_query(clean_query)
             else:
-                query_vec = embeddings_model.embed_query(clean_query)
+                query_vec = await asyncio.to_thread(embeddings_model.embed_query, clean_query)
             query_arr = np.array(query_vec, dtype=np.float32)
         except Exception as e:
             logger.warning(f"Failed to embed query for semantic cache check: {e}")
             return None
 
-        db = SessionLocal()
-        try:
-            records = db.query(SemanticQueryCache).order_by(SemanticQueryCache.id.desc()).limit(self.max_entries).all()
-            if not records:
-                return None
-
-            best_sim = -1.0
-            best_match: Optional[SemanticQueryCache] = None
-
-            for rec in records:
-                try:
-                    cached_vec = np.array(json.loads(rec.embedding_json), dtype=np.float32)
-                    sim = _cosine_similarity(query_arr, cached_vec)
-                    if sim > best_sim:
-                        best_sim = sim
-                        best_match = rec
-                except Exception:
-                    continue
-
-            if best_match and best_sim >= self.similarity_threshold:
-                logger.info(
-                    f"Semantic cache HIT (similarity={best_sim:.4f} >= {self.similarity_threshold}): "
-                    f"'{clean_query}' matched '{best_match.query}'"
+        def _lookup_sync() -> Optional[Dict[str, Any]]:
+            db = SessionLocal()
+            try:
+                records = (
+                    db.query(SemanticQueryCache)
+                    .order_by(SemanticQueryCache.id.desc())
+                    .limit(self.max_entries)
+                    .all()
                 )
-                citations = []
-                if best_match.citations_json:
-                    try:
-                        citations = json.loads(best_match.citations_json)
-                    except Exception:
-                        citations = []
-                return {
-                    "query": best_match.query,
-                    "response": best_match.response,
-                    "citations": citations,
-                    "similarity": round(best_sim, 4),
-                }
+                if not records:
+                    return None
 
-            logger.debug(f"Semantic cache MISS for '{clean_query}' (best similarity={best_sim:.4f})")
-            return None
-        except Exception as e:
-            logger.warning(f"Error querying semantic cache: {e}")
-            return None
-        finally:
-            db.close()
+                best_sim = -1.0
+                best_match: Optional[SemanticQueryCache] = None
+
+                for rec in records:
+                    try:
+                        cached_vec = np.array(json.loads(rec.embedding_json), dtype=np.float32)
+                        sim = _cosine_similarity(query_arr, cached_vec)
+                        if sim > best_sim:
+                            best_sim = sim
+                            best_match = rec
+                    except Exception:
+                        continue
+
+                if best_match and best_sim >= self.similarity_threshold:
+                    logger.info(
+                        f"Semantic cache HIT (similarity={best_sim:.4f} >= {self.similarity_threshold}): "
+                        f"'{clean_query}' matched '{best_match.query}'"
+                    )
+                    citations = []
+                    if best_match.citations_json:
+                        try:
+                            citations = json.loads(best_match.citations_json)
+                        except Exception:
+                            citations = []
+                    return {
+                        "query": best_match.query,
+                        "response": best_match.response,
+                        "citations": citations,
+                        "similarity": round(best_sim, 4),
+                    }
+
+                logger.debug(f"Semantic cache MISS for '{clean_query}' (best similarity={best_sim:.4f})")
+                return None
+            except Exception as e:
+                logger.warning(f"Error querying semantic cache: {e}")
+                return None
+            finally:
+                db.close()
+
+        return await asyncio.to_thread(_lookup_sync)
 
     async def set(
         self,
@@ -119,30 +128,33 @@ class SemanticCacheService:
             if hasattr(embeddings_model, "aembed_query"):
                 query_vec = await embeddings_model.aembed_query(clean_query)
             else:
-                query_vec = embeddings_model.embed_query(clean_query)
+                query_vec = await asyncio.to_thread(embeddings_model.embed_query, clean_query)
         except Exception as e:
             logger.warning(f"Failed to embed query for semantic cache store: {e}")
             return
 
-        db = SessionLocal()
-        try:
-            citations_str = json.dumps(citations or [])
-            embedding_str = json.dumps(query_vec)
+        def _store_sync() -> None:
+            db = SessionLocal()
+            try:
+                citations_str = json.dumps(citations or [])
+                embedding_str = json.dumps(query_vec)
 
-            entry = SemanticQueryCache(
-                query=clean_query,
-                embedding_json=embedding_str,
-                response=clean_response,
-                citations_json=citations_str,
-            )
-            db.add(entry)
-            db.commit()
-            logger.info(f"Cached query '{clean_query}' in semantic cache.")
-        except Exception as e:
-            db.rollback()
-            logger.warning(f"Error saving to semantic cache: {e}")
-        finally:
-            db.close()
+                entry = SemanticQueryCache(
+                    query=clean_query,
+                    embedding_json=embedding_str,
+                    response=clean_response,
+                    citations_json=citations_str,
+                )
+                db.add(entry)
+                db.commit()
+                logger.info(f"Cached query '{clean_query}' in semantic cache.")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"Error saving to semantic cache: {e}")
+            finally:
+                db.close()
+
+        await asyncio.to_thread(_store_sync)
 
     def invalidate(self) -> None:
         """Clear all entries from the semantic cache."""

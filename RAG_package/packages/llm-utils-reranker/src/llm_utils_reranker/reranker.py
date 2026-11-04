@@ -6,6 +6,7 @@ Each reranker supports both async (rerank) and sync (rerank_sync) execution path
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Optional
 from langchain_core.documents import Document
 from pydantic import BaseModel, Field
 
-from .mmr import apply_mmr_to_documents
+from .mmr import apply_mmr_to_documents, aapply_mmr_to_documents
 
 logger = logging.getLogger(__name__)
 
@@ -99,20 +100,15 @@ class FlashRankReranker(BaseReranker):
             self._ranker = Ranker(model_name=self.model_name)
         return self._ranker
 
-    def _perform_rerank(self, query: str, documents: List[Document], top_k: int) -> List[Document]:
-        if not documents:
-            return []
-
-        documents = self._deduplicate(documents)
-        if len(documents) <= 1:
-            return documents[:top_k]
-
+    def _score_documents_sync(
+        self, query: str, documents: List[Document], top_k: int
+    ) -> Optional[List[Document]]:
+        """Score and sort documents synchronously using FlashRank (without MMR)."""
         try:
             from flashrank import RerankRequest
 
             ranker = self._get_ranker()
 
-            # Convert to FlashRank format
             passages = [
                 {"id": i, "text": doc.page_content, "meta": doc.metadata}
                 for i, doc in enumerate(documents)
@@ -121,7 +117,6 @@ class FlashRankReranker(BaseReranker):
             request = RerankRequest(query=query, passages=passages)
             results = ranker.rerank(request)
 
-            # Map back to Documents, sorted by score desc
             reranked = []
             for result in results:
                 idx = result["id"]
@@ -130,31 +125,65 @@ class FlashRankReranker(BaseReranker):
                 doc.metadata["rerank_provider"] = "flashrank"
                 reranked.append(doc)
 
-            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
-                return apply_mmr_to_documents(
-                    documents=reranked,
-                    embeddings=self.embeddings,
-                    top_k=top_k,
-                    lambda_mult=self.mmr_lambda,
-                )
-
             logger.info(
                 f"FlashRank reranked {len(documents)} → {len(reranked[:top_k])} docs "
                 f"(scores: {[round(r['score'], 3) for r in results[:top_k]]})"
             )
-            return reranked[:top_k]
-
+            return reranked
         except ImportError:
             logger.warning("flashrank not installed, returning docs without reranking")
-            return documents[:top_k]
+            return None
         except Exception as e:
             logger.error(f"FlashRank reranking failed: {e}")
+            return None
+
+    def _perform_rerank(self, query: str, documents: List[Document], top_k: int) -> List[Document]:
+        if not documents:
+            return []
+
+        documents = self._deduplicate(documents)
+        if len(documents) <= 1:
             return documents[:top_k]
+
+        reranked = self._score_documents_sync(query, documents, top_k)
+        if reranked is None:
+            return documents[:top_k]
+
+        if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+            return apply_mmr_to_documents(
+                documents=reranked,
+                embeddings=self.embeddings,
+                top_k=top_k,
+                lambda_mult=self.mmr_lambda,
+            )
+
+        return reranked[:top_k]
 
     async def rerank(
         self, query: str, documents: List[Document], top_k: int = 5
     ) -> List[Document]:
-        return self._perform_rerank(query, documents, top_k)
+        if not documents:
+            return []
+
+        documents = self._deduplicate(documents)
+        if len(documents) <= 1:
+            return documents[:top_k]
+
+        reranked = await asyncio.to_thread(
+            self._score_documents_sync, query, documents, top_k
+        )
+        if reranked is None:
+            return documents[:top_k]
+
+        if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+            return await aapply_mmr_to_documents(
+                documents=reranked,
+                embeddings=self.embeddings,
+                top_k=top_k,
+                lambda_mult=self.mmr_lambda,
+            )
+
+        return reranked[:top_k]
 
     def rerank_sync(
         self, query: str, documents: List[Document], top_k: int = 5
@@ -191,22 +220,16 @@ class CrossEncoderReranker(BaseReranker):
             self._model = CrossEncoder(self.model_name)
         return self._model
 
-    def _perform_rerank(self, query: str, documents: List[Document], top_k: int) -> List[Document]:
-        if not documents:
-            return []
-
-        documents = self._deduplicate(documents)
-        if len(documents) <= 1:
-            return documents[:top_k]
-
+    def _score_documents_sync(
+        self, query: str, documents: List[Document], top_k: int
+    ) -> Optional[List[Document]]:
+        """Score and sort documents synchronously using CrossEncoder (without MMR)."""
         try:
             model = self._get_model()
 
-            # Prepare pairs: (query, doc_text)
             pairs = [[query, doc.page_content] for doc in documents]
             scores = model.predict(pairs)
 
-            # Sort documents by score desc
             scored_docs = list(zip(documents, scores))
             scored_docs.sort(key=lambda x: x[1], reverse=True)
 
@@ -216,31 +239,65 @@ class CrossEncoderReranker(BaseReranker):
                 doc.metadata["rerank_provider"] = "cross_encoder"
                 reranked.append(doc)
 
-            if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
-                return apply_mmr_to_documents(
-                    documents=reranked,
-                    embeddings=self.embeddings,
-                    top_k=top_k,
-                    lambda_mult=self.mmr_lambda,
-                )
-
             logger.info(
                 f"CrossEncoder reranked {len(documents)} → {len(reranked[:top_k])} docs "
                 f"(top score: {round(scored_docs[0][1], 3) if scored_docs else 0.0})"
             )
-            return reranked[:top_k]
-
+            return reranked
         except ImportError:
             logger.warning("sentence-transformers not installed, returning docs without reranking")
-            return documents[:top_k]
+            return None
         except Exception as e:
             logger.error(f"CrossEncoder reranking failed: {e}")
+            return None
+
+    def _perform_rerank(self, query: str, documents: List[Document], top_k: int) -> List[Document]:
+        if not documents:
+            return []
+
+        documents = self._deduplicate(documents)
+        if len(documents) <= 1:
             return documents[:top_k]
+
+        reranked = self._score_documents_sync(query, documents, top_k)
+        if reranked is None:
+            return documents[:top_k]
+
+        if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+            return apply_mmr_to_documents(
+                documents=reranked,
+                embeddings=self.embeddings,
+                top_k=top_k,
+                lambda_mult=self.mmr_lambda,
+            )
+
+        return reranked[:top_k]
 
     async def rerank(
         self, query: str, documents: List[Document], top_k: int = 5
     ) -> List[Document]:
-        return self._perform_rerank(query, documents, top_k)
+        if not documents:
+            return []
+
+        documents = self._deduplicate(documents)
+        if len(documents) <= 1:
+            return documents[:top_k]
+
+        reranked = await asyncio.to_thread(
+            self._score_documents_sync, query, documents, top_k
+        )
+        if reranked is None:
+            return documents[:top_k]
+
+        if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
+            return await aapply_mmr_to_documents(
+                documents=reranked,
+                embeddings=self.embeddings,
+                top_k=top_k,
+                lambda_mult=self.mmr_lambda,
+            )
+
+        return reranked[:top_k]
 
     def rerank_sync(
         self, query: str, documents: List[Document], top_k: int = 5
@@ -364,7 +421,7 @@ Example Output:
                 reranked.append(doc)
 
             if self.mmr_enabled and self.embeddings is not None and len(reranked) > 1:
-                return apply_mmr_to_documents(
+                return await aapply_mmr_to_documents(
                     documents=reranked,
                     embeddings=self.embeddings,
                     top_k=top_k,

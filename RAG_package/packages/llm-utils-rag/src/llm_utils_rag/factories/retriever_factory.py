@@ -12,11 +12,17 @@ class RetrieverFactory:
     """Factory for creating advanced retriever instances for RAG applications."""
 
     _providers = {}
+    _async_providers = {}
 
     @classmethod
     def register_provider(cls, name: str, factory_func):
         """Register a new retriever provider factory function."""
         cls._providers[name.lower()] = factory_func
+
+    @classmethod
+    def register_async_provider(cls, name: str, factory_func):
+        """Register an async retriever provider factory function."""
+        cls._async_providers[name.lower()] = factory_func
 
     @classmethod
     def create_retriever(
@@ -27,7 +33,7 @@ class RetrieverFactory:
         metadata: dict = {},
         **kwargs: Any,
     ) -> VectorStoreRetriever:
-        """Create a retriever instance based on configuration."""
+        """Create a retriever instance based on configuration (sync)."""
         provider = config.get("provider", "vector_store_retriever").lower()
         provider_config = config.get(provider, {}).copy()
 
@@ -49,6 +55,54 @@ class RetrieverFactory:
         search_type = provider_config.pop("search_type", "similarity")
 
         # Pass common arguments and provider-specific config as kwargs
+        return cls._providers[provider](
+            llm=llm,
+            vectorstore=vectorstore,
+            cfg=provider_config,
+            search_kwargs=search_kwargs,
+            search_type=search_type,
+            **kwargs,
+        )
+
+    @classmethod
+    async def acreate_retriever(
+        cls,
+        config: Dict[str, Any],
+        vectorstore: VectorStore,
+        llm: BaseLanguageModel,
+        metadata: dict = {},
+        **kwargs: Any,
+    ) -> VectorStoreRetriever:
+        """Create a retriever instance asynchronously on the active event loop."""
+        provider = config.get("provider", "vector_store_retriever").lower()
+        provider_config = config.get(provider, {}).copy()
+
+        if provider not in cls._providers and provider not in cls._async_providers:
+            cls._try_register_common_providers()
+
+        if provider not in cls._providers and provider not in cls._async_providers:
+            raise ValueError(f"Unsupported retriever provider: {provider}")
+
+        search_kwargs = {**provider_config.pop("search_kwargs", {}), "filter": metadata}
+        filter_obj = search_kwargs.get("filter") or {}
+        if any(k in filter_obj for k in ("filename", "file_id")):
+            search_kwargs.update(
+                {
+                    "k": 100
+                }
+            )
+        search_type = provider_config.pop("search_type", "similarity")
+
+        if provider in cls._async_providers:
+            return await cls._async_providers[provider](
+                llm=llm,
+                vectorstore=vectorstore,
+                cfg=provider_config,
+                search_kwargs=search_kwargs,
+                search_type=search_type,
+                **kwargs,
+            )
+
         return cls._providers[provider](
             llm=llm,
             vectorstore=vectorstore,
@@ -416,9 +470,54 @@ class RetrieverFactory:
                     k=k,
                 )
 
+            async def acreate_hybrid_retriever(
+                llm: Optional[BaseLanguageModel] = None,
+                vectorstore: Optional[VectorStore] = None,
+                cfg: Optional[Dict[str, Any]] = {},
+                **kwargs,
+            ):
+                """Async factory for HybridRetriever using BM25Retriever.afrom_vectorstore."""
+                from ..utils.retrieval.bm25_retriever import BM25Retriever
+                from ..utils.retrieval.hybrid_retriever import HybridRetriever
+
+                dense_weight = cfg.get("dense_weight", 0.7)
+                sparse_weight = cfg.get("sparse_weight", 0.3)
+                bm25_k = cfg.get("bm25_k", 15)
+                bm25_params = cfg.get("bm25_params", {"k1": 1.5, "b": 0.75})
+                search_kwargs = kwargs.get("search_kwargs", {})
+                k = search_kwargs.get("k") or cfg.get("k", 15)
+                search_kwargs["k"] = k
+                kwargs["search_kwargs"] = search_kwargs
+                metadata_filter = search_kwargs.get("filter") or {}
+
+                dense = vectorstore.as_retriever(**kwargs)
+
+                try:
+                    sparse = await BM25Retriever.afrom_vectorstore(
+                        vectorstore,
+                        k=bm25_k,
+                        bm25_params=bm25_params,
+                        metadata_filter=metadata_filter,
+                    )
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "Async BM25 index failed (%s), falling back to dense-only", e
+                    )
+                    return dense
+
+                return HybridRetriever(
+                    sparse_retriever=sparse,
+                    dense_retriever=dense,
+                    sparse_weight=sparse_weight,
+                    dense_weight=dense_weight,
+                    k=k,
+                )
+
             cls.register_provider("hybrid", create_hybrid_retriever)
-            # Keep backward compat alias
             cls.register_provider("hybrid_search", create_hybrid_retriever)
+            cls.register_async_provider("hybrid", acreate_hybrid_retriever)
+            cls.register_async_provider("hybrid_search", acreate_hybrid_retriever)
 
         except Exception:
             pass
@@ -527,7 +626,29 @@ class RetrieverFactory:
                     vectorstore, k=k, fetch_k=bm25_k * 100, bm25_params=bm25_params
                 )
 
+            async def acreate_bm25_retriever(
+                llm: Optional[BaseLanguageModel] = None,
+                vectorstore: Optional[VectorStore] = None,
+                cfg: Optional[Dict[str, Any]] = {},
+                **kwargs,
+            ):
+                from ..utils.retrieval.bm25_retriever import BM25Retriever
+
+                bm25_k = cfg.get("bm25_k", 10)
+                bm25_params = cfg.get("bm25_params", {"k1": 1.5, "b": 0.75})
+                k = kwargs.get("search_kwargs", {}).get("k", 5)
+                metadata_filter = kwargs.get("search_kwargs", {}).get("filter") or {}
+
+                return await BM25Retriever.afrom_vectorstore(
+                    vectorstore,
+                    k=k,
+                    fetch_k=bm25_k * 100,
+                    bm25_params=bm25_params,
+                    metadata_filter=metadata_filter,
+                )
+
             cls.register_provider("bm25", create_bm25_retriever)
+            cls.register_async_provider("bm25", acreate_bm25_retriever)
 
         except Exception:
             pass
@@ -618,25 +739,46 @@ class RetrieverFactory:
                         *,
                         run_manager=None,
                     ) -> TList[Document]:
-                        """Sync version — runs async pipeline in event loop."""
+                        """Sync version — uses transform_sync if available."""
                         try:
-                            loop = asyncio.get_event_loop()
-                            if loop.is_running():
-                                # Already in async context
-                                import concurrent.futures
-                                with concurrent.futures.ThreadPoolExecutor() as pool:
-                                    variants = pool.submit(
-                                        asyncio.run, pipeline.transform(query)
-                                    ).result()
+                            if hasattr(pipeline, "transform_sync"):
+                                variants = pipeline.transform_sync(query)
                             else:
-                                variants = loop.run_until_complete(pipeline.transform(query))
-                        except RuntimeError:
+                                variants = [query]
+                        except Exception:
                             variants = [query]
 
                         # Retrieve with each variant and merge
                         all_docs = {}
                         for variant in variants:
                             docs = base_retriever.invoke(variant)
+                            for doc in docs:
+                                key = hash(doc.page_content.strip())
+                                if key not in all_docs:
+                                    all_docs[key] = doc
+
+                        return list(all_docs.values())
+
+                    async def _aget_relevant_documents(
+                        self,
+                        query: str,
+                        *,
+                        run_manager=None,
+                    ) -> TList[Document]:
+                        """Async version — runs async pipeline and base_retriever.ainvoke on the active event loop."""
+                        try:
+                            variants = await pipeline.transform(query)
+                        except Exception:
+                            variants = [query]
+
+                        variant_results = await asyncio.gather(
+                            *(base_retriever.ainvoke(v) for v in variants),
+                            return_exceptions=True,
+                        )
+                        all_docs = {}
+                        for docs in variant_results:
+                            if isinstance(docs, Exception) or not docs:
+                                continue
                             for doc in docs:
                                 key = hash(doc.page_content.strip())
                                 if key not in all_docs:

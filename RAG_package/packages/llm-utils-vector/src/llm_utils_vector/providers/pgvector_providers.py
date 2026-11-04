@@ -22,7 +22,7 @@ class PGVectorProviderSync(VectorStoreProvider):
                 from sqlalchemy import create_engine
 
                 connection_string = self.config.get_connection_string(is_async=False)
-                self._engine = create_engine(connection_string)
+                self._engine = create_engine(connection_string, pool_pre_ping=True)
             except ImportError as e:
                 raise VectorStoreProviderError(
                     "PGVector dependencies not installed. Install with: pip install langchain-postgres psycopg[binary]"
@@ -72,23 +72,21 @@ class PGVectorProviderAsync(VectorStoreProvider):
         self._engine = None
 
     def _get_engine(self):
-        """Get or create async SQLAlchemy engine."""
-        if self._engine is None:
-            try:
-                from sqlalchemy.ext.asyncio import create_async_engine
+        """Create an async SQLAlchemy engine bound to the current async context."""
+        try:
+            from sqlalchemy.ext.asyncio import create_async_engine
 
-                connection_string = self.config.get_connection_string(is_async=True)
-                self._engine = create_async_engine(connection_string)
-            except ImportError as e:
-                raise VectorStoreProviderError(
-                    "PGVector dependencies not installed. Install with: pip install langchain-postgres psycopg[binary]"
-                ) from e
-            except Exception as e:
-                raise VectorStoreConnectionError(
-                    f"Failed to connect to PGVector at {self.config.host}:{self.config.port}: {str(e)}"
-                ) from e
-
-        return self._engine
+            connection_string = self.config.get_connection_string(is_async=True)
+            self._engine = create_async_engine(connection_string, pool_pre_ping=True)
+            return self._engine
+        except ImportError as e:
+            raise VectorStoreProviderError(
+                "PGVector dependencies not installed. Install with: pip install langchain-postgres psycopg[binary]"
+            ) from e
+        except Exception as e:
+            raise VectorStoreConnectionError(
+                f"Failed to connect to PGVector at {self.config.host}:{self.config.port}: {str(e)}"
+            ) from e
 
     def create_vectorstore(
         self, embeddings: Embeddings, collection_name: str, **kwargs

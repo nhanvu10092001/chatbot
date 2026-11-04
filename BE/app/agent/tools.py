@@ -1,5 +1,6 @@
 """LangChain tool definitions for SOTA Multi-Stage Agentic RAG & Multimodal Image Storage (UUIDv7 file_id)."""
 
+import asyncio
 import base64
 import json
 import logging
@@ -713,10 +714,108 @@ def inspect_image(
         return f"Error inspecting image '{image_id_or_key}': {str(e)}"
 
 
+async def list_indexed_documents_async(
+    file_type_filter: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Async wrapper for list_indexed_documents to avoid blocking the event loop."""
+    return await asyncio.to_thread(
+        list_indexed_documents, file_type_filter, status_filter, config
+    )
+
+
+async def get_document_chunks_async(
+    file_id: str,
+    limit: int = 6,
+    offset: int = 0,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Async wrapper for get_document_chunks to avoid blocking the event loop."""
+    return await asyncio.to_thread(
+        get_document_chunks, file_id, limit, offset, config
+    )
+
+
+async def search_similar_images_async(
+    reference_image_id_or_key: str,
+    file_ids: Optional[List[str]] = None,
+    top_k: int = 5,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Async wrapper for search_similar_images to avoid blocking the event loop."""
+    return await asyncio.to_thread(
+        search_similar_images, reference_image_id_or_key, file_ids, top_k, config
+    )
+
+
+async def search_images_by_text_async(
+    query: str,
+    file_ids: Optional[List[str]] = None,
+    top_k: int = 5,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Async wrapper for search_images_by_text to avoid blocking the event loop."""
+    return await asyncio.to_thread(
+        search_images_by_text, query, file_ids, top_k, config
+    )
+
+
+async def inspect_image_async(
+    image_id_or_key: str,
+    question: str = "Describe everything visible in this image in detail.",
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    """Asynchronously read and analyze an image using the Vision LLM on the active event loop."""
+    logger.info(f"Agent inspecting image (async) '{image_id_or_key}' with question: '{question}'")
+    try:
+        img_bytes, rec, mime_type = await asyncio.to_thread(
+            _load_image_bytes_and_record, image_id_or_key
+        )
+        b64_img = base64.b64encode(img_bytes).decode("utf-8")
+
+        services = get_services()
+        msg = HumanMessage(
+            content=[
+                {"type": "text", "text": question},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{b64_img}"},
+                },
+            ]
+        )
+        resp = await services.llm.ainvoke([msg], config=config)
+        vision_answer = resp.content if isinstance(resp.content, str) else str(resp.content)
+
+        header = f"[Vision Analysis for '{image_id_or_key}']"
+        if rec:
+            header = (
+                f"[Vision Analysis | file_id: '{rec['id']}' | Filename: '{rec['filename']}' | "
+                f"Dimensions: {rec.get('width')}x{rec.get('height')} | "
+                f"Image Link: ![{rec['filename']}](/api/files/{rec['id']}/content)]"
+            )
+        return f"{header}\n\n{vision_answer}"
+    except Exception as e:
+        logger.error(f"Async vision inspection failed for '{image_id_or_key}': {e}", exc_info=True)
+        try:
+            from app.services.document_service import get_file_by_id
+            rec = await asyncio.to_thread(get_file_by_id, image_id_or_key.strip())
+            if rec:
+                return (
+                    f"[Stored Image Metadata for file_id='{rec['id']}' ('{rec['filename']}')]\n"
+                    f"Caption: {rec.get('caption') or 'N/A'}\n"
+                    f"OCR Text: {rec.get('ocr_text') or 'N/A'}"
+                )
+        except Exception:
+            pass
+        return f"Error inspecting image '{image_id_or_key}': {str(e)}"
+
+
 def get_agent_tools():
     """Build and return the SOTA Agentic RAG + Multimodal Image Storage toolset (UUIDv7 file_id)."""
     list_docs_tool = StructuredTool.from_function(
         func=list_indexed_documents,
+        coroutine=list_indexed_documents_async,
         name="list_indexed_documents",
         description=(
             "List all files (documents, images, code, spreadsheets, presentations) in the unified storage, "
@@ -740,6 +839,7 @@ def get_agent_tools():
 
     read_chunks_tool = StructuredTool.from_function(
         func=get_document_chunks,
+        coroutine=get_document_chunks_async,
         name="get_document_chunks",
         description=(
             "Read sequential passages or extracted metadata of a specific file by its exact UUIDv7 `file_id` "
@@ -750,6 +850,7 @@ def get_agent_tools():
 
     similar_images_tool = StructuredTool.from_function(
         func=search_similar_images,
+        coroutine=search_similar_images_async,
         name="search_similar_images",
         description=(
             "Find visually similar images in storage using OpenCLIP ViT-L-14 embeddings. "
@@ -760,6 +861,7 @@ def get_agent_tools():
 
     search_images_text_tool = StructuredTool.from_function(
         func=search_images_by_text,
+        coroutine=search_images_by_text_async,
         name="search_images_by_text",
         description=(
             "Search for images in storage by visual description using OpenCLIP ViT-L-14 cross-modal text-to-image embeddings."
@@ -769,6 +871,7 @@ def get_agent_tools():
 
     inspect_image_tool = StructuredTool.from_function(
         func=inspect_image,
+        coroutine=inspect_image_async,
         name="inspect_image",
         description=(
             "Directly read and analyze an image (by UUIDv7 `file_id` or `chat-temp/...` key) using the Vision LLM "

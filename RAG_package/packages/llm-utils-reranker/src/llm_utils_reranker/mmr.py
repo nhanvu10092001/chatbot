@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, List, Optional, Sequence
 
@@ -161,4 +162,68 @@ def apply_mmr_to_documents(
 
     except Exception as e:
         logger.warning(f"MMR execution failed: {e}. Falling back to top_k by score.", exc_info=True)
+        return documents[:top_k]
+
+
+async def aapply_mmr_to_documents(
+    documents: List[Document],
+    embeddings: Optional[Embeddings] = None,
+    top_k: int = 5,
+    lambda_mult: float = 0.7,
+    relevance_scores: Optional[List[float]] = None,
+) -> List[Document]:
+    """Asynchronously applies MMR selection to a list of reranked documents using an embedding model."""
+    if not documents:
+        return []
+
+    if len(documents) <= 1 or top_k <= 0:
+        return documents[:top_k]
+
+    if relevance_scores is None:
+        scores = []
+        for doc in documents:
+            score = (
+                doc.metadata.get("rerank_score")
+                or doc.metadata.get("hybrid_rrf_score")
+                or doc.metadata.get("relevance_score")
+                or 1.0
+            )
+            scores.append(float(score))
+    else:
+        scores = list(relevance_scores)
+
+    if embeddings is None:
+        logger.debug("No embeddings model provided for MMR; returning top_k by score.")
+        return documents[:top_k]
+
+    try:
+        texts = [doc.page_content for doc in documents]
+        if hasattr(embeddings, "aembed_documents"):
+            doc_vectors = await embeddings.aembed_documents(texts)
+        else:
+            doc_vectors = await asyncio.to_thread(embeddings.embed_documents, texts)
+
+        selected_indices = compute_mmr(
+            doc_embeddings=np.array(doc_vectors),
+            relevance_scores=scores,
+            top_k=top_k,
+            lambda_mult=lambda_mult,
+        )
+
+        selected_docs: List[Document] = []
+        for rank, idx in enumerate(selected_indices, start=1):
+            doc = documents[idx]
+            doc.metadata["mmr_rank"] = rank
+            doc.metadata["mmr_lambda"] = lambda_mult
+            doc.metadata["mmr_score"] = float(scores[idx])
+            selected_docs.append(doc)
+
+        logger.info(
+            f"MMR (async) selected {len(selected_docs)} diverse docs from {len(documents)} candidates "
+            f"(lambda={lambda_mult}, top_k={top_k})"
+        )
+        return selected_docs
+
+    except Exception as e:
+        logger.warning(f"Async MMR execution failed: {e}. Falling back to top_k by score.", exc_info=True)
         return documents[:top_k]

@@ -12,6 +12,7 @@ from .reranker import (
 from .mmr import (
     compute_mmr,
     apply_mmr_to_documents,
+    aapply_mmr_to_documents,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "rerank_documents_sync",
     "compute_mmr",
     "apply_mmr_to_documents",
+    "aapply_mmr_to_documents",
 ]

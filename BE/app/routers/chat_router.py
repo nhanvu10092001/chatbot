@@ -282,7 +282,9 @@ async def _stream_to_ws(
 
         from app.agent.context_optimizer import trim_chat_history
 
-        scope_note = _build_scope_and_attachment_context(selected_file_ids, last_attachments)
+        scope_note = await asyncio.to_thread(
+            _build_scope_and_attachment_context, selected_file_ids, last_attachments
+        )
 
         raw_formatted = []
         for idx, msg in enumerate(messages):

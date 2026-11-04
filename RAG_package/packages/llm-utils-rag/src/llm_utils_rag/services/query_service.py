@@ -96,6 +96,41 @@ class QueryService:
             return RetrieverFactory.combined_retriever(combined)
         return combined[0]
 
+    async def _build_retriever_async(self, context, vectorstore, llm):
+        """Asynchronously build a (possibly combined) retriever from vs_id list."""
+        retriever_config = self.config.get(
+            "retriever", {"provider": "vector_store_retriever"}
+        )
+        metadata_filter = self._build_metadata_filter(context)
+        combined = []
+        vs_id_list = context.get("vs_id", [])
+
+        if not vs_id_list:
+            metadata = {**metadata_filter}
+            retriever = await RetrieverFactory.acreate_retriever(
+                config=retriever_config,
+                vectorstore=vectorstore,
+                llm=llm,
+                metadata=metadata,
+            )
+            combined.append(retriever)
+        else:
+            for vs_id_metadata in vs_id_list:
+                metadata = {**metadata_filter}
+                if vs_id_metadata and vs_id_metadata.strip():
+                    metadata["vs_id"] = vs_id_metadata
+                retriever = await RetrieverFactory.acreate_retriever(
+                    config=retriever_config,
+                    vectorstore=vectorstore,
+                    llm=llm,
+                    metadata=metadata,
+                )
+                combined.append(retriever)
+
+        if len(combined) > 1:
+            return RetrieverFactory.combined_retriever(combined)
+        return combined[0]
+
     def _build_reranker(self, llm, embeddings=None):
         """Build a reranker from config (or None if disabled)."""
         if embeddings is None:
@@ -201,20 +236,14 @@ class QueryService:
             docs = self._expand_parent_chunks(docs)
             return docs
 
-        def retrieve_and_rerank_sync( payload: Dict[str, Any]) -> Dict[str, Any]:
+        def retrieve_and_rerank_sync(payload: Dict[str, Any]) -> Dict[str, Any]:
             question = payload["question"]
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    import concurrent.futures
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                        docs = pool.submit(
-                            asyncio.run, retrieve_and_rerank_async(question)
-                        ).result()
-                else:
-                    docs = loop.run_until_complete(retrieve_and_rerank_async(question))
-            except RuntimeError:
-                docs = asyncio.run(retrieve_and_rerank_async(question))
+            docs = retriever.invoke(question)
+            if reranker and docs:
+                docs = reranker.rerank_sync(question, docs, top_k=rerank_top_k)
+            elif docs:
+                docs = docs[:rerank_top_k]
+            docs = self._expand_parent_chunks(docs)
 
             return {
                 "context": format_docs(docs),
@@ -353,17 +382,59 @@ class QueryService:
                     pass
 
     def query_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
-        """Query documents synchronously (delegates to query_async using async vectorstore)."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
+        """Query documents synchronously using synchronous vectorstore and retriever."""
+        query, collection_name = self._validate_query_context(context)
 
-        if loop is not None and loop.is_running():
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(asyncio.run, self.query_async(context)).result()
-        return asyncio.run(self.query_async(context))
+        embeddings = EmbeddingsFactory.create_embeddings(
+            self.config.get("embeddings", {})
+        )
+        context_with_embeddings = {**context, "embeddings": embeddings}
+        vector_provider = self._get_vector_provider(context)
+
+        vectorstore = None
+        try:
+            vectorstore = VectorStoreFactory.get_existing_vectorstore_with_config(
+                provider=vector_provider,
+                embeddings=embeddings,
+                collection_name=collection_name,
+                config=self.config,
+            )
+
+            llm = LLMFactory.create_llm(self.config.get("llm", {}))
+            retriever = self._build_retriever(context_with_embeddings, vectorstore, llm)
+            chain = self._create_rag_chain(retriever, llm, context=context_with_embeddings)
+
+            t0 = time.perf_counter()
+            response = chain.invoke({"question": query})
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+            result, docs = self._parse_response(response)
+        finally:
+            if vectorstore is not None and hasattr(vectorstore, "close"):
+                try:
+                    vectorstore.close()
+                except Exception:
+                    pass
+
+        reranking_meta = {}
+        if docs and docs[0].metadata.get("rerank_provider"):
+            reranking_meta = {
+                "reranker": docs[0].metadata.get("rerank_provider"),
+                "scores": [round(d.metadata.get("rerank_score", 0), 4) for d in docs],
+            }
+
+        return {
+            "status": "success",
+            "query": query,
+            "answer": result,
+            "collection_name": collection_name,
+            "sources": self._build_sources(docs),
+            "retrieval_metadata": {
+                "chunks_returned": len(docs),
+                "retrieval_time_ms": elapsed_ms,
+                **reranking_meta,
+            },
+        }
 
     # ── Async query ────────────────────────────────────────────────────
 
@@ -390,7 +461,9 @@ class QueryService:
             )
 
             llm = LLMFactory.create_llm(self.config.get("llm", {}))
-            retriever = self._build_retriever(context_with_embeddings, vectorstore, llm)
+            retriever = await self._build_retriever_async(
+                context_with_embeddings, vectorstore, llm
+            )
             chain = self._create_rag_chain(retriever, llm, context=context_with_embeddings)
 
             t0 = time.perf_counter()

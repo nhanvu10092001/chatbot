@@ -10,7 +10,10 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from langchain_core.callbacks import CallbackManagerForRetrieverRun
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForRetrieverRun,
+    CallbackManagerForRetrieverRun,
+)
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 
@@ -63,6 +66,42 @@ class BM25Retriever(BaseRetriever):
         instance._build_index()
         return instance
 
+    @staticmethod
+    def _apply_metadata_filter(
+        docs: List[Document], active_filter: Dict[str, Any]
+    ) -> List[Document]:
+        """Filter documents in memory according to active_filter."""
+        if not active_filter or not docs:
+            return docs
+
+        def _matches_filter(d_meta: dict, fk: str, fv: Any) -> bool:
+            val = d_meta.get(fk)
+            if val is None and fk in ("filename", "file_id"):
+                val = d_meta.get("unique_filename")
+            if isinstance(fv, dict) and "$in" in fv:
+                allowed = set(fv["$in"])
+                return (
+                    val in allowed
+                    or d_meta.get("unique_filename") in allowed
+                    or d_meta.get("filename") in allowed
+                )
+            if isinstance(fv, (list, tuple, set)):
+                allowed = set(fv)
+                return val in allowed or d_meta.get("unique_filename") in allowed
+            return (
+                val == fv
+                or (fk in ("filename", "file_id") and d_meta.get("unique_filename") == fv)
+            )
+
+        return [
+            d
+            for d in docs
+            if all(
+                _matches_filter(d.metadata or {}, fk, fv)
+                for fk, fv in active_filter.items()
+            )
+        ]
+
     @classmethod
     def from_vectorstore(
         cls,
@@ -72,68 +111,146 @@ class BM25Retriever(BaseRetriever):
         bm25_params: Optional[Dict[str, float]] = None,
         metadata_filter: Optional[Dict[str, Any]] = None,
     ) -> "BM25Retriever":
-        """Build BM25 index by fetching docs from a vectorstore (optionally filtered).
+        """Build BM25 index synchronously by fetching docs from a sync vectorstore."""
+        active_filter = {
+            k_f: v_f for k_f, v_f in (metadata_filter or {}).items() if v_f is not None
+        }
+        docs: List[Document] = []
 
-        Args:
-            vectorstore: LangChain VectorStore instance.
-            k: Number of results to return per query.
-            fetch_k: Max docs to fetch from vectorstore for indexing.
-            bm25_params: BM25 tuning parameters.
-            metadata_filter: Optional metadata filter dict (e.g., {"filename": "doc.pdf"}).
-        """
-        active_filter = {k_f: v_f for k_f, v_f in (metadata_filter or {}).items() if v_f is not None}
+        # Avoid calling sync similarity_search if vectorstore is in async_mode
+        if getattr(vectorstore, "async_mode", False):
+            logger.warning(
+                "BM25Retriever.from_vectorstore called on async_mode vectorstore; "
+                "use await BM25Retriever.afrom_vectorstore() instead."
+            )
+            return cls.from_documents([], k=k, bm25_params=bm25_params)
 
-        # Fetch documents from vectorstore
         try:
             if active_filter:
                 docs = vectorstore.similarity_search("", k=fetch_k, filter=active_filter)
             else:
                 docs = vectorstore.similarity_search("", k=fetch_k)
         except Exception:
-            logger.warning("similarity_search('') failed, trying get()")
+            logger.debug("similarity_search('') failed, trying fallback fetch")
+            if hasattr(vectorstore, "_make_sync_session"):
+                try:
+                    from sqlalchemy import text as sql_text
+
+                    coll_name = getattr(vectorstore, "collection_name", "documents")
+                    with vectorstore._make_sync_session() as session:
+                        rows = session.execute(
+                            sql_text(
+                                """
+                                SELECT e.document, e.cmetadata
+                                FROM langchain_pg_embedding e
+                                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                                WHERE c.name = :coll_name
+                                LIMIT :fetch_k
+                                """
+                            ),
+                            {"coll_name": coll_name, "fetch_k": fetch_k},
+                        ).fetchall()
+                        docs = [
+                            Document(
+                                page_content=r[0] or "",
+                                metadata=r[1] if isinstance(r[1], dict) else {},
+                            )
+                            for r in rows
+                        ]
+                except Exception as pg_err:
+                    logger.error("Failed to fetch docs from sync PGVector session: %s", pg_err)
+                    docs = []
+            elif hasattr(vectorstore, "get"):
+                try:
+                    result = vectorstore.get()
+                    docs = [
+                        Document(page_content=text, metadata=meta)
+                        for text, meta in zip(
+                            result.get("documents", []),
+                            result.get("metadatas", [{}] * len(result.get("documents", []))),
+                        )
+                    ]
+                except Exception as e:
+                    logger.error("Failed to fetch docs from vectorstore.get(): %s", e)
+                    docs = []
+
+        docs = cls._apply_metadata_filter(docs, active_filter)
+        logger.info("BM25 (sync): indexed %d documents from vectorstore", len(docs))
+        return cls.from_documents(docs, k=k, bm25_params=bm25_params)
+
+    @classmethod
+    async def afrom_vectorstore(
+        cls,
+        vectorstore: Any,
+        k: int = 5,
+        fetch_k: int = 10000,
+        bm25_params: Optional[Dict[str, float]] = None,
+        metadata_filter: Optional[Dict[str, Any]] = None,
+    ) -> "BM25Retriever":
+        """Build BM25 index asynchronously by fetching docs from an async or sync vectorstore."""
+        active_filter = {
+            k_f: v_f for k_f, v_f in (metadata_filter or {}).items() if v_f is not None
+        }
+        docs: List[Document] = []
+
+        # 1. Fast path for async PGVector: query documents directly via _make_async_session
+        # without making an extra embedding HTTP request for an empty string "".
+        if hasattr(vectorstore, "_make_async_session") and getattr(vectorstore, "async_mode", False):
             try:
-                result = vectorstore.get()
-                docs = [
-                    Document(page_content=text, metadata=meta)
-                    for text, meta in zip(
-                        result.get("documents", []),
-                        result.get("metadatas", [{}] * len(result.get("documents", []))),
+                from sqlalchemy import text as sql_text
+
+                if hasattr(vectorstore, "__apost_init__"):
+                    await vectorstore.__apost_init__()
+                coll_name = getattr(vectorstore, "collection_name", "documents")
+                async with vectorstore._make_async_session() as session:
+                    res = await session.execute(
+                        sql_text(
+                            """
+                            SELECT e.document, e.cmetadata
+                            FROM langchain_pg_embedding e
+                            JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                            WHERE c.name = :coll_name
+                            LIMIT :fetch_k
+                            """
+                        ),
+                        {"coll_name": coll_name, "fetch_k": fetch_k},
                     )
-                ]
-            except Exception as e:
-                logger.error("Failed to fetch docs from vectorstore: %s", e)
+                    rows = res.fetchall()
+                    docs = [
+                        Document(
+                            page_content=r[0] or "",
+                            metadata=r[1] if isinstance(r[1], dict) else {},
+                        )
+                        for r in rows
+                    ]
+            except Exception as pg_err:
+                logger.debug(
+                    "Direct async PGVector session fetch failed (%s), falling back to asimilarity_search",
+                    pg_err,
+                )
                 docs = []
 
-        if active_filter and docs:
-            def _matches_filter(d_meta: dict, fk: str, fv: Any) -> bool:
-                val = d_meta.get(fk)
-                if val is None and fk in ("filename", "file_id"):
-                    val = d_meta.get("unique_filename")
-                if isinstance(fv, dict) and "$in" in fv:
-                    allowed = set(fv["$in"])
-                    return (
-                        val in allowed
-                        or d_meta.get("unique_filename") in allowed
-                        or d_meta.get("filename") in allowed
-                    )
-                if isinstance(fv, (list, tuple, set)):
-                    allowed = set(fv)
-                    return val in allowed or d_meta.get("unique_filename") in allowed
-                return (
-                    val == fv
-                    or (fk in ("filename", "file_id") and d_meta.get("unique_filename") == fv)
-                )
+        # 2. Fallback to asimilarity_search if docs not yet loaded
+        if not docs and hasattr(vectorstore, "asimilarity_search"):
+            try:
+                if active_filter:
+                    docs = await vectorstore.asimilarity_search("", k=fetch_k, filter=active_filter)
+                else:
+                    docs = await vectorstore.asimilarity_search("", k=fetch_k)
+            except Exception as e:
+                logger.warning("Async asimilarity_search('') failed: %s", e)
+                docs = []
+        elif not docs and not getattr(vectorstore, "async_mode", False):
+            return cls.from_vectorstore(
+                vectorstore,
+                k=k,
+                fetch_k=fetch_k,
+                bm25_params=bm25_params,
+                metadata_filter=metadata_filter,
+            )
 
-            docs = [
-                d
-                for d in docs
-                if all(
-                    _matches_filter(d.metadata or {}, fk, fv)
-                    for fk, fv in active_filter.items()
-                )
-            ]
-
-        logger.info("BM25: indexed %d documents from vectorstore", len(docs))
+        docs = cls._apply_metadata_filter(docs, active_filter)
+        logger.info("BM25 (async): indexed %d documents from vectorstore", len(docs))
         return cls.from_documents(docs, k=k, bm25_params=bm25_params)
 
     def _build_index(self):
@@ -204,3 +321,12 @@ class BM25Retriever(BaseRetriever):
 
         logger.debug("BM25 returned %d docs for query: %s", len(results), query[:50])
         return results
+
+    async def _aget_relevant_documents(
+        self,
+        query: str,
+        *,
+        run_manager: Optional[AsyncCallbackManagerForRetrieverRun] = None,
+    ) -> List[Document]:
+        """Asynchronously retrieve documents matching the query using BM25."""
+        return self._get_relevant_documents(query)
