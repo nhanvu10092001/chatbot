@@ -145,6 +145,12 @@ services:
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: 8000
       CORS_ORIGINS: "http://localhost:3000,http://frontend:3000"
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      LANGFUSE_RELEASE: ${LANGFUSE_RELEASE:-0.1.0}
+      LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-development}
     depends_on:
       postgres:
         condition: service_healthy

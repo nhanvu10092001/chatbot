@@ -132,6 +132,31 @@ class Settings:
             or 100
         )
 
+        # Langfuse Observability Config
+        lf_dict = config_dict.get("langfuse", {})
+        lf_env_enabled = os.getenv("LANGFUSE_ENABLED")
+        if lf_env_enabled is not None:
+            self.langfuse_enabled = _parse_bool(lf_env_enabled)
+        else:
+            self.langfuse_enabled = _parse_bool(lf_dict.get("enabled", False))
+
+        self.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY") or lf_dict.get("public_key") or ""
+        self.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY") or lf_dict.get("secret_key") or ""
+        self.langfuse_host = (
+            os.getenv("LANGFUSE_HOST")
+            or os.getenv("LANGFUSE_BASE_URL")
+            or os.getenv("LANGFUSE_BASEURL")
+            or lf_dict.get("host")
+            or "https://cloud.langfuse.com"
+        )
+        self.langfuse_release = os.getenv("LANGFUSE_RELEASE") or lf_dict.get("release") or "0.1.0"
+        self.langfuse_environment = os.getenv("LANGFUSE_ENVIRONMENT") or lf_dict.get("environment") or "development"
+
+    @property
+    def is_langfuse_active(self) -> bool:
+        """Return True if Langfuse is explicitly enabled and keys are present."""
+        return bool(self.langfuse_enabled and self.langfuse_public_key and self.langfuse_secret_key)
+
     def validate(self):
         """Validate crucial parameters."""
         if self.llm_provider == "claude":

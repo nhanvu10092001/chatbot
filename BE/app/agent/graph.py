@@ -2,11 +2,69 @@
 
 import logging
 import threading
-from typing import Any, Optional
+import copy
+from typing import Any, Optional, Dict, List, Annotated
 
+from langchain_core.tools import tool, InjectedToolCallId, BaseTool
+from langchain_core.messages import ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, END
+from langgraph.prebuilt import InjectedState
+from langgraph.types import Command
+from deepagents.prompts import TASK_DESCRIPTION_PREFIX, TASK_DESCRIPTION_SUFFIX
+from deepagents.state import DeepAgentState
 
 logger = logging.getLogger(__name__)
+
+
+def create_traced_task_tool(agents: Dict[str, Any], other_agents_string: List[str]) -> BaseTool:
+    """Creates a subagent delegation tool that explicitly propagates RunnableConfig and Langfuse callbacks."""
+
+    @tool(
+        description=TASK_DESCRIPTION_PREFIX.format(other_agents=other_agents_string)
+        + TASK_DESCRIPTION_SUFFIX
+    )
+    async def task(
+        description: str,
+        subagent_type: str,
+        state: Annotated[DeepAgentState, InjectedState],
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        config: RunnableConfig,
+    ):
+        if subagent_type not in agents:
+            return f"Error: invoked agent of type {subagent_type}, the only allowed types are {[f'`{k}`' for k in agents]}"
+
+        sub_agent = agents[subagent_type]
+
+        # Clone config and enrich with subagent tracing metadata
+        sub_config: RunnableConfig = copy.deepcopy(config) if config else {}
+        sub_metadata = sub_config.setdefault("metadata", {})
+        sub_metadata["subagent_name"] = subagent_type
+        sub_metadata["subagent_role"] = "subagent"
+        sub_tags = list(sub_config.setdefault("tags", []))
+        if f"subagent:{subagent_type}" not in sub_tags:
+            sub_tags.append(f"subagent:{subagent_type}")
+        sub_config["tags"] = sub_tags
+        sub_config["run_name"] = f"Subagent:{subagent_type}"
+
+        # Execute subagent with ephemeral single-turn state and propagated callbacks
+        sub_state = dict(state)
+        sub_state["messages"] = [{"role": "user", "content": description}]
+        result = await sub_agent.ainvoke(sub_state, config=sub_config)
+
+        final_content = result["messages"][-1].content if result.get("messages") else "Subagent completed."
+        return Command(
+            update={
+                "files": result.get("files", {}),
+                "messages": [
+                    ToolMessage(
+                        final_content, tool_call_id=tool_call_id
+                    )
+                ],
+            }
+        )
+
+    return task
 
 _compiled_graph = None
 _lock = threading.Lock()
@@ -82,6 +140,18 @@ def _build_graph():
 
     subagents_cfg = cfg.get("subagents", {})
     subagents_list = subagents_cfg.get("agents", []) if subagents_cfg.get("enabled", True) else []
+
+    # Patch deepagents to ensure subagent delegation tool propagates RunnableConfig and Langfuse callbacks
+    import deepagents.sub_agent
+    import deepagents.graph
+
+    def _traced_create_task_tool(tools, instructions, subagents, model, state_schema):
+        agents = deepagents.sub_agent._get_agents(tools, instructions, subagents, model, state_schema)
+        other_agents_string = deepagents.sub_agent._get_subagent_description(subagents)
+        return create_traced_task_tool(agents, other_agents_string)
+
+    deepagents.sub_agent._create_task_tool = _traced_create_task_tool
+    deepagents.graph._create_task_tool = _traced_create_task_tool
 
     logger.info(
         f"Creating LangGraph Deep Agent with LLM model: {settings.llm_model} "

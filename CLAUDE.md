@@ -48,7 +48,7 @@
 
 ### Backend Architecture (`BE/`)
 - **Agent Subsystem (`BE/app/agent/`)**:
-  - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis with numbered `[1]`, `[2]` bracket citations). Invocations in `chat_router.py` pass a configurable `recursion_limit` (default: 100, configurable via `AGENT_RECURSION_LIMIT` / `RECURSION_LIMIT` env or `agent.recursion_limit` in YAML) to support long multi-turn tool loops without hitting LangGraph's default 25-step cap.
+  - `graph.py`: Main LangGraph agent state machine executing multi-turn workflows (`check_prompt_injection` -> `execute_agent` / `respond_unsafe`) with an iterative 4-step Agentic Retrieval Loop (Plan -> Multi-Path Search -> Critique/Reformulate -> Cited Synthesis with numbered `[1]`, `[2]` bracket citations). Invocations in `chat_router.py` pass a configurable `recursion_limit` (default: 100, configurable via `AGENT_RECURSION_LIMIT` / `RECURSION_LIMIT` env or `agent.recursion_limit` in YAML) to support long multi-turn tool loops without hitting LangGraph's default 25-step cap. Features `create_traced_task_tool` patching DeepAgents to inject `RunnableConfig` into subagent delegations, ensuring full hierarchical Langfuse tracing with `subagent:<name>` tags.
   - `context_optimizer.py`: High-efficiency, zero-LLM context optimization engine providing:
     - **Tool Message Pruning**: Folds prior large tool output payloads in multi-step agent reasoning into compact metadata, preserving recent evidence and slashing context window bloat by 60-80%.
     - **Deterministic History Trimming**: Sliding window ensuring strict Human/AI turn validation without extra LLM summarizer calls.
@@ -65,6 +65,7 @@
   - `router_service.py`: `QueryRouterService` for fast intent classification, routing conversational greetings and non-factual chat directly to the LLM while dispatching informational questions to full Agentic RAG.
   - `document_service.py`: Manages PostgreSQL document metadata and async background vector indexing/deletion pipelines.
   - `file_storage.py`: Handles raw file upload storage and retrieval using MinIO S3 object storage.
+  - `langfuse_service.py`: Centralized Langfuse observability and distributed tracing service providing request-scoped `CallbackHandler` instances, session tracking, subagent tagging, and safe event flushing.
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying API and WebSocket traffic to FastAPI).

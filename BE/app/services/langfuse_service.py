@@ -1,0 +1,121 @@
+"""Langfuse Observability & Tracing Service.
+
+Provides centralized management for Langfuse CallbackHandler creation,
+trace tagging, session correlation, and safe flushing for LangGraph,
+LangChain, and subagent executions.
+"""
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from app.config import settings
+
+logger = logging.getLogger("BE.services.langfuse_service")
+
+_CallbackHandler = None
+_callback_import_attempted = False
+
+
+def _get_callback_handler_cls():
+    """Lazily import CallbackHandler to prevent startup overhead when disabled."""
+    global _CallbackHandler, _callback_import_attempted
+    if _CallbackHandler is not None:
+        return _CallbackHandler
+    if _callback_import_attempted:
+        return None
+
+    _callback_import_attempted = True
+    try:
+        try:
+            from langfuse.langchain import CallbackHandler
+            _CallbackHandler = CallbackHandler
+            return _CallbackHandler
+        except ImportError:
+            from langfuse.callback import CallbackHandler
+            _CallbackHandler = CallbackHandler
+            return _CallbackHandler
+    except ImportError:
+        logger.warning("Langfuse package is not installed. Tracing is disabled.")
+        return None
+    except Exception as e:
+        logger.warning(f"Failed to import Langfuse CallbackHandler: {e}")
+        return None
+
+
+def is_langfuse_enabled() -> bool:
+    """Return True if Langfuse tracing is active and validly configured."""
+    return settings.is_langfuse_active
+
+
+def get_langfuse_callback_handler(
+    session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    tags: Optional[List[str]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> Optional[Any]:
+    """Create a new Langfuse CallbackHandler for an execution run.
+
+    Args:
+        session_id: Client conversation/session ID to group multi-turn dialogs.
+        user_id: User identifier if available.
+        tags: List of tags for categorizing traces in the Langfuse dashboard.
+        metadata: Arbitrary key-value metadata to attach to the trace.
+
+    Returns:
+        CallbackHandler instance if configured and enabled, else None.
+    """
+    if not is_langfuse_enabled():
+        return None
+
+    handler_cls = _get_callback_handler_cls()
+    if handler_cls is None:
+        return None
+
+    default_tags = ["graph-rag", "agentic-retrieval", settings.llm_provider]
+    if tags:
+        merged_tags = list(set(default_tags + tags))
+    else:
+        merged_tags = default_tags
+
+    base_metadata: Dict[str, Any] = {
+        "llm_model": settings.llm_model,
+        "llm_provider": settings.llm_provider,
+        "embeddings_model": settings.embeddings_model,
+        "recursion_limit": settings.recursion_limit,
+    }
+    if metadata:
+        base_metadata.update(metadata)
+
+    try:
+        handler = handler_cls(
+            public_key=settings.langfuse_public_key,
+            secret_key=settings.langfuse_secret_key,
+            host=settings.langfuse_host,
+            release=settings.langfuse_release,
+            session_id=session_id,
+            user_id=user_id or "anonymous",
+            tags=merged_tags,
+            metadata=base_metadata,
+        )
+        return handler
+    except Exception as e:
+        logger.warning(f"Failed to initialize Langfuse CallbackHandler: {e}", exc_info=True)
+        return None
+
+
+def flush_langfuse(handler: Optional[Any] = None) -> None:
+    """Flush pending Langfuse trace events safely without throwing exceptions."""
+    if handler is not None:
+        try:
+            if hasattr(handler, "flush") and callable(handler.flush):
+                handler.flush()
+        except Exception as e:
+            logger.debug(f"Langfuse handler flush ignored exception: {e}")
+
+    try:
+        from langfuse import get_client
+        client = get_client()
+        if client and hasattr(client, "flush") and callable(client.flush):
+            client.flush()
+    except Exception:
+        pass

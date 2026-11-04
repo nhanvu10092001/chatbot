@@ -565,6 +565,7 @@ export default function App() {
 
     wsRef.current!.send(JSON.stringify({
       type: 'chat',
+      session_id: sessionToUse.id,
       messages: updatedMessages.map((m) => ({ role: m.role, content: m.content })),
       config: {
         systemInstruction: config.systemInstruction,

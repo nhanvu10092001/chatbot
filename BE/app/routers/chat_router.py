@@ -4,13 +4,14 @@ import asyncio
 import json
 import logging
 from contextlib import suppress
-from typing import Any, List
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.agent.graph import get_compiled_graph
 from app.config import settings
 from app.schemas.chat import Message
+from app.services.langfuse_service import get_langfuse_callback_handler, flush_langfuse
 
 logger = logging.getLogger("BE.routers.chat_router")
 
@@ -124,100 +125,124 @@ def sanitize_tool_input(tool_input: Any) -> Any:
     return tool_input
 
 
-async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
+async def _stream_to_ws(
+    websocket: WebSocket,
+    messages: List[Message],
+    session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> None:
     from langchain_core.messages import HumanMessage, AIMessage
 
-    last_user_msg = ""
-    for msg in reversed(messages):
-        if msg.role == "user" and msg.content:
-            last_user_msg = msg.content.strip()
-            break
-
-    # 1. Semantic Cache Lookup (Giai đoạn 1)
-    if last_user_msg:
-        try:
-            from app.services.cache_service import get_cache_service
-            cached_result = await get_cache_service().get(last_user_msg)
-            if cached_result:
-                logger.info(f"Serving query from semantic cache (similarity={cached_result.get('similarity')})")
-                if cached_result.get("citations"):
-                    await websocket.send_json({
-                        "type": "citations",
-                        "citations": cached_result["citations"],
-                    })
-                await websocket.send_json({
-                    "type": "text_delta",
-                    "text": cached_result["response"],
-                    "content": cached_result["response"],
-                })
-                await websocket.send_json({"type": "done"})
-                return
-        except Exception as e:
-            logger.debug(f"Semantic cache lookup skipped: {e}")
-
-    # 2. Dynamic Query Routing (Giai đoạn 1)
-    if last_user_msg:
-        try:
-            from app.services.router_service import get_router_service
-            from app.services.registry import get_services
-            route_res = get_router_service().route(last_user_msg)
-            if route_res.route == "direct":
-                logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
-                llm = get_services().llm
-                direct_msgs = []
-                for m in messages:
-                    if m.role == "user":
-                        direct_msgs.append(HumanMessage(content=m.content))
-                    else:
-                        direct_msgs.append(AIMessage(content=m.content))
-
-                accumulated_direct = ""
-                async for chunk in llm.astream(direct_msgs):
-                    raw_c = getattr(chunk, "content", "")
-                    chunk_text = ""
-                    if isinstance(raw_c, str):
-                        chunk_text = raw_c
-                    elif isinstance(raw_c, list):
-                        chunk_text = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in raw_c)
-                    if chunk_text:
-                        accumulated_direct += chunk_text
-                        await websocket.send_json({
-                            "type": "text_delta",
-                            "text": chunk_text,
-                            "content": chunk_text,
-                        })
-
-                await websocket.send_json({"type": "done"})
-                return
-        except Exception as e:
-            logger.warning(f"Direct routing fallback to agent graph: {e}")
-
-    from app.agent.context_optimizer import trim_chat_history
-
-    raw_formatted = []
-    for msg in messages:
-        if msg.role == "user":
-            raw_formatted.append(HumanMessage(content=msg.content))
-        else:
-            raw_formatted.append(AIMessage(content=msg.content))
-
-    # Context Optimizer: Sliding window trimming to prevent context bloat while preserving turn integrity
-    formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
-
-    if len(raw_formatted) != len(formatted_messages):
-        logger.info(
-            f"Context Optimizer: Trimmed chat history from {len(raw_formatted)} to {len(formatted_messages)} messages"
-        )
-
-    logger.info(f"Invoking compiled agent graph with {len(formatted_messages)} messages")
-
-    accumulated_agent_text = ""
-    accumulated_citations: List[dict[str, Any]] = []
+    langfuse_handler = get_langfuse_callback_handler(
+        session_id=session_id,
+        user_id=user_id,
+        tags=["chat_stream"],
+        metadata={"num_messages": len(messages)},
+    )
+    callbacks = [langfuse_handler] if langfuse_handler else []
 
     try:
+        last_user_msg = ""
+        for msg in reversed(messages):
+            if msg.role == "user" and msg.content:
+                last_user_msg = msg.content.strip()
+                break
+
+        # 1. Semantic Cache Lookup (Giai đoạn 1)
+        if last_user_msg:
+            try:
+                from app.services.cache_service import get_cache_service
+                cached_result = await get_cache_service().get(last_user_msg)
+                if cached_result:
+                    logger.info(f"Serving query from semantic cache (similarity={cached_result.get('similarity')})")
+                    if cached_result.get("citations"):
+                        await websocket.send_json({
+                            "type": "citations",
+                            "citations": cached_result["citations"],
+                        })
+                    await websocket.send_json({
+                        "type": "text_delta",
+                        "text": cached_result["response"],
+                        "content": cached_result["response"],
+                    })
+                    await websocket.send_json({"type": "done"})
+                    return
+            except Exception as e:
+                logger.debug(f"Semantic cache lookup skipped: {e}")
+
+        # 2. Dynamic Query Routing (Giai đoạn 1)
+        if last_user_msg:
+            try:
+                from app.services.router_service import get_router_service
+                from app.services.registry import get_services
+                route_res = get_router_service().route(last_user_msg)
+                if route_res.route == "direct":
+                    logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
+                    llm = get_services().llm
+                    direct_msgs = []
+                    for m in messages:
+                        if m.role == "user":
+                            direct_msgs.append(HumanMessage(content=m.content))
+                        else:
+                            direct_msgs.append(AIMessage(content=m.content))
+
+                    accumulated_direct = ""
+                    direct_cfg = {"callbacks": callbacks} if callbacks else None
+                    async for chunk in llm.astream(direct_msgs, config=direct_cfg):
+                        raw_c = getattr(chunk, "content", "")
+                        chunk_text = ""
+                        if isinstance(raw_c, str):
+                            chunk_text = raw_c
+                        elif isinstance(raw_c, list):
+                            chunk_text = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in raw_c)
+                        if chunk_text:
+                            accumulated_direct += chunk_text
+                            await websocket.send_json({
+                                "type": "text_delta",
+                                "text": chunk_text,
+                                "content": chunk_text,
+                            })
+
+                    await websocket.send_json({"type": "done"})
+                    return
+            except Exception as e:
+                logger.warning(f"Direct routing fallback to agent graph: {e}")
+
+        from app.agent.context_optimizer import trim_chat_history
+
+        raw_formatted = []
+        for msg in messages:
+            if msg.role == "user":
+                raw_formatted.append(HumanMessage(content=msg.content))
+            else:
+                raw_formatted.append(AIMessage(content=msg.content))
+
+        # Context Optimizer: Sliding window trimming to prevent context bloat while preserving turn integrity
+        formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
+
+        if len(raw_formatted) != len(formatted_messages):
+            logger.info(
+                f"Context Optimizer: Trimmed chat history from {len(raw_formatted)} to {len(formatted_messages)} messages"
+            )
+
+        logger.info(f"Invoking compiled agent graph with {len(formatted_messages)} messages")
+
+        accumulated_agent_text = ""
+        accumulated_citations: List[dict[str, Any]] = []
+
+        agent_config: dict[str, Any] = {
+            "recursion_limit": settings.recursion_limit,
+            "callbacks": callbacks,
+            "metadata": {
+                "session_id": session_id,
+                "agent_role": "coordinator",
+            },
+            "run_name": "MainAgent",
+        }
+
         async for event in get_compiled_graph().astream_events(
             {"messages": formatted_messages},
-            config={"recursion_limit": settings.recursion_limit},
+            config=agent_config,
             version="v2",
         ):
             kind = event.get("event")
@@ -370,6 +395,9 @@ async def _stream_to_ws(websocket: WebSocket, messages: List[Message]) -> None:
             await websocket.send_json({"type": "error", "error": str(e)})
         except Exception:
             pass
+    finally:
+        if langfuse_handler:
+            flush_langfuse(langfuse_handler)
 
 
 @router.websocket("/ws/chat")
@@ -389,8 +417,12 @@ async def ws_chat(websocket: WebSocket) -> None:
                         await streaming_task
 
                 raw_messages = raw.get("messages", [])
+                session_id = raw.get("session_id") or raw.get("conversation_id")
+                user_id = raw.get("user_id")
                 messages = [Message(**m) if isinstance(m, dict) else m for m in raw_messages]
-                streaming_task = asyncio.create_task(_stream_to_ws(websocket, messages))
+                streaming_task = asyncio.create_task(
+                    _stream_to_ws(websocket, messages, session_id=session_id, user_id=user_id)
+                )
 
             elif msg_type == "cancel":
                 if streaming_task and not streaming_task.done():

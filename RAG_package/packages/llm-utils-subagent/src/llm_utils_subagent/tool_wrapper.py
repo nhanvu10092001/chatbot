@@ -18,6 +18,10 @@ from typing import Any, Callable, Dict, List, Optional, Type
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool as LangChainBaseTool
+from langchain_core.callbacks.manager import (
+    AsyncCallbackManagerForToolRun,
+    CallbackManagerForToolRun,
+)
 from pydantic import BaseModel, Field, PrivateAttr
 
 logger = logging.getLogger(__name__)
@@ -120,8 +124,15 @@ class SubagentTool(LangChainBaseTool):
 
     # ── Async execution (primary) ────────────────────────────────────────
 
-    async def _arun(self, query: str, context: str = "", **kwargs: Any) -> str:
-        """Execute the subagent with a fresh, ephemeral state."""
+    async def _arun(
+        self,
+        query: str,
+        context: str = "",
+        run_manager: Optional[AsyncCallbackManagerForToolRun] = None,
+        **kwargs: Any,
+    ) -> str:
+        """Execute the subagent with a fresh, ephemeral state and propagated callbacks."""
+        child_callbacks = run_manager.get_child() if run_manager else None
 
         # 1. Build fresh messages
         messages: list = []
@@ -136,11 +147,11 @@ class SubagentTool(LangChainBaseTool):
 
         # 2. Execute based on mode
         if self._mode == "graph":
-            result_text = await self._run_graph(messages, query, context, **kwargs)
+            result_text = await self._run_graph(messages, query, context, callbacks=child_callbacks, **kwargs)
         elif self._mode == "react" and self._tools:
-            result_text = await self._run_react(messages)
+            result_text = await self._run_react(messages, callbacks=child_callbacks)
         else:
-            result_text = await self._run_simple(messages)
+            result_text = await self._run_simple(messages, callbacks=child_callbacks)
 
         # 3. Optional post-processing
         if self._output_parser:
@@ -154,7 +165,13 @@ class SubagentTool(LangChainBaseTool):
 
     # ── Sync fallback ────────────────────────────────────────────────────
 
-    def _run(self, query: str, context: str = "", **kwargs: Any) -> str:
+    def _run(
+        self,
+        query: str,
+        context: str = "",
+        run_manager: Optional[CallbackManagerForToolRun] = None,
+        **kwargs: Any,
+    ) -> str:
         """Synchronous fallback — runs the async version in a new loop."""
         try:
             loop = asyncio.get_running_loop()
@@ -164,19 +181,26 @@ class SubagentTool(LangChainBaseTool):
         if loop and loop.is_running():
             import concurrent.futures
             with concurrent.futures.ThreadPoolExecutor() as pool:
-                return pool.submit(asyncio.run, self._arun(query, context, **kwargs)).result()
-        return asyncio.run(self._arun(query, context, **kwargs))
+                return pool.submit(asyncio.run, self._arun(query, context, run_manager=None, **kwargs)).result()
+        return asyncio.run(self._arun(query, context, run_manager=None, **kwargs))
 
     # ── Internal execution strategies ────────────────────────────────────
 
-    async def _run_simple(self, messages: list) -> str:
+    async def _run_simple(self, messages: list, callbacks: Optional[Any] = None) -> str:
         """Direct LLM call — no tool loop."""
         if not self._llm:
             raise ValueError(f"Subagent '{self.name}': LLM is required for simple mode")
-        response = await self._llm.ainvoke(messages)
+        config: Dict[str, Any] = {
+            "tags": [f"subagent:{self.name}"],
+            "metadata": {"subagent_name": self.name, "subagent_mode": "simple"},
+            "run_name": f"Subagent:{self.name}",
+        }
+        if callbacks:
+            config["callbacks"] = callbacks
+        response = await self._llm.ainvoke(messages, config=config)
         return str(response.content)
 
-    async def _run_react(self, messages: list) -> str:
+    async def _run_react(self, messages: list, callbacks: Optional[Any] = None) -> str:
         """ReAct agent loop with tools — fresh agent per call."""
         if not self._llm:
             raise ValueError(f"Subagent '{self.name}': LLM is required for react mode")
@@ -184,11 +208,20 @@ class SubagentTool(LangChainBaseTool):
         try:
             from langchain.agents import create_agent
             agent = create_agent(self._llm, tools=self._tools)
-        except ImportError:
+        except (ImportError, AttributeError):
             from langgraph.prebuilt import create_react_agent
             agent = create_react_agent(self._llm, tools=self._tools)
 
-        result = await agent.ainvoke({"messages": messages}, config={"recursion_limit": 100})
+        config: Dict[str, Any] = {
+            "recursion_limit": 100,
+            "tags": [f"subagent:{self.name}"],
+            "metadata": {"subagent_name": self.name, "subagent_mode": "react"},
+            "run_name": f"Subagent:{self.name}",
+        }
+        if callbacks:
+            config["callbacks"] = callbacks
+
+        result = await agent.ainvoke({"messages": messages}, config=config)
         return self._extract_result(result)
 
     async def _run_graph(
@@ -196,6 +229,7 @@ class SubagentTool(LangChainBaseTool):
         messages: list,
         query: str,
         context: str = "",
+        callbacks: Optional[Any] = None,
         **kwargs: Any,
     ) -> str:
         """Execute a custom LangGraph StateGraph — fresh state per call.
@@ -230,8 +264,17 @@ class SubagentTool(LangChainBaseTool):
                 "'compiled_graph' or 'graph_builder'"
             )
 
+        config: Dict[str, Any] = {
+            "recursion_limit": 100,
+            "tags": [f"subagent:{self.name}"],
+            "metadata": {"subagent_name": self.name, "subagent_mode": "graph"},
+            "run_name": f"Subagent:{self.name}",
+        }
+        if callbacks:
+            config["callbacks"] = callbacks
+
         # Invoke with fresh state — no history carried over
-        result = await graph.ainvoke({"messages": messages}, config={"recursion_limit": 100})
+        result = await graph.ainvoke({"messages": messages}, config=config)
         return self._extract_result(result)
 
     # ── Helpers ──────────────────────────────────────────────────────────

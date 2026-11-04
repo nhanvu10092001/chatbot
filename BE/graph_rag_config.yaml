@@ -34,8 +34,8 @@ retriever:
   hybrid:
     dense_weight: 0.7
     sparse_weight: 0.3
-    k: 30
-    bm25_k: 30
+    k: 35
+    bm25_k: 35
     bm25_params:
       k1: 1.5
       b: 0.75
@@ -68,7 +68,7 @@ reranking:
   enabled: true
   provider: "cross_encoder" # "flashrank" | "cross_encoder" | "llm"
   top_k: 5
-  candidate_k: 20
+  candidate_k: 35
 
   # Maximal Marginal Relevance (MMR) for post-reranking diversity and deduplication
   mmr:
@@ -210,3 +210,15 @@ subagents:
 # -----------------------------------------------------------------------------
 agent:
   recursion_limit: 100
+
+# -----------------------------------------------------------------------------
+# Observability & Tracing (Langfuse)
+# -----------------------------------------------------------------------------
+langfuse:
+  enabled: false
+  public_key: ""
+  secret_key: ""
+  host: "https://cloud.langfuse.com" # Or self-hosted endpoint
+  release: "0.1.0"
+  environment: "development"
+
