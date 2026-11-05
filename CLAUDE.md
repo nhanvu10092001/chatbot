@@ -80,16 +80,22 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 - **UUIDv7 & Data Model (`BE/app/utils/uuid7.py`, `BE/app/models.py`)**:
   - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `StorageFile` (`__tablename__ = "files"`).
   - Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
+- **Prompts Subsystem (`BE/app/prompts/`)**:
+  - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` (`BE/app/prompts/loader.py`) with YAML frontmatter stripping and `mtime`-based hot reload:
+    - `coordinator_system.md`: Main Coordinator Agent instructions tailored for zero-prompt per-turn file scoping.
+    - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt.
+    - `subagents/document_analyst.md`: Deep document analysis subagent system prompt (referenced via `prompt_file` in `graph_rag_config.yaml`).
+    - `vision_caption.md`: Vision LLM auto-captioning and keyword tagging prompt.
 - **Agent Subsystem (`BE/app/agent/`)**:
-  - `graph.py`: Main LangGraph agent state machine (`AgentState` includes `selected_file_ids: list[str]`) injecting active UUIDv7 file scope and chat image attachments (`temp_key`) into the system prompt.
+  - `graph.py`: Main LangGraph agent state machine loading instructions from `BE/app/prompts/` and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.
   - `context_optimizer.py`: Zero-LLM context optimization engine (Message Sanitization & Normalization to prevent context poisoning from failed turns, Tool Message Pruning, Deterministic History Trimming, XML `<passage id="1" file_id="..." file="..." chunk="0" score="...">` formatting, and Lost-in-the-Middle reordering).
-  - `tools.py`: Exposes **6 UUIDv7-based tools** (each registering both sync `func` and async `coroutine` handlers to avoid event-loop blocking or cross-loop errors):
-    1. `list_indexed_documents(file_type_filter)`: Lists all indexed files in storage with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
-    2. `search_documents(query, file_id_filter, file_ids, top_k)`: 5-stage SOTA hybrid retrieval scoped by single `file_id` or list of `file_ids` (UUIDv7).
-    3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) with legacy filename fallback.
-    4. `search_similar_images(file_id, temp_image_key, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim).
-    5. `search_images_by_text(query_text, top_k)`: Cross-modal text-to-image search using CLIP `ViT-L-14` text encoder + `documents` caption/OCR search.
-    6. `inspect_image(file_id, temp_image_key, question)`: Loads raw image bytes from MinIO and invokes the multimodal Vision LLM (`gpt-4o-mini` / Claude) to directly read and answer questions about the image.
+  - `tools.py`: Exposes **6 UUIDv7-based tools** (each registering both sync `func` and async `coroutine` handlers) enforcing **Out-of-Band Per-Turn File Scoping** via `RunnableConfig["configurable"]["selected_file_ids"]` (active `selected_file_ids` are never injected into the prompt; tools enforce a hard whitelist/intersection per turn):
+    1. `list_indexed_documents(file_type_filter, status_filter)`: Lists only the files accessible in the current turn's scope with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
+    2. `search_documents(query, file_id, file_ids, top_k)`: 5-stage SOTA hybrid retrieval automatically scoped to the current turn's `selected_file_ids` (or intersecting explicit `file_id`/`file_ids` against the turn whitelist).
+    3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) enforcing current turn file access control.
+    4. `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim) scoped to allowed turn files.
+    5. `search_images_by_text(query, file_ids, top_k)`: Cross-modal text-to-image search using CLIP `ViT-L-14` text encoder + `documents` caption/OCR search scoped to allowed turn files.
+    6. `inspect_image(image_id_or_key, question)`: Loads raw image bytes from MinIO (verifying turn access for storage `file_id`s while allowing ephemeral `chat-temp/...` attachments) and invokes the multimodal Vision LLM.
 - **Routers (`BE/app/routers/document_router.py`)**:
   - Exposes `/api/files` (and legacy `/api/documents` aliases):
     - `POST /api/files/upload` (50MB limit, 35+ extensions across documents, images, code, spreadsheets, presentations)
@@ -115,11 +121,17 @@ chatbot/
 ├── BE/                            # Backend FastAPI Application
 │   ├── app/                       # Application source package
 │   │   ├── agent/                 # LangGraph Agent & Guardrails Engine
-│   │   │   ├── graph.py           # LangGraph workflow definition & UUIDv7 file scope state
+│   │   │   ├── graph.py           # LangGraph workflow definition & RunnableConfig propagation
 │   │   │   ├── context_optimizer.py # Zero-LLM context optimizations & XML passage layout
 │   │   │   ├── llm.py             # LLM provider factory (Anthropic / OpenAI)
 │   │   │   ├── security.py        # Security & prompt injection guardrails
-│   │   │   └── tools.py           # 6 UUIDv7-based RAG & Multimodal Image tools
+│   │   │   └── tools.py           # 6 UUIDv7-based RAG & Multimodal Image tools (per-turn scoped)
+│   │   ├── prompts/               # Externalized Markdown (.md) System Prompts & Loader
+│   │   │   ├── loader.py          # Frontmatter-stripping, mtime-cached Markdown prompt loader
+│   │   │   ├── coordinator_system.md # Main Coordinator Agent system instructions
+│   │   │   ├── security_guardrail.md # Prompt injection detection instructions
+│   │   │   ├── vision_caption.md  # Vision LLM image auto-captioning prompt
+│   │   │   └── subagents/         # Subagent Markdown prompts (document_analyst.md)
 │   │   ├── services/              # Application logic & service registry
 │   │   │   ├── registry.py        # Thread-safe lazy RAG service registry
 │   │   │   ├── clip_client.py     # Async HTTP client for OpenCLIP ViT-L-14 service

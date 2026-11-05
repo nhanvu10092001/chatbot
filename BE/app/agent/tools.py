@@ -146,29 +146,89 @@ class InspectImageInput(BaseModel):
     )
 
 
+def _get_turn_scope(config: Optional[RunnableConfig]) -> tuple[bool, List[str]]:
+    """Extract the active per-turn file scope from RunnableConfig.
+
+    Returns `(is_scoped, allowed_file_ids)`:
+    - When `selected_file_ids` is non-empty: `(True, clean_ids)`
+    - When `selected_file_ids` is empty or omitted:
+      - If `strict_empty_file_scope` is True: `(True, [])` (0 files accessible in this turn)
+      - Otherwise (`strict_empty_file_scope` is False): `(False, [])` (all indexed files accessible)
+    """
+    from app.config import settings
+
+    cfg_dict = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
+    raw_ids = cfg_dict.get("selected_file_ids")
+    strict_empty = cfg_dict.get(
+        "strict_empty_file_scope",
+        getattr(settings, "strict_empty_file_scope", False),
+    )
+
+    clean_ids: List[str] = []
+    if raw_ids and isinstance(raw_ids, list):
+        for fid in raw_ids:
+            s = str(fid).strip() if fid else ""
+            if s and s not in clean_ids:
+                clean_ids.append(s)
+
+    if clean_ids:
+        return True, clean_ids
+    if strict_empty:
+        return True, []
+    return False, []
+
+
 def _resolve_effective_file_ids(
     file_id: Optional[str],
     file_ids: Optional[List[str]],
     config: Optional[RunnableConfig],
-) -> Optional[List[str]]:
-    """Resolve explicit tool arguments or fallback to user-selected file_ids in RunnableConfig."""
+) -> tuple[bool, Optional[List[str]], List[str]]:
+    """Resolve and enforce hard per-turn file access control for tool calls.
+
+    Returns `(is_allowed, effective_file_ids, unauthorized_ids)`:
+    - `is_allowed`: False if the turn scope denies access (empty strict scope or all explicit IDs are outside allowed scope).
+    - `effective_file_ids`: List of UUIDv7 `file_id`s to filter the underlying query by, or `None` if unrestricted and no explicit filter was given.
+    - `unauthorized_ids`: List of explicit `file_id`s requested by the agent that are outside the current turn's allowed scope.
+    """
     explicit: List[str] = []
     if file_id and str(file_id).strip():
         explicit.append(str(file_id).strip())
     if file_ids:
         for fid in file_ids:
-            if fid and str(fid).strip() and str(fid).strip() not in explicit:
-                explicit.append(str(fid).strip())
-    if explicit:
-        return explicit
+            s = str(fid).strip() if fid else ""
+            if s and s not in explicit:
+                explicit.append(s)
 
-    if config and isinstance(config, dict):
-        cfg_ids = config.get("configurable", {}).get("selected_file_ids")
-        if cfg_ids and isinstance(cfg_ids, list):
-            clean = [str(x).strip() for x in cfg_ids if x and str(x).strip()]
-            if clean:
-                return clean
-    return None
+    is_scoped, allowed_ids = _get_turn_scope(config)
+    if not is_scoped:
+        return True, (explicit if explicit else None), []
+
+    if not allowed_ids:
+        return False, [], explicit
+
+    allowed_set = set(allowed_ids)
+    if not explicit:
+        return True, list(allowed_ids), []
+
+    effective = [fid for fid in explicit if fid in allowed_set]
+    unauthorized = [fid for fid in explicit if fid not in allowed_set]
+    if not effective:
+        return False, [], unauthorized
+    return True, effective, unauthorized
+
+
+def _is_storage_ref_allowed(
+    ref_id_or_key: str,
+    config: Optional[RunnableConfig],
+) -> bool:
+    """Check whether a storage `file_id` or ephemeral `chat-temp/...` key is accessible in the current turn."""
+    clean = (ref_id_or_key or "").strip()
+    if clean.startswith("chat-temp/"):
+        return True
+    is_scoped, allowed_ids = _get_turn_scope(config)
+    if not is_scoped:
+        return True
+    return clean in set(allowed_ids)
 
 
 def list_indexed_documents(
@@ -176,26 +236,27 @@ def list_indexed_documents(
     status_filter: Optional[str] = None,
     config: Optional[RunnableConfig] = None,
 ) -> str:
-    """List all uploaded files in the unified storage along with their UUIDv7 file_id, type, status, chunk count, and metadata."""
+    """List accessible uploaded files in the unified storage along with their UUIDv7 file_id, type, status, chunk count, and metadata."""
     from app.services.document_service import list_documents
 
+    is_scoped, allowed_ids = _get_turn_scope(config)
     logger.info(
-        f"Agent is listing storage files (file_type={file_type_filter}, status={status_filter})"
+        f"Agent is listing storage files (file_type={file_type_filter}, status={status_filter}, "
+        f"is_scoped={is_scoped}, allowed_count={len(allowed_ids)})"
     )
     try:
-        selected_ids = _resolve_effective_file_ids(None, None, config)
+        if is_scoped and not allowed_ids:
+            return "No files found in the storage."
+
         docs = list_documents(
             file_type=file_type_filter,
             status=status_filter,
+            file_ids=allowed_ids if is_scoped else None,
         )
         if not docs:
             return "No files found in the storage."
 
         lines = [f"Total files in storage ({len(docs)}):"]
-        if selected_ids:
-            lines.append(
-                f"[Note: User currently selected {len(selected_ids)} file(s) in chat selector: {selected_ids}]"
-            )
         for d in docs:
             fid = d["id"]
             ftype = d.get("file_type", "document")
@@ -207,9 +268,8 @@ def list_indexed_documents(
                 extra_info = f"Dims: {dims} | Preview URL: /api/files/{fid}/content"
                 if cap:
                     extra_info += f" | Caption: {cap}..."
-            marker = " [SELECTED]" if selected_ids and fid in selected_ids else ""
             lines.append(
-                f"- file_id: '{fid}'{marker} | Filename: '{d['filename']}' | "
+                f"- file_id: '{fid}' | Filename: '{d['filename']}' | "
                 f"Type: {ftype} | Status: {d['status']} | {extra_info} | Uploaded: {d.get('created_at', 'N/A')}"
             )
         return "\n".join(lines)
@@ -262,7 +322,17 @@ def search_documents(
 ) -> str:
     """Search the unified knowledge base using SOTA Hybrid (Dense + BM25 RRF) + Cross-Encoder Reranking + Parent-Child Expansion filtered by UUIDv7 file_id(s)."""
     services = get_services()
-    effective_ids = _resolve_effective_file_ids(file_id, file_ids, config)
+    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+        file_id, file_ids, config
+    )
+    if not is_allowed:
+        if unauthorized_ids:
+            return (
+                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                "Call `list_indexed_documents` to check available `file_id`s or search without specifying `file_id`."
+            )
+        return "No files are accessible in the current conversation turn."
+
     safe_top_k = max(1, min(int(top_k or 5), 15))
 
     logger.info(
@@ -296,7 +366,17 @@ async def search_documents_async(
 ) -> str:
     """Async version of search_documents to run natively on the active event loop."""
     services = get_services()
-    effective_ids = _resolve_effective_file_ids(file_id, file_ids, config)
+    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+        file_id, file_ids, config
+    )
+    if not is_allowed:
+        if unauthorized_ids:
+            return (
+                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                "Call `list_indexed_documents` to check available `file_id`s or search without specifying `file_id`."
+            )
+        return "No files are accessible in the current conversation turn."
+
     safe_top_k = max(1, min(int(top_k or 5), 15))
 
     logger.info(
@@ -335,6 +415,11 @@ def get_document_chunks(
     clean_id = file_id.strip()
     safe_limit = max(1, min(int(limit or 6), 20))
     safe_offset = max(0, int(offset or 0))
+    is_scoped, allowed_ids = _get_turn_scope(config)
+    allowed_set = set(allowed_ids)
+
+    if is_scoped and not allowed_ids:
+        return "Access denied: No files are accessible in the current conversation turn."
 
     logger.info(
         f"Agent is reading sequential chunks for file_id='{clean_id}' (limit={safe_limit}, offset={safe_offset})"
@@ -349,6 +434,12 @@ def get_document_chunks(
         )
         resolved_id = file_rec.id if file_rec else clean_id
         resolved_name = file_rec.filename if file_rec else clean_id
+
+        if is_scoped and resolved_id not in allowed_set:
+            return (
+                f"Access denied: File '{clean_id}' is not accessible in the current conversation turn. "
+                "Call `list_indexed_documents` to check currently available `file_id`s."
+            )
 
         # If it is an image and offset == 0, include full extracted image info header
         image_header_parts = []
@@ -479,7 +570,23 @@ def search_similar_images(
     from app.models import StorageFile
     from app.services.clip_client import embed_image_bytes
 
-    effective_ids = _resolve_effective_file_ids(None, file_ids, config)
+    if not _is_storage_ref_allowed(reference_image_id_or_key, config):
+        return (
+            f"Access denied: Reference image '{reference_image_id_or_key}' is not accessible in the current conversation turn. "
+            "Call `list_indexed_documents` to check available `file_id`s."
+        )
+
+    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+        None, file_ids, config
+    )
+    if not is_allowed:
+        if unauthorized_ids:
+            return (
+                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                "Call `list_indexed_documents` to check available `file_id`s."
+            )
+        return "No images are accessible in the current conversation turn."
+
     safe_top_k = max(1, min(int(top_k or 5), 15))
     logger.info(
         f"Agent searching similar images for '{reference_image_id_or_key}' (file_ids={effective_ids}, top_k={safe_top_k})"
@@ -587,7 +694,17 @@ def search_images_by_text(
     from app.models import StorageFile
     from app.services.clip_client import embed_text
 
-    effective_ids = _resolve_effective_file_ids(None, file_ids, config)
+    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+        None, file_ids, config
+    )
+    if not is_allowed:
+        if unauthorized_ids:
+            return (
+                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                "Call `list_indexed_documents` to check available `file_id`s."
+            )
+        return "No images are accessible in the current conversation turn."
+
     safe_top_k = max(1, min(int(top_k or 5), 15))
     logger.info(
         f"Agent searching images by text '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
@@ -671,6 +788,12 @@ def inspect_image(
     config: Optional[RunnableConfig] = None,
 ) -> str:
     """Directly read and analyze an image (from storage UUIDv7 file_id or chat attachment key) using the Vision LLM."""
+    if not _is_storage_ref_allowed(image_id_or_key, config):
+        return (
+            f"Access denied: Image '{image_id_or_key}' is not accessible in the current conversation turn. "
+            "Call `list_indexed_documents` to check available `file_id`s."
+        )
+
     logger.info(f"Agent inspecting image '{image_id_or_key}' with question: '{question}'")
     try:
         img_bytes, rec, mime_type = _load_image_bytes_and_record(image_id_or_key)
@@ -767,6 +890,12 @@ async def inspect_image_async(
     config: Optional[RunnableConfig] = None,
 ) -> str:
     """Asynchronously read and analyze an image using the Vision LLM on the active event loop."""
+    if not _is_storage_ref_allowed(image_id_or_key, config):
+        return (
+            f"Access denied: Image '{image_id_or_key}' is not accessible in the current conversation turn. "
+            "Call `list_indexed_documents` to check available `file_id`s."
+        )
+
     logger.info(f"Agent inspecting image (async) '{image_id_or_key}' with question: '{question}'")
     try:
         img_bytes, rec, mime_type = await asyncio.to_thread(

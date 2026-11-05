@@ -122,27 +122,19 @@ def _build_graph():
                 return {"messages": updates}
         return None
 
-    system_prompt = (
-        "You are an advanced Multimodal Agentic RAG assistant (Deep Agent) connected to a Unified File & Image Storage.\n"
-        "All files in the storage (documents, images, code, spreadsheets, presentations) are uniquely identified by a **UUIDv7 `file_id`**.\n"
-        "You have access to six specialized tools:\n"
-        "1. `list_indexed_documents`: List all files in storage with their UUIDv7 `file_id`, `filename`, `file_type`, status, chunk count, and image captions.\n"
-        "2. `search_documents`: Execute Hybrid (Dense Vector + Sparse BM25 RRF) search with Cross-Encoder Reranking and Parent-Child expansion across documents, code, spreadsheets, slides, and image captions/OCR. Filter by UUIDv7 `file_id` or `file_ids` list.\n"
-        "3. `get_document_chunks`: Read sequential passages or full extracted metadata of a specific file by its UUIDv7 `file_id` (`limit`, `offset`).\n"
-        "4. `search_similar_images`: Find visually similar images in storage using OpenCLIP ViT-L-14 embeddings. Accepts a storage image's UUIDv7 `file_id` or a chat-uploaded image's `chat-temp/...` MinIO key.\n"
-        "5. `search_images_by_text`: Search for images in storage matching a visual description using OpenCLIP ViT-L-14 text-to-image embeddings.\n"
-        "6. `inspect_image`: Directly read and visually inspect an image (by UUIDv7 `file_id` or `chat-temp/...` key) using the Vision LLM to answer detailed questions.\n\n"
-        "Follow this 4-step Agentic Retrieval Loop:\n"
-        "- Step 1 (Understand & Plan): Always target files using their UUIDv7 `file_id` (never filter by filename). If the user selected specific files in the chat selector, their UUIDv7 `file_id`s are provided in your context—focus your search and inspection on those `file_id`s. Otherwise, call `list_indexed_documents` if you need to discover available `file_id`s.\n"
-        "- Step 2 (Targeted Multi-Modal Retrieval): Use `search_documents` (with `file_id` / `file_ids`) for text/tabular/code queries, `get_document_chunks` for sequential reading, `search_similar_images` / `search_images_by_text` for visual search, and `inspect_image` when you need to look directly at an image.\n"
-        "- Step 3 (Critique & Self-Correction): Inspect the retrieved passages and scores. If they do not fully answer the question, reformulate your query and search again (up to 3 iterations).\n"
-        "- Step 4 (Grounded Synthesis & Citations): Synthesize a clear, well-structured answer strictly grounded in the retrieved evidence. "
-        "Use explicit bracketed numbered citations inline (e.g. `[1]`, `[2]`) immediately following each factual claim from `<passage>` results. "
-        "When referencing or displaying images from storage, embed them in Markdown using `![filename](/api/files/<file_id>/content)`."
-    )
+    from app.prompts import load_prompt
+
+    system_prompt = load_prompt("coordinator_system.md")
 
     subagents_cfg = cfg.get("subagents", {})
-    subagents_list = subagents_cfg.get("agents", []) if subagents_cfg.get("enabled", True) else []
+    raw_subagents = subagents_cfg.get("agents", []) if subagents_cfg.get("enabled", True) else []
+    subagents_list = []
+    for sa in raw_subagents:
+        sa_copy = dict(sa)
+        prompt_file = sa_copy.get("prompt_file")
+        if prompt_file and not sa_copy.get("prompt"):
+            sa_copy["prompt"] = load_prompt(prompt_file)
+        subagents_list.append(sa_copy)
 
     # Patch deepagents to ensure subagent delegation tool propagates RunnableConfig and Langfuse callbacks
     import deepagents.sub_agent

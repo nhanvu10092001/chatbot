@@ -138,50 +138,29 @@ def sanitize_tool_input(tool_input: Any) -> Any:
     return tool_input
 
 
-def _build_scope_and_attachment_context(
-    selected_file_ids: Optional[List[str]],
+def _build_attachment_context(
     attachments: Optional[List[dict[str, Any]]],
 ) -> str:
-    """Build an explicit system/context note for the agent when files are selected by UUIDv7 or images are attached in chat."""
-    notes: List[str] = []
+    """Build an explicit context note when ephemeral images (`chat-temp/...`) are attached directly in chat.
 
-    if selected_file_ids:
-        try:
-            from app.services.document_service import list_documents
-            matched_files = list_documents(file_ids=selected_file_ids)
-            if matched_files:
-                file_lines = [
-                    f"  - file_id='{f['id']}' | filename='{f['filename']}' | type='{f['file_type']}' | status='{f['status']}'"
-                    for f in matched_files
-                ]
-                notes.append(
-                    "[Active File Storage Scope — User selected the following file(s) by UUIDv7 `file_id`:\n"
-                    + "\n".join(file_lines)
-                    + "\nUse these exact `file_id`(s) when calling `search_documents`, `get_document_chunks`, `inspect_image`, or `search_similar_images`.]"
-                )
-            else:
-                notes.append(
-                    f"[Active File Storage Scope — User selected file_ids={selected_file_ids}. Filter your tool calls to these UUIDv7 `file_id`s.]"
-                )
-        except Exception as e:
-            logger.debug(f"Could not resolve selected_file_ids metadata: {e}")
-            notes.append(f"[Active File Storage Scope — Selected UUIDv7 file_ids={selected_file_ids}]")
+    Note: Active storage `selected_file_ids` are strictly enforced out-of-band at the tool layer
+    via LangGraph `RunnableConfig['configurable']['selected_file_ids']` and are never injected into the prompt.
+    """
+    if not attachments:
+        return ""
 
-    if attachments:
-        att_lines = []
-        for att in attachments:
-            mkey = att.get("minio_key") or ""
-            fname = att.get("filename") or "attached_image.jpg"
-            url = att.get("url") or f"/api/files/temp/{mkey}"
-            att_lines.append(f"  - minio_key='{mkey}' | filename='{fname}' | preview='{url}'")
-        notes.append(
-            "[User Attached Image(s) in Chat:\n"
-            + "\n".join(att_lines)
-            + "\nYou can call `inspect_image(image_id_or_key='<minio_key>', question='...')` to directly read/analyze the attached image with Vision LLM, "
-            "or call `search_similar_images(reference_image_id_or_key='<minio_key>')` to find visually similar images in the storage.]"
-        )
-
-    return "\n\n".join(notes)
+    att_lines = []
+    for att in attachments:
+        mkey = att.get("minio_key") or att.get("temp_key") or ""
+        fname = att.get("filename") or "attached_image.jpg"
+        url = att.get("url") or att.get("preview_url") or f"/api/files/temp/{mkey}"
+        att_lines.append(f"  - minio_key='{mkey}' | filename='{fname}' | preview='{url}'")
+    return (
+        "[User Attached Image(s) in Chat:\n"
+        + "\n".join(att_lines)
+        + "\nYou can call `inspect_image(image_id_or_key='<minio_key>', question='...')` to directly read/analyze the attached image with Vision LLM, "
+        "or call `search_similar_images(reference_image_id_or_key='<minio_key>')` to find visually similar images in the storage.]"
+    )
 
 
 async def _stream_to_ws(
@@ -215,7 +194,9 @@ async def _stream_to_ws(
                     selected_file_ids = msg.selected_file_ids
                 break
 
-        has_scoped_context = bool(selected_file_ids or last_attachments)
+        has_scoped_context = bool(
+            selected_file_ids or last_attachments or settings.strict_empty_file_scope
+        )
 
         # 1. Semantic Cache Lookup (only when not scoped to specific files/attachments)
         if last_user_msg and not has_scoped_context:
@@ -282,16 +263,14 @@ async def _stream_to_ws(
 
         from app.agent.context_optimizer import trim_chat_history
 
-        scope_note = await asyncio.to_thread(
-            _build_scope_and_attachment_context, selected_file_ids, last_attachments
-        )
+        attachment_note = _build_attachment_context(last_attachments)
 
         raw_formatted = []
         for idx, msg in enumerate(messages):
             if msg.role == "user":
                 content_str = msg.content or ""
-                if idx == len(messages) - 1 and scope_note:
-                    content_str = f"{content_str}\n\n{scope_note}".strip()
+                if idx == len(messages) - 1 and attachment_note:
+                    content_str = f"{content_str}\n\n{attachment_note}".strip()
                 raw_formatted.append(HumanMessage(content=content_str))
             else:
                 raw_formatted.append(AIMessage(content=msg.content))
@@ -300,10 +279,10 @@ async def _stream_to_ws(
 
         if not formatted_messages:
             logger.warning("No valid messages found after sanitization; creating fallback message")
-            content_with_scope = last_user_msg or "Hello"
-            if scope_note:
-                content_with_scope = f"{content_with_scope}\n\n{scope_note}".strip()
-            formatted_messages = [HumanMessage(content=content_with_scope)]
+            content_with_attachment = last_user_msg or "Hello"
+            if attachment_note:
+                content_with_attachment = f"{content_with_attachment}\n\n{attachment_note}".strip()
+            formatted_messages = [HumanMessage(content=content_with_attachment)]
 
         if len(raw_formatted) != len(formatted_messages):
             logger.info(
@@ -323,6 +302,7 @@ async def _stream_to_ws(
             "callbacks": callbacks,
             "configurable": {
                 "selected_file_ids": selected_file_ids or [],
+                "strict_empty_file_scope": settings.strict_empty_file_scope,
             },
             "metadata": {
                 "session_id": session_id,

@@ -136,12 +136,9 @@ class IndexWorker(BaseWorker):
             b64_img = base64.b64encode(image_bytes).decode("utf-8")
             media_type = mime_type if mime_type.startswith("image/") else "image/jpeg"
 
-            prompt = (
-                "Analyze this image thoroughly for a searchable knowledge base.\n"
-                "1. Provide a comprehensive, detailed description of everything visible "
-                "(objects, scene, text, charts/diagrams, layout, colors, and context).\n"
-                "2. On the final line, output `TAGS: tag1, tag2, tag3, tag4, tag5` with 5-8 concise keywords."
-            )
+            from app.prompts import load_prompt
+
+            prompt = load_prompt("vision_caption.md")
             msg = HumanMessage(
                 content=[
                     {"type": "text", "text": prompt},

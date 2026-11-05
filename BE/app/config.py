@@ -176,6 +176,13 @@ class Settings:
             or config_dict.get("recursion_limit")
             or 100
         )
+        strict_scope_env = os.getenv("STRICT_EMPTY_FILE_SCOPE")
+        if strict_scope_env is not None:
+            self.strict_empty_file_scope = _parse_bool(strict_scope_env)
+        else:
+            self.strict_empty_file_scope = _parse_bool(
+                agent_dict.get("strict_empty_file_scope", False)
+            )
 
         # CLIP & Image Service Config
         image_dict = config_dict.get("image_service", {})
