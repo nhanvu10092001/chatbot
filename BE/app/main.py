@@ -20,7 +20,7 @@ async def lifespan(app: FastAPI):
         from app.database import Base, engine
         import app.models  # noqa: F401
         Base.metadata.create_all(bind=engine)
-        from app.routers.auth_admin_router import ensure_seed_data_sync
+        from app.services.auth_service import ensure_seed_data_sync
         ensure_seed_data_sync()
     except Exception as e:
         logger.warning(f"Database schema auto-initialization skipped or failed: {e}")

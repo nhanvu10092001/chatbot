@@ -73,7 +73,7 @@ class MCPServerPlugin(TaskPlugin):
                 name=context.get("server_name", "mcp_server"),
                 description=context.get("server_description", "MCP Server"),
                 version=context.get("server_version", "1.0.0"),
-                host=context.get("host", "localhost"),
+                host=context.get("host", "0.0.0.0"),
                 port=context.get("port", 8000),
                 debug=context.get("debug", False),
             )
@@ -115,7 +115,7 @@ class MCPServerPlugin(TaskPlugin):
                 name=context.get("server_name", "mcp_server"),
                 description=context.get("server_description", "MCP Server"),
                 version=context.get("server_version", "1.0.0"),
-                host=context.get("host", "localhost"),
+                host=context.get("host", "0.0.0.0"),
                 port=context.get("port", 8000),
                 debug=context.get("debug", False),
             )

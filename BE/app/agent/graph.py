@@ -215,7 +215,7 @@ def _build_graph(
     def inject_daily_context(state: AgentState, config: Optional[RunnableConfig] = None) -> dict[str, Any]:
         """Inject dynamic runtime context (current time, memories, tasks, skills, style, project, thinking mode) after security check."""
         from langchain_core.messages import HumanMessage
-        from app.routers.chat_router import _build_daily_runtime_context, _build_turn_feature_directives
+        from app.services.chat_stream_service import _build_daily_runtime_context, _build_turn_feature_directives
 
         messages = list(state.get("messages", []))
         if not messages:

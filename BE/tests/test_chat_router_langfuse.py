@@ -3,7 +3,7 @@
 import pytest
 from unittest.mock import patch, MagicMock, AsyncMock
 from app.schemas.chat import Message
-from app.routers.chat_router import _stream_to_ws
+from app.services.chat_stream_service import stream_chat_to_ws as _stream_to_ws
 
 
 @pytest.mark.asyncio
@@ -14,8 +14,8 @@ async def test_stream_to_ws_injects_langfuse_callback_direct_route():
     messages = [Message(role="user", content="Hello world")]
     mock_handler = MagicMock()
 
-    with patch("app.routers.chat_router.get_langfuse_callback_handler", return_value=mock_handler) as mock_get_handler, \
-         patch("app.routers.chat_router.flush_langfuse") as mock_flush, \
+    with patch("app.services.chat_stream_service.get_langfuse_callback_handler", return_value=mock_handler) as mock_get_handler, \
+         patch("app.services.chat_stream_service.flush_langfuse") as mock_flush, \
          patch("app.services.cache_service.get_cache_service") as mock_cache_fn, \
          patch("app.services.router_service.get_router_service") as mock_router_fn:
 

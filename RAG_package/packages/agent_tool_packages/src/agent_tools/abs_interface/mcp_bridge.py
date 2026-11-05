@@ -17,7 +17,7 @@ class MCPToolBridge:
 
     Usage:
         tools = await MCPToolBridge.register_all(
-            mcp_url="http://localhost:2211/sse",
+            mcp_url="http://mcp-server:2211/sse",
             server_name="quotation",
         )
         # ... use tools ...

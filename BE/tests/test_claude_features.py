@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 from app.agent.tools import TOOLS_CATALOG, get_agent_tools
 from app.main import app
 from app.prompts import get_skill_prompt_by_id_or_slug, load_builtin_skills
-from app.routers.auth_admin_router import (
+from app.services.auth_service import (
     DEFAULT_SEED_KEYS,
     ensure_seed_data_sync,
 )
-from app.routers.chat_router import _ThinkingTagSplitter
+from app.services.chat_stream_service import ThinkingTagSplitter as _ThinkingTagSplitter
 
 DEFAULT_ADMIN_KEY = DEFAULT_SEED_KEYS[0]["key_value"]
 DEFAULT_PRO_USER_KEY = DEFAULT_SEED_KEYS[1]["key_value"]

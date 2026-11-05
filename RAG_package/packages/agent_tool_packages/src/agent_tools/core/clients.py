@@ -55,7 +55,7 @@ def get_redis_client() -> redis.Redis:
     """
     global _redis_client
     if _redis_client is None:
-        host = os.getenv("REDIS_HOST", "localhost")
+        host = os.getenv("REDIS_HOST", "redis")
         port = int(os.getenv("REDIS_PORT", 6379))
         _redis_client = redis.Redis(host=host, port=port, decode_responses=True)
     return _redis_client
@@ -73,7 +73,7 @@ def get_mongo_client() -> AsyncIOMotorClient:
     """
     global _mongo_client
     if _mongo_client is None:
-        mongo_url = os.getenv("MONGO_URL", "mongodb://localhost:27017")
+        mongo_url = os.getenv("MONGO_URL", "mongodb://mongo:27017")
         _mongo_client = AsyncIOMotorClient(mongo_url)
     return _mongo_client
 

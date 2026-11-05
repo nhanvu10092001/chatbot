@@ -24,7 +24,7 @@ from app.agent.tools import (
     search_similar_images,
     search_images_by_text,
 )
-from app.routers.chat_router import _build_attachment_context, _stream_to_ws
+from app.services.chat_stream_service import _build_attachment_context, stream_chat_to_ws as _stream_to_ws
 from app.schemas.chat import Message
 
 
@@ -59,7 +59,7 @@ MOCK_FILES = [
 ]
 
 
-def _fake_list_documents(file_type=None, status=None, file_ids=None, db=None):
+def _fake_list_documents(file_type=None, status=None, file_ids=None, user_id=None, db=None, **kwargs):
     results = list(MOCK_FILES)
     if file_ids is not None:
         results = [f for f in results if f["id"] in set(file_ids)]
@@ -174,7 +174,7 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
         }
         fake_services = SimpleNamespace(query_service=fake_query_service)
 
-        with patch("app.agent.tools.get_services", return_value=fake_services):
+        with patch("app.agent.tools.document_tools.get_services", return_value=fake_services):
             cfg_turn_1 = {"configurable": {"selected_file_ids": ["file-a"]}}
             res_1 = search_documents(query="revenue summary", config=cfg_turn_1)
             self.assertIn("Content from File A", res_1)
@@ -291,8 +291,8 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
         messages = [Message(role="user", content="Hãy tóm tắt tài liệu")]
 
         with (
-            patch("app.routers.chat_router.get_langfuse_callback_handler", return_value=None),
-            patch("app.routers.chat_router.get_compiled_graph", return_value=FakeGraph()),
+            patch("app.services.chat_stream_service.get_langfuse_callback_handler", return_value=None),
+            patch("app.services.chat_stream_service.get_compiled_graph", return_value=FakeGraph()),
         ):
             await _stream_to_ws(
                 mock_ws,
@@ -311,6 +311,63 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
         # RunnableConfig must carry selected_file_ids out-of-band
         passed_cfg = captured_inputs["config"]["configurable"]
         self.assertEqual(passed_cfg["selected_file_ids"], ["file-a"])
+
+    async def test_langchain_structured_tool_injects_runnable_config_at_runtime(self):
+        """Regression test for Critical Bug #1:
+        Verify that LangChain StructuredTool (created by get_agent_tools) detects
+        `config: RunnableConfig = None` and injects RunnableConfig at runtime.
+        """
+        from app.agent.tools import get_agent_tools
+
+        tools_by_name = {t.name: t for t in get_agent_tools()}
+        list_tool = tools_by_name["list_indexed_documents"]
+
+        with patch("app.services.document_service.list_documents", side_effect=_fake_list_documents):
+            # 1. Empty selected_file_ids with default strict_empty_file_scope=True -> MUST return No files found
+            empty_cfg: RunnableConfig = {"configurable": {"selected_file_ids": []}}
+            out_empty = await list_tool.ainvoke({}, config=empty_cfg)
+            self.assertEqual(out_empty, "No files found in the storage.")
+
+            # 2. Scoped to file-b -> MUST only list file-b
+            scoped_cfg: RunnableConfig = {"configurable": {"selected_file_ids": ["file-b"]}}
+            out_scoped = await list_tool.ainvoke({}, config=scoped_cfg)
+            self.assertIn("Total files in storage (1):", out_scoped)
+            self.assertIn("file-b", out_scoped)
+            self.assertNotIn("file-a", out_scoped)
+            self.assertNotIn("file-c", out_scoped)
+
+    def test_sync_preview_and_image_thumbnail_extraction(self):
+        """Regression test for Critical Bugs #2 and #3:
+        Verify synchronous image thumbnail generation and synchronous text preview
+        extraction for non-image files (code, markdown, text, CSV).
+        """
+        import io
+        from PIL import Image as PILImage
+        from app.services.file_storage import (
+            extract_image_metadata_and_thumbnail,
+            extract_file_text_preview_sync,
+            get_file_from_minio,
+        )
+
+        # 1. Create an in-memory PNG image and verify thumbnail generation + metadata
+        buf = io.BytesIO()
+        PILImage.new("RGB", (640, 480), color=(201, 100, 66)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        img_meta, thumb_key = extract_image_metadata_and_thumbnail(png_bytes, "test-img-001")
+        self.assertEqual(img_meta["width"], 640)
+        self.assertEqual(img_meta["height"], 480)
+        self.assertEqual(img_meta["format"], "PNG")
+        self.assertIsNotNone(thumb_key)
+        thumb_bytes = get_file_from_minio(thumb_key)
+        self.assertGreater(len(thumb_bytes), 100)
+
+        # 2. Verify synchronous text extraction for Python code / text files
+        py_bytes = b"def calculate_tax(income: float) -> float:\n    return income * 0.2\n"
+        py_meta = extract_file_text_preview_sync(py_bytes, "tax.py", "code", ".py")
+        self.assertIn("calculate_tax", py_meta["content_preview"])
+        self.assertIn("calculate_tax", py_meta["extracted_text"])
+        self.assertEqual(py_meta["line_count"], 2)
 
 
 if __name__ == "__main__":

@@ -19,11 +19,11 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
         '/api': {
-          target: 'http://localhost:8000',
+          target: process.env.BACKEND_URL || 'http://backend:8000',
           changeOrigin: true,
         },
         '/ws': {
-          target: 'ws://localhost:8000',
+          target: (process.env.BACKEND_URL || 'http://backend:8000').replace(/^http/, 'ws'),
           ws: true,
         },
       }

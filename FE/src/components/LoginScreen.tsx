@@ -30,6 +30,60 @@ interface LoginScreenProps {
   onLoginSuccess: (session: AuthSession, openAdminImmediately?: boolean) => void;
 }
 
+
+function extractErrorMessage(data: any, fallback: string): string {
+  if (!data) return fallback;
+  if (typeof data.detail === 'string' && data.detail.trim()) {
+    return data.detail;
+  }
+  if (Array.isArray(data.detail) && data.detail.length > 0) {
+    return data.detail
+      .map((item: any) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item.msg === 'string') {
+          const field = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : '';
+          return field ? `${field}: ${item.msg}` : item.msg;
+        }
+        return JSON.stringify(item);
+      })
+      .join(' | ');
+  }
+  if (typeof data.error === 'string' && data.error.trim()) {
+    return data.error;
+  }
+  if (typeof data.message === 'string' && data.message.trim()) {
+    return data.message;
+  }
+  return fallback;
+}
+
+const DEFAULT_WORKSPACE_ACCOUNTS = [
+  {
+    username: 'admin',
+    email: 'admin@claude.local',
+    password: 'admin123',
+    label: 'Admin Console',
+    badge: 'ADMIN',
+    desc: 'admin / admin123',
+  },
+  {
+    username: 'pro_user',
+    email: 'pro@claude.local',
+    password: 'ProUser2026!',
+    label: 'Claude Pro User',
+    badge: 'PRO',
+    desc: 'pro_user / ProUser2026!',
+  },
+  {
+    username: 'fast_user',
+    email: 'fast@claude.local',
+    password: 'FastUser2026!',
+    label: 'Claude Fast User',
+    badge: 'FAST',
+    desc: 'fast_user / FastUser2026!',
+  },
+];
+
 export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProps) {
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [identifier, setIdentifier] = useState('');
@@ -61,10 +115,9 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
     return { hasLength, hasLetter, hasDigit, hasSpecial, score };
   }, [regPassword]);
 
-  const handleSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanIdent = identifier.trim();
-    if (!cleanIdent || !password) {
+  const performCredentialLogin = async (identValue: string, pwValue: string) => {
+    const cleanIdent = identValue.trim();
+    if (!cleanIdent || !pwValue) {
       setError('Vui lòng nhập đầy đủ Email/Username và mật khẩu.');
       return;
     }
@@ -79,12 +132,12 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
         body: JSON.stringify({
           identifier: cleanIdent,
           username: cleanIdent,
-          password,
+          password: pwValue,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.valid) {
-        setError(data.detail || data.error || 'Tài khoản hoặc mật khẩu không chính xác.');
+        setError(extractErrorMessage(data, 'Tài khoản hoặc mật khẩu không chính xác.'));
         return;
       }
       if (data.access_token) {
@@ -96,6 +149,11 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performCredentialLogin(identifier, password);
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -133,7 +191,9 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.valid) {
-        setError(data.detail || data.error || 'Không thể đăng ký tài khoản. Vui lòng thử lại.');
+        setError(
+          extractErrorMessage(data, 'Không thể đăng ký tài khoản. Vui lòng thử lại.')
+        );
         return;
       }
       if (data.access_token) {
@@ -165,7 +225,9 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.valid) {
-        setError(data.detail || data.error || 'API Key không hợp lệ hoặc đã bị vô hiệu hóa.');
+        setError(
+          extractErrorMessage(data, 'API Key không hợp lệ hoặc đã bị vô hiệu hóa.')
+        );
         return;
       }
       if (data.access_token) {
@@ -322,6 +384,40 @@ export default function LoginScreen({ apiBase, onLoginSuccess }: LoginScreenProp
                     )}
                   </button>
                 </form>
+
+                {/* Default Seeded Workspace Accounts (1-Click Sign In) */}
+                <div className="pt-3 border-t border-[#E5E0D6] space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-[#5b5950]">
+                    <span className="font-medium">Tài khoản mặc định (1-Click Sign In):</span>
+                    <span className="font-mono text-[10px]">Argon2id Seeded</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {DEFAULT_WORKSPACE_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.username}
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => {
+                          setIdentifier(acc.username);
+                          setPassword(acc.password);
+                          performCredentialLogin(acc.username, acc.password);
+                        }}
+                        className="flex flex-col items-start p-2 rounded-xl bg-[#EAE4D3]/55 hover:bg-[#EAE4D3] border border-[#DCD4C2] text-left transition cursor-pointer disabled:opacity-50"
+                        title={`Đăng nhập nhanh: ${acc.desc}`}
+                      >
+                        <span className="text-[10px] font-mono font-semibold text-[#c96442]">
+                          {acc.badge}
+                        </span>
+                        <span className="text-xs font-medium text-[#141413] truncate w-full">
+                          {acc.username}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#5b5950] truncate w-full">
+                          {acc.password}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {/* Collapsible Personal API Key Option */}
                 <div className="pt-3 border-t border-[#E5E0D6]">

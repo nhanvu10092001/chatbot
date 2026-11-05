@@ -2,7 +2,6 @@
 name = "be"
 version = "0.1.0"
 description = "FastAPI backend application for Graph & Vector RAG with LangGraph Deep Agent"
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.100.0",
@@ -45,3 +44,10 @@ dependencies = [
     "requests>=2.31.0",
     "httpx>=0.24.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+

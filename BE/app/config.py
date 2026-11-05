@@ -10,7 +10,13 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-load_dotenv(Path(__file__).parent.parent / ".env")
+for _env_candidate in (
+    Path(__file__).parent.parent / ".env",
+    Path(__file__).parent.parent.parent / ".env",
+):
+    if _env_candidate.exists():
+        load_dotenv(_env_candidate)
+        break
 
 CONFIG_PATH = Path(__file__).parent.parent / "graph_rag_config.yaml"
 
@@ -24,14 +30,10 @@ def _parse_bool(val) -> bool:
 
 
 def normalize_host_url(url: str | None) -> str | None:
-    """Translate host.docker.internal <-> localhost depending on whether running inside Docker."""
+    """Normalize host URL or host:port for container runtime."""
     if not url:
         return url
-    cleaned = url.strip()
-    in_docker = Path("/.dockerenv").exists()
-    if not in_docker and "host.docker.internal" in cleaned:
-        return cleaned.replace("host.docker.internal", "localhost")
-    return cleaned
+    return url.strip()
 
 
 class Settings:
@@ -62,7 +64,7 @@ class Settings:
                 os.getenv("LLM_ANTHROPIC_API_URL")
                 or os.getenv("ANTHROPIC_BASE_URL")
                 or claude_dict.get("base_url")
-                or None
+                or "http://host.docker.internal:8080"
             )
             self.openai_api_key = os.getenv("OPENAI_API_KEY") or ""
             self.openai_api_base = None
@@ -77,7 +79,7 @@ class Settings:
                 or os.getenv("OPENAI_API_BASE")
                 or os.getenv("OPENAI_BASE_URL")
                 or openai_dict.get("base_url")
-                or None
+                or "http://host.docker.internal:8080/v1"
             )
             self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or ""
             self.anthropic_api_url = None
@@ -96,6 +98,7 @@ class Settings:
             or os.getenv("OPENAI_BASE_URL")
             or emb_dict.get("openai", {}).get("base_url")
             or self.openai_api_base
+            or "http://host.docker.internal:8082/v1"
         )
 
         # Server Config
@@ -113,13 +116,13 @@ class Settings:
             elif isinstance(raw_origins, str):
                 self.cors_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
             else:
-                self.cors_origins = ["http://localhost:3000"]
+                self.cors_origins = ["http://frontend:3000"]
         else:
-            self.cors_origins = ["http://localhost:3000"]
+            self.cors_origins = ["http://frontend:3000"]
 
         # Postgres Config
         pg_dict = config_dict.get("postgres", {})
-        self.pg_host = os.getenv("PG_HOST") or pg_dict.get("host") or "localhost"
+        self.pg_host = (os.getenv("PG_HOST") or pg_dict.get("host") or "postgres").strip()
         self.pg_port = int(os.getenv("PG_PORT") or pg_dict.get("port") or 5432)
         self.pg_user = os.getenv("PG_USER") or pg_dict.get("user") or "postgres"
         self.pg_password = os.getenv("PG_PASSWORD") or pg_dict.get("password") or "postgres"
@@ -127,7 +130,9 @@ class Settings:
 
         # MinIO Config
         minio_dict = config_dict.get("minio", {})
-        self.minio_endpoint = os.getenv("MINIO_ENDPOINT") or minio_dict.get("endpoint") or "localhost:9000"
+        self.minio_endpoint = normalize_host_url(
+            os.getenv("MINIO_ENDPOINT") or minio_dict.get("endpoint") or "minio:9000"
+        ) or "minio:9000"
         self.minio_access_key = os.getenv("MINIO_ACCESS_KEY") or minio_dict.get("access_key") or "minioadmin"
         self.minio_secret_key = os.getenv("MINIO_SECRET_KEY") or minio_dict.get("secret_key") or "minioadmin"
         self.minio_secure = _parse_bool(os.getenv("MINIO_SECURE") or minio_dict.get("secure") or False)
@@ -136,11 +141,11 @@ class Settings:
         # Message Queue Configuration
         mq_dict = config_dict.get("message_queue", {})
         self.mq_type = os.getenv("MQ_TYPE") or mq_dict.get("type") or "kafka"
-        self.mq_broker_url = (
+        self.mq_broker_url = normalize_host_url(
             os.getenv("MQ_BROKER_URL")
             or mq_dict.get("broker_url")
-            or "localhost:9092"
-        )
+            or "kafka:29092"
+        ) or "kafka:29092"
         self.mq_index_topic = (
             os.getenv("MQ_INDEX_TOPIC")
             or mq_dict.get("index_topic")
@@ -162,11 +167,11 @@ class Settings:
 
         # Webhook Configuration
         webhook_dict = config_dict.get("webhook", {})
-        self.webhook_base_url = (
+        self.webhook_base_url = normalize_host_url(
             os.getenv("WEBHOOK_BASE_URL")
             or webhook_dict.get("base_url")
-            or "http://localhost:8000"
-        )
+            or "http://backend:8000"
+        ) or "http://backend:8000"
         self.webhook_secret = (
             os.getenv("WEBHOOK_SECRET")
             or webhook_dict.get("secret")
@@ -192,16 +197,16 @@ class Settings:
             self.strict_empty_file_scope = _parse_bool(strict_scope_env)
         else:
             self.strict_empty_file_scope = _parse_bool(
-                agent_dict.get("strict_empty_file_scope", False)
+                agent_dict.get("strict_empty_file_scope", True)
             )
 
         # CLIP & Image Service Config
         image_dict = config_dict.get("image_service", {})
-        self.clip_service_url = (
+        self.clip_service_url = normalize_host_url(
             os.getenv("CLIP_SERVICE_URL")
             or image_dict.get("clip_service_url")
-            or "http://localhost:8084"
-        )
+            or "http://clip-service:8084"
+        ) or "http://clip-service:8084"
         self.image_auto_caption = _parse_bool(
             os.getenv("IMAGE_AUTO_CAPTION")
             if os.getenv("IMAGE_AUTO_CAPTION") is not None
@@ -223,20 +228,13 @@ class Settings:
 
         self.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY") or lf_dict.get("public_key") or ""
         self.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY") or lf_dict.get("secret_key") or ""
-        raw_lf_host = (
+        self.langfuse_host = (
             os.getenv("LANGFUSE_HOST")
             or os.getenv("LANGFUSE_BASE_URL")
             or os.getenv("LANGFUSE_BASEURL")
             or lf_dict.get("host")
-            or "https://cloud.langfuse.com"
+            or "http://langfuse:3000"
         ).strip().strip('"').strip("'")
-        if Path("/.dockerenv").exists() and raw_lf_host.rstrip("/") in (
-            "http://localhost:3001",
-            "http://127.0.0.1:3001",
-        ):
-            self.langfuse_host = "http://langfuse:3000"
-        else:
-            self.langfuse_host = raw_lf_host
         self.langfuse_release = os.getenv("LANGFUSE_RELEASE") or lf_dict.get("release") or "0.1.0"
         self.langfuse_environment = os.getenv("LANGFUSE_ENVIRONMENT") or lf_dict.get("environment") or "development"
 
@@ -279,12 +277,18 @@ class Settings:
 
         # Extraction / OCR config overrides
         extraction_cfg = copy.deepcopy(self.raw.get("extraction", {}))
-        paddle_url = os.getenv("PADDLE_OCR_API_URL") or os.getenv("OCR_PADDLE_API_URL")
+        paddle_url = normalize_host_url(
+            os.getenv("PADDLE_OCR_API_URL") or os.getenv("OCR_PADDLE_API_URL")
+        )
         if paddle_url:
             ocr_cfg = extraction_cfg.setdefault("ocr", {})
             paddle_cfg = ocr_cfg.setdefault("paddle", {})
             paddle_cfg["api_url"] = paddle_url
             paddle_cfg["base_url"] = paddle_url
+        elif isinstance(extraction_cfg.get("ocr", {}).get("paddle"), dict):
+            p_cfg = extraction_cfg["ocr"]["paddle"]
+            if p_cfg.get("api_url"):
+                p_cfg["api_url"] = normalize_host_url(p_cfg["api_url"])
 
         vs_raw = self.raw.get("vector_store", {})
         vector_provider = os.getenv("VECTOR_STORE_PROVIDER") or vs_raw.get("provider", "pgvector")
@@ -311,6 +315,9 @@ class Settings:
                     "tiktoken_enabled": False,
                 },
             },
+            "retriever": self.raw.get("retriever", {"provider": "hybrid"}),
+            "query_transform": self.raw.get("query_transform", {"enabled": False}),
+            "adaptive": self.raw.get("adaptive", {"enabled": False}),
             "reranking": self.raw.get(
                 "reranking", {"enabled": False, "provider": "flashrank", "top_k": 5}
             ),
@@ -319,6 +326,7 @@ class Settings:
             "chunking": self.raw.get("chunking", {}),
             "agent": {
                 "recursion_limit": self.recursion_limit,
+                "strict_empty_file_scope": self.strict_empty_file_scope,
             },
         }
 

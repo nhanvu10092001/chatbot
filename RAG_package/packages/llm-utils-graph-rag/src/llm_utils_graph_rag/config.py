@@ -16,7 +16,7 @@ class Neo4jConfig:
     @classmethod
     def from_env(cls) -> "Neo4jConfig":
         """Create configuration from environment variables."""
-        uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+        uri = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
         username = os.getenv("NEO4J_USERNAME", "neo4j")
         password = os.getenv("NEO4J_PASSWORD", "")
         database = os.getenv("NEO4J_DATABASE", "neo4j")

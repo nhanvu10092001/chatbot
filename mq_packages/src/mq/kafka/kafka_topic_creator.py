@@ -6,7 +6,7 @@ def create_topic(
     topic_name,
     num_partitions=1,
     replication_factor=1,
-    brokers="localhost:29092",
+    brokers="kafka:29092",
 ):
     # Create an Admin client
     admin_client = KafkaAdminClient(
@@ -57,8 +57,8 @@ def main():
     parser.add_argument(
         "--brokers",
         type=str,
-        default="localhost:29092",
-        help="Kafka broker address (default: localhost:29092).",
+        default="kafka:29092",
+        help="Kafka broker address (default: kafka:29092).",
     )
 
     # Parse the arguments

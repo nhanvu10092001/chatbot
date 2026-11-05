@@ -2,9 +2,9 @@
 
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
+from app.schemas.memory import CreateMemoryRequest, CreateOrUpdateTaskRequest
 from app.services.memory_service import (
     delete_user_memory,
     list_active_tasks,
@@ -14,20 +14,6 @@ from app.services.memory_service import (
 )
 
 router = APIRouter(prefix="/api", tags=["daily_agent"])
-
-
-class CreateMemoryRequest(BaseModel):
-    content: str = Field(..., description="Memory content to persist")
-    category: str = Field(default="fact", description="preference | fact | project | contact | note")
-    importance: int = Field(default=3, ge=1, le=5)
-
-
-class CreateOrUpdateTaskRequest(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = Field(default="todo", description="todo | in_progress | done")
-    priority: str = Field(default="medium", description="low | medium | high")
-    due_date: Optional[str] = None
 
 
 @router.get("/memories")

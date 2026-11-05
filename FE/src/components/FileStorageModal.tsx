@@ -49,12 +49,31 @@ interface FileStorageModalProps {
 
 type CategoryTab = 'all' | 'document' | 'image' | 'code' | 'data';
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+export function getFileFormatBadge(
+  filename?: string,
+  extension?: string,
+  fileType?: string
+): string {
+  const rawExt = (
+    extension ||
+    (filename && filename.includes('.') ? `.${filename.split('.').pop()}` : '') ||
+    ''
+  )
+    .replace(/^\./, '')
+    .trim()
+    .toUpperCase();
+  if (rawExt) {
+    return rawExt === 'JPEG' ? 'JPG' : rawExt;
+  }
+  return (fileType || 'FILE').toUpperCase();
 }
 
 export function getFileTypeIcon(fileType: string, className = 'w-4 h-4') {
@@ -385,19 +404,29 @@ export default function FileStorageModal({
                         </button>
 
                         {isImage ? (
-                          <div className="w-12 h-12 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="relative w-12 h-12 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] overflow-hidden shrink-0 flex items-center justify-center">
                             <img
                               src={withAuthUrl(`${apiBase}/api/files/${file.id}/thumbnail`)}
                               alt={file.filename}
                               className="w-full h-full object-cover"
                               onError={(e) => {
-                                (e.target as HTMLImageElement).src = withAuthUrl(`${apiBase}/api/files/${file.id}/content`);
+                                const imgEl = e.target as HTMLImageElement;
+                                const fallback = withAuthUrl(`${apiBase}/api/files/${file.id}/content`);
+                                if (imgEl.src !== fallback) {
+                                  imgEl.src = fallback;
+                                }
                               }}
                             />
+                            <span className="absolute bottom-0 right-0 px-1 py-px bg-[#141413]/75 text-white text-[8px] font-mono font-bold uppercase rounded-tl">
+                              {getFileFormatBadge(file.filename, file.extension, file.file_type)}
+                            </span>
                           </div>
                         ) : (
-                          <div className="w-10 h-10 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] flex items-center justify-center shrink-0">
-                            {getFileTypeIcon(file.file_type, 'w-5 h-5')}
+                          <div className="relative w-11 h-11 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] flex flex-col items-center justify-center shrink-0 gap-0.5">
+                            {getFileTypeIcon(file.file_type, 'w-4 h-4')}
+                            <span className="px-1 py-px bg-[#EAE4D3] text-[#141413] text-[8.5px] font-mono font-bold uppercase rounded">
+                              {getFileFormatBadge(file.filename, file.extension, file.file_type)}
+                            </span>
                           </div>
                         )}
 
@@ -474,6 +503,13 @@ export default function FileStorageModal({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       {getFileTypeIcon(inspectedFile.file_type, 'w-4 h-4')}
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#c96442]/15 text-[#c96442] font-bold">
+                        {getFileFormatBadge(
+                          inspectedFile.filename,
+                          inspectedFile.extension,
+                          inspectedFile.file_type
+                        )}
+                      </span>
                       <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#EAE4D3] text-[#3d3a35] font-medium">
                         {inspectedFile.file_type}
                       </span>

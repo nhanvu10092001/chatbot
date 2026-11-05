@@ -75,16 +75,21 @@ def _get_session(db: Optional[Session]) -> tuple[Session, bool]:
 
 def serialize_file(f: StorageFile) -> Dict[str, Any]:
     """Convert a StorageFile ORM row into a response dictionary."""
+    fid = str(f.id)
+    ftype = f.file_type or "document"
+    has_thumb = bool(f.thumbnail_key or ftype == "image")
     return {
-        "id": str(f.id),
+        "id": fid,
         "user_id": getattr(f, "user_id", None),
         "filename": f.filename,
-        "file_type": f.file_type or "document",
+        "file_type": ftype,
         "mime_type": f.mime_type or "application/octet-stream",
         "extension": f.extension or os.path.splitext(f.filename or "")[1].lower(),
         "file_size": f.file_size or 0,
         "minio_key": f.minio_key,
         "thumbnail_key": f.thumbnail_key,
+        "thumbnail_url": f"/api/files/{fid}/thumbnail" if has_thumb else None,
+        "content_url": f"/api/files/{fid}/content",
         "status": f.status,
         "chunk_count": f.chunk_count or 0,
         "entity_count": f.chunk_count or 0,
@@ -107,11 +112,22 @@ def save_document_metadata(
     file_type: Optional[str] = None,
     mime_type: Optional[str] = None,
     user_id: Optional[str] = None,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+    thumbnail_key: Optional[str] = None,
+    caption: Optional[str] = None,
+    ocr_text: Optional[str] = None,
+    extracted_metadata: Optional[Dict[str, Any]] = None,
+    status: str = "pending",
+    chunk_count: int = 0,
     db: Optional[Session] = None,
 ) -> Dict[str, Any]:
     """Saves initial file metadata to Postgres using UUIDv7 primary key and owner user_id."""
     inferred_type, inferred_mime, ext = classify_file(filename)
     uid = file_id or uuid7_str()
+    resolved_type = file_type or inferred_type
+    resolved_mime = mime_type or inferred_mime
+    meta = dict(extracted_metadata or {})
     try:
         db, owns = _get_session(db)
         try:
@@ -119,14 +135,19 @@ def save_document_metadata(
                 id=uid,
                 user_id=user_id,
                 filename=filename,
-                file_type=file_type or inferred_type,
-                mime_type=mime_type or inferred_mime,
+                file_type=resolved_type,
+                mime_type=resolved_mime,
                 extension=ext,
                 file_size=file_size,
                 minio_key=minio_key,
-                status="pending",
-                chunk_count=0,
-                extracted_metadata={},
+                thumbnail_key=thumbnail_key,
+                width=width,
+                height=height,
+                caption=caption,
+                ocr_text=ocr_text,
+                status=status,
+                chunk_count=chunk_count,
+                extracted_metadata=meta,
             )
             db.add(doc)
             db.commit()
@@ -140,25 +161,28 @@ def save_document_metadata(
     except Exception as e:
         logger.debug(f"save_document_metadata using memory fallback: {e}")
         now_iso = datetime.now(timezone.utc).isoformat()
+        has_thumb = bool(thumbnail_key or resolved_type == "image")
         res = {
             "id": uid,
             "user_id": user_id,
             "filename": filename,
-            "file_type": file_type or inferred_type,
-            "mime_type": mime_type or inferred_mime,
+            "file_type": resolved_type,
+            "mime_type": resolved_mime,
             "extension": ext,
             "file_size": file_size,
             "minio_key": minio_key,
-            "thumbnail_key": None,
-            "status": "pending",
-            "chunk_count": 0,
-            "entity_count": 0,
+            "thumbnail_key": thumbnail_key,
+            "thumbnail_url": f"/api/files/{uid}/thumbnail" if has_thumb else None,
+            "content_url": f"/api/files/{uid}/content",
+            "status": status,
+            "chunk_count": chunk_count,
+            "entity_count": chunk_count,
             "relationship_count": 0,
-            "width": None,
-            "height": None,
-            "caption": None,
-            "ocr_text": None,
-            "extracted_metadata": {},
+            "width": width,
+            "height": height,
+            "caption": caption,
+            "ocr_text": ocr_text,
+            "extracted_metadata": meta,
             "created_at": now_iso,
             "updated_at": now_iso,
         }
@@ -212,13 +236,13 @@ def get_file_by_id(
     user_id: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Retrieve a single file dictionary by UUIDv7, scoped by user_id when provided."""
+    """Retrieve a single file dictionary by UUIDv7, strictly scoped by user_id when provided."""
     try:
         db, owns = _get_session(db)
         try:
             q = db.query(StorageFile).filter(StorageFile.id == str(file_id))
             if user_id:
-                q = q.filter(or_(StorageFile.user_id == str(user_id), StorageFile.user_id.is_(None)))
+                q = q.filter(StorageFile.user_id == str(user_id))
             doc = q.first()
             return serialize_file(doc) if doc else None
         finally:
@@ -226,7 +250,7 @@ def get_file_by_id(
                 db.close()
     except Exception:
         fb = _FALLBACK_FILES.get(str(file_id))
-        if fb and (not user_id or fb.get("user_id") in (user_id, None)):
+        if fb and (not user_id or fb.get("user_id") == str(user_id)):
             return fb
         return None
 

@@ -3,7 +3,6 @@
 import os
 import logging
 from pathlib import Path
-from typing import Any, Dict
 from dotenv import load_dotenv
 
 logger = logging.getLogger("workers.config")
@@ -23,7 +22,7 @@ class WorkerSettings:
     def __init__(self):
         # MQ (Kafka)
         self.mq_type = os.getenv("MQ_TYPE", "kafka")
-        self.mq_broker_url = os.getenv("MQ_BROKER_URL", "localhost:9092")
+        self.mq_broker_url = os.getenv("MQ_BROKER_URL", "kafka:29092")
         self.mq_consumer_group = os.getenv("MQ_CONSUMER_GROUP", "rag-workers")
         self.mq_index_topic = os.getenv("MQ_INDEX_TOPIC", "document.index")
         self.mq_delete_topic = os.getenv("MQ_DELETE_TOPIC", "document.delete")
@@ -40,20 +39,20 @@ class WorkerSettings:
 
         # Webhook (HMAC-signed)
         self.webhook_base_url = os.getenv(
-            "WEBHOOK_BASE_URL", "http://localhost:8000"
+            "WEBHOOK_BASE_URL", "http://backend:8000"
         )
         self.webhook_secret = os.getenv("WEBHOOK_SECRET", "")
         self.webhook_timeout = int(os.getenv("WEBHOOK_TIMEOUT", "10"))
 
         # Postgres
-        self.pg_host = os.getenv("PG_HOST", "localhost")
+        self.pg_host = os.getenv("PG_HOST", "postgres")
         self.pg_port = int(os.getenv("PG_PORT", "5432"))
         self.pg_user = os.getenv("PG_USER", "postgres")
         self.pg_password = os.getenv("PG_PASSWORD", "postgres")
         self.pg_database = os.getenv("PG_DATABASE", "graph_rag_db")
 
         # MinIO
-        self.minio_endpoint = os.getenv("MINIO_ENDPOINT", "localhost:9000")
+        self.minio_endpoint = os.getenv("MINIO_ENDPOINT", "minio:9000")
         self.minio_access_key = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
         self.minio_secret_key = os.getenv("MINIO_SECRET_KEY", "minioadmin")
         self.minio_secure = os.getenv("MINIO_SECURE", "false").lower() in (
@@ -70,7 +69,7 @@ class WorkerSettings:
 
         # CLIP & Image Service
         self.clip_service_url = os.getenv(
-            "CLIP_SERVICE_URL", "http://localhost:8084"
+            "CLIP_SERVICE_URL", "http://clip-service:8084"
         )
         self.image_auto_caption = os.getenv(
             "IMAGE_AUTO_CAPTION", "true"

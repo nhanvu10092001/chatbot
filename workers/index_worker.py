@@ -149,8 +149,17 @@ class IndexWorker(BaseWorker):
                 ]
             )
             resp = services.llm.invoke([msg])
-            raw_text = resp.content if isinstance(resp.content, str) else str(resp.content)
-            raw_text = raw_text.strip()
+            content = resp.content
+            if isinstance(content, list):
+                parts = []
+                for block in content:
+                    if isinstance(block, str):
+                        parts.append(block)
+                    elif isinstance(block, dict) and block.get("type") == "text":
+                        parts.append(str(block.get("text", "")))
+                raw_text = "\n".join(parts).strip()
+            else:
+                raw_text = (content if isinstance(content, str) else str(content)).strip()
 
             caption = raw_text
             tags: List[str] = []

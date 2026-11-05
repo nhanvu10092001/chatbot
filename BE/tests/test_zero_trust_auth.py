@@ -116,27 +116,23 @@ def test_self_registration_login_and_refresh_token_rotation(client: TestClient) 
     assert me_res.json()["id"] == reg_data["id"]
 
     # 3. Rotate Refresh Token via /api/auth/refresh
-    refresh_res = client.post(
-        "/api/auth/refresh",
-        cookies={"claude_refresh_token": first_refresh_cookie},
-    )
+    client.cookies.set("claude_refresh_token", first_refresh_cookie)
+    refresh_res = client.post("/api/auth/refresh")
     assert refresh_res.status_code == 200, refresh_res.text
     second_refresh_cookie = refresh_res.cookies.get("claude_refresh_token")
     assert second_refresh_cookie
     assert second_refresh_cookie != first_refresh_cookie
 
     # 4. Reuse Detection: re-sending the OLD refresh token must fail AND revoke the entire token family!
-    reuse_res = client.post(
-        "/api/auth/refresh",
-        cookies={"claude_refresh_token": first_refresh_cookie},
-    )
+    client.cookies.clear()
+    client.cookies.set("claude_refresh_token", first_refresh_cookie)
+    reuse_res = client.post("/api/auth/refresh")
     assert reuse_res.status_code == 401
 
     # Now even the second_refresh_cookie in the same family must be revoked!
-    after_compromise_res = client.post(
-        "/api/auth/refresh",
-        cookies={"claude_refresh_token": second_refresh_cookie},
-    )
+    client.cookies.clear()
+    client.cookies.set("claude_refresh_token", second_refresh_cookie)
+    after_compromise_res = client.post("/api/auth/refresh")
     assert after_compromise_res.status_code == 401
 
 

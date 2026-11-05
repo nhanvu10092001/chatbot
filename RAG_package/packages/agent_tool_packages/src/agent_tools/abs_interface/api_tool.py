@@ -97,7 +97,7 @@ class AbstractApiTool(AbstractBaseTool):
     @property
     def base_url(self) -> str:
         """Base URL of the FastAPI service. Reads from IMAGE_APP_BASE_URL env var."""
-        return os.getenv("IMAGE_APP_BASE_URL", "http://localhost:8000")
+        return os.getenv("IMAGE_APP_BASE_URL", "http://backend:8000")
 
     @property
     def poll_endpoint(self) -> str | None:

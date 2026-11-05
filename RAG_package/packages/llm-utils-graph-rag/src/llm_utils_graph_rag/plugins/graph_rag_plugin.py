@@ -26,7 +26,7 @@ class GraphRAGPlugin(TaskPlugin):
         
         # Create Neo4jConfig instance (fallback to env)
         self.neo4j_config = Neo4jConfig(
-            uri=neo4j_config_dict.get("uri") or "bolt://localhost:7687",
+            uri=neo4j_config_dict.get("uri") or "bolt://neo4j:7687",
             username=neo4j_config_dict.get("username") or "neo4j",
             password=neo4j_config_dict.get("password") or "password",
             database=neo4j_config_dict.get("database") or "neo4j"

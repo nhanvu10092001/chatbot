@@ -63,7 +63,7 @@ class VectorStoreFactory:
             try:
                 qdrant_config_dict = config["vector_store"]["qdrant"]
                 qdrant_config = QdrantConfig(
-                    host=qdrant_config_dict.get("host", "localhost"),
+                    host=qdrant_config_dict.get("host", "qdrant"),
                     port=qdrant_config_dict.get("port", 6333),
                     api_key=qdrant_config_dict.get("api_key", ""),
                     https=qdrant_config_dict.get("https", False)
@@ -79,7 +79,7 @@ class VectorStoreFactory:
             try:
                 pgvector_config_dict = config["vector_store"]["pgvector"]
                 pgvector_config = PGVectorConfig(
-                    host=pgvector_config_dict.get("host", "localhost"),
+                    host=pgvector_config_dict.get("host", "postgres"),
                     port=pgvector_config_dict.get("port", 5432),
                     user=pgvector_config_dict.get("user", "postgres"),
                     password=pgvector_config_dict.get("password", ""),

@@ -25,13 +25,20 @@ export interface Citation {
 }
 
 export interface ChatAttachment {
+  file_id?: string;
   minio_key?: string;
   temp_key?: string;
   url?: string;
   preview_url?: string;
+  thumbnail_url?: string | null;
+  content_url?: string | null;
   filename: string;
+  file_type?: 'document' | 'image' | 'code' | 'spreadsheet' | 'presentation' | string;
   mime_type?: string;
+  extension?: string;
   file_size?: number;
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface StorageFileItem {

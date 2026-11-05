@@ -45,7 +45,7 @@ async def get_current_user(
     3. `?token=<jwt>` or `?api_key=<api_key>` (used by WebSocket handshake or `<img>` binary streaming)
     4. Active `HttpOnly` refresh cookie (`claude_refresh_token`) for same-origin `<img>` binary streaming
     """
-    from app.routers.auth_admin_router import (
+    from app.services.auth_service import (
         resolve_user_from_refresh_cookie,
         verify_token_or_api_key,
     )
@@ -57,14 +57,12 @@ async def get_current_user(
         query_api_key=api_key,
     )
 
+    last_error = "Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống."
     if credential:
         res = verify_token_or_api_key(credential, increment_usage=False)
         if res.get("valid"):
             return res
-        raise HTTPException(
-            status_code=401,
-            detail=res.get("error", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."),
-        )
+        last_error = res.get("error", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.")
 
     if refresh_cookie and refresh_cookie.strip():
         cookie_res = resolve_user_from_refresh_cookie(refresh_cookie.strip())
@@ -73,7 +71,7 @@ async def get_current_user(
 
     raise HTTPException(
         status_code=401,
-        detail="Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống.",
+        detail=last_error,
     )
 
 
@@ -84,7 +82,7 @@ async def get_optional_user(
     api_key: Optional[str] = Query(default=None),
 ) -> Optional[Dict[str, Any]]:
     """Optional user resolver returning None if unauthenticated."""
-    from app.routers.auth_admin_router import verify_token_or_api_key
+    from app.services.auth_service import verify_token_or_api_key
 
     credential = extract_bearer_or_api_key(
         authorization=authorization,

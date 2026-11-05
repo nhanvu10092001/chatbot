@@ -32,7 +32,12 @@ import {
   AuthSession,
   ProjectItem,
 } from '../types';
-import { ALLOWED_UPLOAD_ACCEPT } from './FileStorageModal';
+import {
+  ALLOWED_UPLOAD_ACCEPT,
+  getFileTypeIcon,
+  getFileFormatBadge,
+} from './FileStorageModal';
+import { withAuthUrl } from '../authClient';
 
 interface SidebarProps {
   sessions: ChatSession[];
@@ -90,6 +95,8 @@ export default function Sidebar({
   onUploadFile,
   onOpenStorageModal,
   selectedFileIds,
+  onToggleSelectFile,
+  apiBase,
   authSession,
   onLogout,
   onOpenAdminModal,
@@ -454,7 +461,7 @@ export default function Sidebar({
           </button>
 
           {!isCollapsed && (
-            <div className="px-1">
+            <div className="px-1 space-y-1">
               <input
                 type="file"
                 multiple
@@ -475,6 +482,62 @@ export default function Sidebar({
                 <Upload className="size-3.5 shrink-0 text-[#8a8780]" />
                 <span>{isUploading ? 'Uploading files...' : 'Upload to storage'}</span>
               </label>
+
+              {documents.length > 0 && (
+                <div className="space-y-1 pt-0.5 max-h-36 overflow-y-auto pr-0.5">
+                  {documents.slice(0, 5).map((doc) => {
+                    const isScoped = selectedFileIds.includes(doc.id);
+                    const isImg = doc.file_type === 'image';
+                    const badge = getFileFormatBadge(
+                      doc.filename,
+                      doc.extension,
+                      doc.file_type
+                    );
+                    const thumbSrc = doc.thumbnail_url
+                      ? withAuthUrl(`${apiBase}${doc.thumbnail_url}`)
+                      : isImg
+                        ? withAuthUrl(`${apiBase}/api/files/${doc.id}/thumbnail`)
+                        : null;
+                    return (
+                      <div
+                        key={doc.id}
+                        onClick={() => onToggleSelectFile(doc.id)}
+                        title={`${doc.filename} (${badge}) - Click to toggle scope`}
+                        className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg text-[11.5px] cursor-pointer transition-colors border ${
+                          isScoped
+                            ? 'bg-[#c96442]/10 border-[#c96442]/35 text-[var(--text-primary)]'
+                            : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          {isImg && thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt={doc.filename}
+                              className="w-5 h-5 rounded object-cover shrink-0 border border-[var(--border-main)]"
+                              onError={(e) => {
+                                const el = e.target as HTMLImageElement;
+                                const fb = withAuthUrl(
+                                  `${apiBase}/api/files/${doc.id}/content`
+                                );
+                                if (el.src !== fb) el.src = fb;
+                              }}
+                            />
+                          ) : (
+                            <span className="shrink-0">
+                              {getFileTypeIcon(doc.file_type, 'w-3.5 h-3.5')}
+                            </span>
+                          )}
+                          <span className="truncate font-medium">{doc.filename}</span>
+                        </div>
+                        <span className="px-1 py-0.2 rounded bg-[#EAE4D3] dark:bg-zinc-800 text-[#3d3a35] dark:text-zinc-300 text-[9px] font-mono font-bold uppercase shrink-0">
+                          {badge}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -483,7 +546,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onOpenAdminModal}
-              title="Enterprise Admin Console (API Keys & localhost:8080 Models)"
+              title="Enterprise Admin Console (API Keys & host.docker.internal:8080 Models)"
               className={`flex items-center justify-between rounded-lg text-[13px] text-[#c96442] hover:bg-[#c96442]/10 transition-colors cursor-pointer ${
                 isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
               }`}

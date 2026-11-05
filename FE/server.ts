@@ -12,7 +12,7 @@ import "dotenv/config";
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
-  const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+  const BACKEND_URL = process.env.BACKEND_URL || "http://backend:8000";
 
   const forwardAuthAndCookies = (req: express.Request, extra: Record<string, string> = {}) => {
     const headers: Record<string, string> = { ...extra };

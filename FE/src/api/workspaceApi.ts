@@ -1,0 +1,152 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Workspace, Chat Threads, Capabilities & File Storage API Service Layer.
+ */
+
+import { ChatAttachment, ChatSession, StorageFileItem } from '../types';
+
+export async function fetchWorkspaceCapabilities(apiBase: string, apiKey?: string) {
+  const res = await fetch(`${apiBase}/api/capabilities`, {
+    headers: apiKey ? { 'X-API-Key': apiKey } : {},
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function fetchStorageFiles(apiBase: string): Promise<StorageFileItem[]> {
+  const res = await fetch(`${apiBase}/api/files`);
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function deleteStorageFile(apiBase: string, fileId: string): Promise<Response> {
+  return fetch(`${apiBase}/api/files/${fileId}`, { method: 'DELETE' });
+}
+
+export async function uploadStorageFile(apiBase: string, file: File): Promise<Response> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return fetch(`${apiBase}/api/files/upload`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function uploadChatAttachmentFile(
+  apiBase: string,
+  file: File,
+  onUploaded?: (fileId?: string) => void
+): Promise<ChatAttachment | null> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`${apiBase}/api/files/chat-image`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(`File upload failed: ${err.detail || 'Unknown error'}`);
+    return null;
+  }
+  const data = await res.json();
+  const mkey = data.minio_key || data.temp_key || '';
+  const rawPreview =
+    data.preview_url || data.url || data.thumbnail_url || data.content_url || '';
+  const extFromName = file.name.includes('.')
+    ? `.${file.name.split('.').pop()?.toLowerCase()}`
+    : '';
+  if (onUploaded) {
+    onUploaded(data.file_id);
+  }
+  return {
+    file_id: data.file_id || data.document?.id,
+    minio_key: mkey,
+    temp_key: mkey,
+    url: rawPreview,
+    preview_url: rawPreview,
+    thumbnail_url: data.thumbnail_url || data.document?.thumbnail_url || null,
+    content_url: data.content_url || data.document?.content_url || null,
+    filename: data.filename || file.name,
+    file_type:
+      data.file_type ||
+      data.document?.file_type ||
+      (file.type.startsWith('image/') ? 'image' : 'document'),
+    mime_type: data.mime_type || file.type || 'application/octet-stream',
+    extension: data.extension || data.document?.extension || extFromName,
+    file_size: data.file_size ?? file.size,
+    width: data.width ?? data.document?.width ?? null,
+    height: data.height ?? data.document?.height ?? null,
+  };
+}
+
+export async function fetchChatThreads(apiBase: string) {
+  const res = await fetch(`${apiBase}/api/chat/threads`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function upsertChatThread(
+  apiBase: string,
+  session: ChatSession,
+  defaults: { modelId: string; systemInstruction: string; temperature: number }
+) {
+  return fetch(`${apiBase}/api/chat/threads/${encodeURIComponent(session.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: session.title,
+      starred: Boolean(session.starred),
+      project_id: session.projectId || null,
+      model_id: session.modelId || defaults.modelId,
+      system_instruction: session.systemInstruction || defaults.systemInstruction,
+      temperature: session.temperature ?? defaults.temperature,
+      messages: session.messages || [],
+    }),
+  });
+}
+
+export async function deleteChatThread(apiBase: string, threadId: string) {
+  return fetch(`${apiBase}/api/chat/threads/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function generateChatTitle(
+  apiBase: string,
+  messages: Array<{ role: string; content: string }>,
+  modelId: string,
+  apiKey?: string
+): Promise<string | null> {
+  const res = await fetch(`${apiBase}/api/chat/generate-title`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+    },
+    body: JSON.stringify({ messages, model_id: modelId }),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data.title || null;
+}
+
+export async function enhanceChatPrompt(
+  apiBase: string,
+  prompt: string,
+  modelId: string,
+  apiKey?: string
+): Promise<string | null> {
+  const res = await fetch(`${apiBase}/api/chat/enhance-prompt`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+    },
+    body: JSON.stringify({ prompt, model_id: modelId }),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data.enhanced_prompt || null;
+}

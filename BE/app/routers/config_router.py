@@ -1,20 +1,20 @@
 """FastAPI router endpoints for configuration settings."""
 
 import logging
-from typing import Optional
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from app.config import settings
-from app.schemas.config import ConfigStatusResponse, ModelListResponse, ModelInfo
+from app.schemas.config import (
+    ConfigStatusResponse,
+    ModelListResponse,
+    ModelInfo,
+    VerifyKeyRequest,
+)
+from app.services.auth_service import list_all_models_sync
 
 logger = logging.getLogger("BE.routers.config_router")
 
 router = APIRouter()
-
-
-class VerifyKeyRequest(BaseModel):
-    apiKey: Optional[str] = None
 
 
 @router.get("/api/config", response_model=ConfigStatusResponse)
@@ -29,7 +29,6 @@ async def get_config():
 @router.get("/v1/models", response_model=ModelListResponse)
 @router.get("/models", response_model=ModelListResponse)
 async def list_models():
-    from app.routers.auth_admin_router import list_all_models_sync
     models = list_all_models_sync(include_disabled=False)
     if models:
         return ModelListResponse(data=[ModelInfo(id=m["id"]) for m in models])

@@ -13,6 +13,8 @@ class DocumentResponse(BaseModel):
     file_size: int = 0
     minio_key: str
     thumbnail_key: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    content_url: Optional[str] = None
     status: str  # pending | processing | indexed | deleting | deleted | failed
     chunk_count: Optional[int] = 0
     entity_count: Optional[int] = 0

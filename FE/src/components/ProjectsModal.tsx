@@ -56,9 +56,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    fetch('/api/storage/files')
-      .then((res) => (res.ok ? res.json() : { files: [] }))
-      .then((data) => setStorageFiles(data.files || []))
+    fetch('/api/files', { headers })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => setStorageFiles(Array.isArray(data) ? data : data.files || []))
       .catch(() => {});
   }, [isOpen]);
 

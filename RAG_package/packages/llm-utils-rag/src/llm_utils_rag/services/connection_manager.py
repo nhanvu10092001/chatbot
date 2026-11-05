@@ -41,7 +41,7 @@ class ConnectionManager:
         if self._pg_pool is None or self._pg_pool.closed:
             pgvector_config = self.config.get("vector_store", {}).get("pgvector", {})
 
-            host = pgvector_config.get("host", os.getenv("PGVECTOR_HOST", "localhost"))
+            host = pgvector_config.get("host", os.getenv("PGVECTOR_HOST", "postgres"))
             port = pgvector_config.get("port", int(os.getenv("PGVECTOR_PORT", "5432")))
             user = pgvector_config.get("user", os.getenv("PGVECTOR_USER", "postgres"))
             password = pgvector_config.get("password", os.getenv("PGVECTOR_PASSWORD"))
@@ -95,7 +95,7 @@ class ConnectionManager:
 
             qdrant_config = self.config.get("vector_store", {}).get("qdrant", {})
 
-            host = qdrant_config.get("host", os.getenv("QDRANT_HOST", "localhost"))
+            host = qdrant_config.get("host", os.getenv("QDRANT_HOST", "qdrant"))
             port = qdrant_config.get("port", int(os.getenv("QDRANT_PORT", "6333")))
             api_key = qdrant_config.get("api_key", os.getenv("QDRANT_API_KEY"))
             https = qdrant_config.get(

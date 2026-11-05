@@ -37,6 +37,17 @@ import {
   refreshAccessToken,
   installAuthFetchInterceptor,
 } from './authClient';
+import {
+  fetchWorkspaceCapabilities,
+  fetchStorageFiles,
+  uploadStorageFile,
+  uploadChatAttachmentFile,
+  deleteStorageFile,
+  fetchChatThreads,
+  upsertChatThread,
+  deleteChatThread,
+  generateChatTitle,
+} from './api';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
   'You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. ' +
@@ -50,15 +61,12 @@ const DEFAULT_CONFIG: ModelConfig = {
   topK: 40,
 };
 
-const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:8000' : '';
+const API_BASE = '';
 
 function getWsUrl(): string {
   const loc = window.location;
   const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-  const base =
-    loc.hostname === 'localhost' && loc.port !== '8000'
-      ? 'ws://localhost:8000/ws/chat'
-      : `${protocol}//${loc.host}/ws/chat`;
+  const base = `${protocol}//${loc.host}/ws/chat`;
   const token = getAccessToken();
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
@@ -140,6 +148,11 @@ export default function App() {
   const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
   const [inspectFileId, setInspectFileId] = useState<string | null>(null);
 
+  const userSessionsStorageKey = useMemo(
+    () => (authSession?.id ? `claude_chat_sessions_${authSession.id}` : 'claude_chat_sessions_guest'),
+    [authSession?.id]
+  );
+
   const wsRef = useRef<WebSocket | null>(null);
   const messageHandlerRef = useRef<((data: any) => void) | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -178,11 +191,8 @@ export default function App() {
   const fetchCapabilities = useCallback(async (currentApiKey?: string) => {
     const keyToUse = currentApiKey || authSession?.api_key || '';
     try {
-      const res = await fetch(`${API_BASE}/api/capabilities`, {
-        headers: keyToUse ? { 'X-API-Key': keyToUse } : {},
-      });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await fetchWorkspaceCapabilities(API_BASE, keyToUse);
+      if (data) {
         if (Array.isArray(data.models) && data.models.length > 0) {
           setModels(data.models);
           setSelectedModelId((prev) =>
@@ -329,7 +339,7 @@ export default function App() {
             const next = prev.map((s) =>
               s.id === data.session_id ? { ...s, title: data.title } : s
             );
-            localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+            localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
             return next;
           });
           return;
@@ -374,7 +384,7 @@ export default function App() {
               }
               return s;
             });
-            localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+            localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
             return next;
           });
         }
@@ -413,11 +423,8 @@ export default function App() {
   const fetchDocuments = useCallback(async () => {
     if (!authSession) return;
     try {
-      const res = await fetch(`${API_BASE}/api/files`);
-      if (res.ok) {
-        const data = await res.json();
-        setDocuments(data);
-      }
+      const data = await fetchStorageFiles(API_BASE);
+      setDocuments(data);
     } catch (e) {
       console.error('Error fetching storage files', e);
     }
@@ -451,20 +458,33 @@ export default function App() {
     if (fileArray.length === 0) return;
 
     setIsUploading(true);
+    const newlyUploadedIds: string[] = [];
     try {
       for (const file of fileArray) {
-        const formData = new FormData();
-        formData.append('file', file);
-        const res = await fetch(`${API_BASE}/api/files/upload`, {
-          method: 'POST',
-          body: formData,
-        });
+        const res = await uploadStorageFile(API_BASE, file);
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           alert(`Upload failed for "${file.name}": ${err.detail || 'Unknown error'}`);
+        } else {
+          const data = await res.json().catch(() => ({}));
+          const uploadedId = data?.document?.id;
+          if (uploadedId) {
+            newlyUploadedIds.push(String(uploadedId));
+          }
         }
       }
       await fetchDocuments();
+      if (newlyUploadedIds.length > 0) {
+        setSelectedFileIds((prev) => {
+          const merged = [...prev];
+          for (const id of newlyUploadedIds) {
+            if (!merged.includes(id)) {
+              merged.push(id);
+            }
+          }
+          return merged;
+        });
+      }
     } catch (e) {
       console.error('Error uploading file:', e);
       alert('Connection error when uploading file!');
@@ -474,57 +494,60 @@ export default function App() {
   };
 
   const handleUploadChatImage = async (file: File): Promise<ChatAttachment | null> => {
-    const formData = new FormData();
-    formData.append('file', file);
     try {
-      const res = await fetch(`${API_BASE}/api/files/chat-image`, {
-        method: 'POST',
-        body: formData,
-      });
+      const res = await uploadChatAttachmentFile(API_BASE, file);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(`Chat image upload failed: ${err.detail || 'Unknown error'}`);
+        alert(`File upload failed: ${err.detail || 'Unknown error'}`);
         return null;
       }
       const data = await res.json();
+      const mkey = data.minio_key || data.temp_key || '';
+      const rawPreview = data.preview_url || data.url || data.thumbnail_url || data.content_url || '';
+      const extFromName = file.name.includes('.')
+        ? `.${file.name.split('.').pop()?.toLowerCase()}`
+        : '';
+      // Refresh storage list in background so the uploaded file appears in FileStorageModal
+      fetchDocuments();
+      if (data.file_id) {
+        setSelectedFileIds((prev) =>
+          prev.includes(data.file_id) ? prev : [...prev, data.file_id]
+        );
+      }
       return {
-        temp_key: data.temp_key,
-        filename: data.filename,
-        preview_url: data.preview_url,
-        mime_type: data.mime_type,
+        file_id: data.file_id || data.document?.id,
+        minio_key: mkey,
+        temp_key: mkey,
+        url: rawPreview,
+        preview_url: rawPreview,
+        thumbnail_url: data.thumbnail_url || data.document?.thumbnail_url || null,
+        content_url: data.content_url || data.document?.content_url || null,
+        filename: data.filename || file.name,
+        file_type:
+          data.file_type ||
+          data.document?.file_type ||
+          (file.type.startsWith('image/') ? 'image' : 'document'),
+        mime_type: data.mime_type || file.type || 'application/octet-stream',
+        extension: data.extension || data.document?.extension || extFromName,
+        file_size: data.file_size ?? file.size,
+        width: data.width ?? data.document?.width ?? null,
+        height: data.height ?? data.document?.height ?? null,
       };
     } catch (e) {
-      console.error('Error uploading chat image:', e);
-      alert('Connection error when uploading chat image!');
+      console.error('Error uploading chat attachment:', e);
+      alert('Connection error when uploading file!');
       return null;
     }
   };
 
-  const userSessionsStorageKey = useMemo(
-    () => (authSession?.id ? `claude_chat_sessions_${authSession.id}` : 'claude_chat_sessions_guest'),
-    [authSession?.id]
-  );
-
   const syncThreadToBackend = useCallback(
     async (session: ChatSession) => {
       if (!authSession) return;
-      try {
-        await fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(session.id)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: session.title,
-            starred: Boolean(session.starred),
-            project_id: session.projectId || null,
-            model_id: session.modelId || selectedModelId,
-            system_instruction: session.systemInstruction || config.systemInstruction,
-            temperature: session.temperature ?? config.temperature,
-            messages: session.messages || [],
-          }),
-        });
-      } catch {
-        // non-blocking background sync
-      }
+      await upsertChatThread(API_BASE, session, {
+        modelId: selectedModelId,
+        systemInstruction: config.systemInstruction,
+        temperature: config.temperature,
+      });
     },
     [authSession, selectedModelId, config.systemInstruction, config.temperature]
   );
@@ -550,26 +573,23 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/chat/threads`);
-        if (res.ok && !cancelled) {
-          const data = await res.json();
-          if (Array.isArray(data.threads) && data.threads.length > 0) {
-            const loaded: ChatSession[] = data.threads.map((t: any) => ({
-              id: t.id,
-              title: t.title || 'Conversation',
-              starred: Boolean(t.starred),
-              projectId: t.projectId || undefined,
-              modelId: t.modelId || 'claude-sonnet-4-6',
-              systemInstruction: t.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION,
-              temperature: t.temperature ?? 0.7,
-              messages: Array.isArray(t.messages) ? t.messages : [],
-              createdAt: t.createdAt || Date.now(),
-            }));
-            setSessions(loaded);
-            setActiveSessionId(loaded[0].id);
-            localStorage.setItem(userSessionsStorageKey, JSON.stringify(loaded));
-            return;
-          }
+        const rawThreads = await fetchChatThreads(API_BASE);
+        if (!cancelled && rawThreads.length > 0) {
+          const loaded: ChatSession[] = rawThreads.map((t: any) => ({
+            id: t.id,
+            title: t.title || 'Conversation',
+            starred: Boolean(t.starred ?? t.isStarred),
+            projectId: t.projectId || undefined,
+            modelId: t.modelId || 'claude-sonnet-4-6',
+            systemInstruction: t.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION,
+            temperature: t.temperature ?? 0.7,
+            messages: Array.isArray(t.messages) ? t.messages : [],
+            createdAt: t.createdAt || t.updatedAt || Date.now(),
+          }));
+          setSessions(loaded);
+          setActiveSessionId(loaded[0].id);
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(loaded));
+          return;
         }
       } catch {
         // fallback to user-scoped localStorage
@@ -643,9 +663,7 @@ export default function App() {
   const handleDeleteSession = (id: string) => {
     const updatedSessions = sessions.filter((s) => s.id !== id);
     saveSessionsToLocal(updatedSessions);
-    fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }).catch(() => {});
+    deleteChatThread(API_BASE, id);
 
     if (activeSessionId === id) {
       if (updatedSessions.length > 0) {
@@ -710,25 +728,17 @@ export default function App() {
     if (!currentSession || currentSession.messages.length === 0) return;
 
     try {
-      const res = await fetch(`${API_BASE}/api/chat/generate-title`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authSession?.api_key ? { 'X-API-Key': authSession.api_key } : {}),
-        },
-        body: JSON.stringify({
-          messages: currentSession.messages.map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
-          model_id: selectedModelId,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.title) {
-          handleRenameSession(currentSession.id, data.title);
-        }
+      const title = await generateChatTitle(
+        API_BASE,
+        currentSession.messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        selectedModelId,
+        authSession?.api_key
+      );
+      if (title) {
+        handleRenameSession(currentSession.id, title);
       }
     } catch (e) {
       console.error('Failed to regenerate title:', e);
@@ -856,7 +866,7 @@ export default function App() {
             }
             return s;
           });
-          localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
           return next;
         });
         return;
@@ -918,7 +928,7 @@ export default function App() {
           }
           return s;
         });
-        localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+        localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
         return next;
       });
     };
@@ -1001,7 +1011,7 @@ export default function App() {
             }
             return s;
           });
-          localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
           return next;
         });
         setIsStreaming(false);
@@ -1147,7 +1157,7 @@ export default function App() {
             }
             return s;
           });
-          localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
           return next;
         });
         setIsStreaming(false);
@@ -1176,7 +1186,7 @@ export default function App() {
           enabledTools.length === toolsCatalog.length ? undefined : enabledTools,
         skill_ids: activeSkillIds,
         response_style: selectedStyle,
-        project_id: activeProjectId || undefined,
+        project_id: activeProjectId || sessionToUse.projectId || undefined,
         selected_file_ids: activeScopedIds || [],
         messages: sanitizedOutgoing,
         config: {
@@ -1266,9 +1276,7 @@ export default function App() {
 
   const handleDeleteDocument = async (id: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/files/${id}`, {
-        method: 'DELETE',
-      });
+      const res = await deleteStorageFile(API_BASE, id);
       if (res.ok) {
         setSelectedFileIds((prev) => prev.filter((fid) => fid !== id));
         await fetchDocuments();

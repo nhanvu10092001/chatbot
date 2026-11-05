@@ -11,6 +11,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { Check, Copy, Sparkles, Code2, Eye, Layers } from 'lucide-react';
 import { Citation, ArtifactItem } from '../types';
+import { withAuthUrl } from '../authClient';
 
 interface MarkdownRendererProps {
   content: string;
@@ -165,8 +166,12 @@ export default function MarkdownRenderer({
           ),
 
           a: ({ href, children }) => {
-            const resolvedHref =
+            const rawHref =
               href && href.startsWith('/api/') && apiBase ? `${apiBase}${href}` : href;
+            const resolvedHref =
+              rawHref && (rawHref.startsWith('/api/') || rawHref.includes('/api/files/'))
+                ? withAuthUrl(rawHref)
+                : rawHref;
             return (
               <a
                 href={resolvedHref}
@@ -180,8 +185,12 @@ export default function MarkdownRenderer({
           },
 
           img: ({ src, alt }) => {
-            const resolvedSrc =
+            const rawSrc =
               src && src.startsWith('/api/') && apiBase ? `${apiBase}${src}` : src;
+            const resolvedSrc =
+              rawSrc && (rawSrc.startsWith('/api/') || rawSrc.includes('/api/files/'))
+                ? withAuthUrl(rawSrc)
+                : rawSrc;
             return (
               <span className="inline-block my-2.5 max-w-sm rounded-xl overflow-hidden border border-[#E5E0D6] bg-white shadow-2xs font-sans">
                 <a

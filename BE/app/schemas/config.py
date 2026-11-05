@@ -1,11 +1,15 @@
 """Schemas for config endpoints."""
 
-from typing import List
+from typing import List, Optional
 from pydantic import BaseModel
 
 
 class ConfigStatusResponse(BaseModel):
     hasSystemKey: bool
+
+
+class VerifyKeyRequest(BaseModel):
+    apiKey: Optional[str] = None
 
 
 class ModelInfo(BaseModel):

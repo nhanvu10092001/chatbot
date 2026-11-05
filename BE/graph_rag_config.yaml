@@ -210,7 +210,7 @@ subagents:
 # -----------------------------------------------------------------------------
 agent:
   recursion_limit: 100
-  strict_empty_file_scope: false
+  strict_empty_file_scope: true
 
 # -----------------------------------------------------------------------------
 # Daily Personal Agent Configuration (Memory, Tasks, Web & Utility Tools)
@@ -231,7 +231,7 @@ langfuse:
   enabled: true
   public_key: ""
   secret_key: ""
-  host: "http://localhost:3001" # Self-hosted UI on port 3001 (or "https://cloud.langfuse.com")
+  host: "http://langfuse:3000"
   release: "0.1.0"
   environment: "development"
 

@@ -85,7 +85,13 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
     - **Rotating `HttpOnly` Refresh Token Cookie (`claude_refresh_token`, 14d TTL)**: 384-bit CSPRNG token stored as a `SHA-256` digest in `auth_sessions` (`AuthSessionRecord`) with `token_family_id` tracking. If a rotated refresh token is replayed, the entire token family is immediately revoked (**Token Family Reuse Detection**).
     - **Brute-Force Protection**: Locks account for 15 minutes (`HTTP 423 Locked`) after 5 consecutive failed password attempts; Admins can unlock accounts via `PATCH /api/admin/users/{user_id}`.
   - **Per-User Multi-Tenant Isolation**: All user data tables (`files`, `user_memories`, `daily_tasks`, `projects`, `custom_skills`, `chat_threads`) and LangGraph Agent tools (`RunnableConfig["configurable"]["user_id"]`) are strictly isolated by `user_id`.
-- **UUIDv7 & Data Model (`BE/app/utils/uuid7.py`, `BE/app/models.py`)**:
+- **UUIDv7 & Domain Data Models (`BE/app/utils/uuid7.py`, `BE/app/models/`)**:
+  - Domain-driven SQLAlchemy ORM package (`BE/app/models/`) replacing the legacy monolithic `models.py`:
+    - `BE/app/models/auth.py`: `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ApiKeyRecord` (`api_keys`).
+    - `BE/app/models/storage.py`: `StorageFile` (`files`), `Document` alias, `FileStatus`, `FileTypeCategory`.
+    - `BE/app/models/workspace.py`: `UpstreamModelConfig` (`upstream_models`), `CustomSkill` (`custom_skills`), `ProjectWorkspace` (`projects`), `ChatThread` (`chat_threads`).
+    - `BE/app/models/memory.py`: `UserMemory` (`user_memories`), `DailyTask` (`daily_tasks`), `MemoryCategory`, `TaskStatus`, `TaskPriority`.
+    - `BE/app/models/__init__.py`: Barrel export of all ORM models and enums.
   - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ChatThread` (`chat_threads`), `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
   - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `is_active`, `failed_login_attempts`, `locked_until`, and `last_login_at`. Pre-seeded on startup (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
   - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
@@ -94,7 +100,7 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
   - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts (`id` UUIDv7, `user_id`, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
   - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks (`id` UUIDv7, `user_id`, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
   - `ApiKeyRecord` (`__tablename__ = "api_keys"`): Stores Enterprise/Personal API keys (`id` UUIDv7, `user_id`, `name`, `key_value`, `key_hash` SHA-256, `key_prefix`, `role` [`admin` | `user`], `allowed_models` JSONB, `default_model`, `allowed_tools` JSONB, `is_active`, `usage_count`, `last_used_at`).
-  - `UpstreamModelConfig` (`__tablename__ = "upstream_models"`): Stores models discovered from the live upstream proxy (`http://localhost:8080/v1/models`) along with admin display names, descriptions, capability flags (`supports_thinking`, `supports_vision`, `supports_tools`), and `is_enabled` status.
+  - `UpstreamModelConfig` (`__tablename__ = "upstream_models"`): Stores models discovered from the live upstream proxy (`http://host.docker.internal:8080/v1/models`) along with admin display names, descriptions, capability flags (`supports_thinking`, `supports_vision`, `supports_tools`), and `is_enabled` status.
   - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `user_id`, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
   - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `user_id`, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
 - **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
@@ -108,15 +114,16 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine (`check_prompt_injection` → `inject_daily_context` → `execute_agent`) loading instructions from `BE/app/prompts/`, injecting dynamic runtime context (`<daily_runtime_context>` with current local time, saved user memories, and pending tasks), and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.
   - `context_optimizer.py`: Zero-LLM context optimization engine (Message Sanitization & Normalization to prevent context poisoning from failed turns, Tool Message Pruning, Deterministic History Trimming, XML `<passage id="1" file_id="..." file="..." chunk="0" score="...">` formatting, and Lost-in-the-Middle reordering).
-  - `tools.py` & `daily_tools.py`: Exposes **17 tools** (6 UUIDv7-based Multimodal RAG tools enforcing **Out-of-Band Per-Turn File Scoping** via `RunnableConfig["configurable"]["selected_file_ids"]` + 11 Daily Personal Agent tools):
-    - **Workspace UUIDv7 File & Image Tools (`tools.py`)**:
-      1. `list_indexed_documents(file_type_filter, status_filter)`: Lists only the files accessible in the current turn's scope with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
-      2. `search_documents(query, file_id, file_ids, top_k)`: 5-stage SOTA hybrid retrieval automatically scoped to the current turn's `selected_file_ids` (or intersecting explicit `file_id`/`file_ids` against the turn whitelist).
-      3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) enforcing current turn file access control.
-      4. `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim) scoped to allowed turn files.
+  - `tools/` (`BE/app/agent/tools/`): Domain-separated package exposing **17 tools** (6 UUIDv7-based Multimodal RAG tools enforcing **Strict Out-of-Band Per-Turn File Scoping** via `RunnableConfig["configurable"]["selected_file_ids"]` with `strict_empty_file_scope=True` by default and multi-tenant `user_id` isolation + 11 Daily Personal Agent tools; all tool signatures declare `config: RunnableConfig = None` so LangChain `StructuredTool` injects `RunnableConfig` at runtime):
+    - `scope.py`: Per-turn file scope extraction (`get_turn_file_scope`, `get_turn_user_id`), UUIDv7 validation, and multi-tenant ownership helpers.
+    - **Workspace UUIDv7 File & Image Tools (`document_tools.py`, `image_tools.py`)**:
+      1. `list_indexed_documents(file_type_filter, status_filter)`: Lists only the files explicitly selected in the current turn's `selected_file_ids` (and owned by `user_id`) with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata; returns `"No files found in the storage."` when `selected_file_ids` is empty.
+      2. `search_documents(query, file_id, file_ids, top_k)`: 5-stage SOTA hybrid retrieval automatically scoped to the current turn's `selected_file_ids` (or intersecting explicit `file_id`/`file_ids` against the turn whitelist), with synchronous `StorageFile.extracted_metadata` / `ocr_text` / `caption` keyword fallback when background PGVector indexing is still in progress.
+      3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) enforcing current turn file access control and `user_id` ownership, falling back to synchronously extracted text if PGVector chunks are not yet written.
+      4. `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim) scoped to allowed turn files (with graceful fallback to scoped image metadata if CLIP is offline).
       5. `search_images_by_text(query, file_ids, top_k)`: Cross-modal text-to-image search using CLIP `ViT-L-14` text encoder + `documents` caption/OCR search scoped to allowed turn files.
       6. `inspect_image(image_id_or_key, question)`: Loads raw image bytes from MinIO (verifying turn access for storage `file_id`s while allowing ephemeral `chat-temp/...` attachments) and invokes the multimodal Vision LLM.
-    - **Daily Personal Agent Tools (`daily_tools.py`)**:
+    - **Daily Personal Agent Tools (`web_tools.py`, `calculator_tool.py`, `personal_tools.py`, `catalog.py`)**:
       7. `get_current_time(timezone_str)`: Current ISO timestamp, date, time, day of week, and week number in any IANA timezone (default `Asia/Ho_Chi_Minh`).
       8. `get_weather(city)`: Live weather conditions and 3-day forecast (`WeatherAPI.com` with automatic zero-key fallback to `Open-Meteo`).
       9. `search_web(query, max_results)`: Live web search (`Tavily` with automatic zero-key fallback to `DuckDuckGo` / Wikipedia).
@@ -128,39 +135,34 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
       15. `delete_memory(memory_id)`: Deletes a saved user memory by UUIDv7 `memory_id`.
       16. `manage_daily_tasks(action, title, description, task_id, status, priority, due_date)`: Personal task & reminder manager (`list`, `add`, `update`, `complete`, `delete`) backed by PostgreSQL (`daily_tasks`).
       17. `generate_daily_briefing(city, timezone_str)`: Aggregates current time, live weather + 3-day forecast, pending tasks, and user memories into a single Morning/Daily Briefing.
-- **Routers (`BE/app/routers/document_router.py`, `BE/app/routers/memory_router.py`)**:
-  - Exposes `/api/files` (and legacy `/api/documents` aliases):
-    - `POST /api/files/upload` (50MB limit, 35+ extensions across documents, images, code, spreadsheets, presentations)
-    - `GET /api/files?file_type=...&status=...`
-    - `GET /api/files/{file_id}`
-    - `GET /api/files/{file_id}/content` & `GET /api/files/{file_id}/thumbnail`
-    - `POST /api/files/chat-image` & `GET /api/files/temp/{temp_key:path}` (ephemeral chat image uploads for visual search / Vision inspection)
-    - `DELETE /api/files/{file_id}`
-  - Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`) for inspecting and managing persistent user memories and daily tasks.
-  - **Authentication, API Key RBAC & Enterprise Admin Router (`BE/app/routers/auth_admin_router.py`)**:
-    - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `GET /api/auth/me`, `GET /api/auth/sessions`, `POST /api/auth/change-password`: Zero-Trust Dual-Token authentication (short-lived JWT access token + rotating `HttpOnly` refresh cookie with reuse detection and 5-strike brute-force lockout).
-    - `GET /api/admin/users`, `POST /api/admin/users`, `PATCH /api/admin/users/{user_id}`, `DELETE /api/admin/users/{user_id}`: Admin User Governance (create user, role promotion, account disable/unlock, password reset, model entitlements).
-    - `GET /api/admin/overview`, `GET /api/admin/models`, `POST /api/admin/models/sync`, `PATCH /api/admin/models/{model_id}`: Live model discovery from `http://localhost:8080/v1/models` (with automatic `host.docker.internal` → `localhost` translation via `normalize_host_url()`) and model metadata management.
-    - `GET /api/admin/api-keys`, `POST /api/admin/api-keys`, `PATCH /api/admin/api-keys/{key_id}`, `DELETE /api/admin/api-keys/{key_id}`: Full API Key lifecycle and per-key model entitlement assignment.
-  - **Claude Capabilities & Ecosystem Router (`BE/app/routers/features_router.py`)**:
-    - `GET /api/capabilities`: Returns the caller's authorized models, 17-tool catalog (`TOOLS_CATALOG`), built-in + user-scoped custom skills, 4 Claude Writing Styles (`Normal`, `Concise`, `Explanatory`, `Formal`), and user-scoped Claude Projects.
-    - `GET /api/skills`, `POST /api/skills`, `DELETE /api/skills/{skill_id}`: Per-user Custom Skill (`SKILL.md`) CRUD.
-    - `GET /api/projects`, `POST /api/projects`, `PUT/PATCH /api/projects/{project_id}`, `DELETE /api/projects/{project_id}`: Per-user Claude Projects workspace CRUD with custom instructions and UUIDv7 file scopes.
-    - `GET /api/chat/threads`, `PUT /api/chat/threads/{thread_id}`, `DELETE /api/chat/threads/{thread_id}`: Server-side per-user chat history persistence.
-    - `POST /api/chat/generate-title` & `POST /api/chat/enhance-prompt`: AI conversation title generator and Anthropic Prompt Improver.
+- **Services & Routers (`BE/app/services/`, `BE/app/routers/`, `BE/app/schemas/`)**:
+  - **Domain Services (`BE/app/services/`)**:
+    - `auth_service.py`: Default user/API key seeding, upstream model discovery (`discover_upstream_models`, `sync_upstream_models_to_db`), and model entitlement computation (`get_authorized_models_for_key`, `get_authorized_models_for_user`).
+    - `workspace_service.py`: Claude Writing Styles (`RESPONSE_STYLES`), dynamic skill resolution (`get_all_skills_Async`, `build_skills_system_addendum`), and Project custom instructions (`get_project_system_addendum`).
+    - `chat_stream_service.py`: WebSocket/SSE LangGraph execution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
+    - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
+  - **Routers (`BE/app/routers/`)**:
+    - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
+    - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
+    - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `/api/auth/sessions`, `/api/auth/change-password`).
+    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users`, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
+    - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
+    - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py`.
+    - `config_router.py` & `webhook_router.py`.
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
 - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
-- **Core Components**:
+- **Core Modules & Components**:
+  - `api/` (`adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection and 401 silent retry.
   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login & Self-Registration UI supporting Email/Username + Password sign-in, Self-Registration with live password strength meter, and optional Personal/Enterprise API Key login (public demo keys removed).
-  - `AdminDashboardModal.tsx`: 5-tab Enterprise Admin Console (**Users & Accounts** multi-tenant governance + account unlock, **API Keys & Model Access** matrix, **Upstream Models (`localhost:8080/v1/models`)** live sync & capability toggles, **Proxy & Runtime Settings**, and **Workspace Analytics**).
+  - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx`, `AdminApiKeysTab.tsx`, `AdminModelsTab.tsx`, `AdminSettingsTab.tsx`, `AdminOverviewTab.tsx`): Modular 5-tab Enterprise Admin Console.
   - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
   - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.
   - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel.
-  - `ChatArea.tsx`: Two-mode Claude Web layout featuring per-key authorized Model Picker, Extended Thinking toggle (`Brain`), interactive 17-tool "Search & Tools" popover (`SlidersHorizontal`), Writing Style selector (`PenTool`), `/` Slash Command autocomplete menu, AI Prompt Improver (`Wand2`), Voice Dictation (`Mic`), Context Token meter, interactive Thread Header Menu (Star, Rename, Regenerate AI Title, Fork, Export Markdown, Delete), and message-level "Fork chat from here".
+  - `ChatArea.tsx` & `components/chat/` (`ChatHeader.tsx`, `ChatComposer.tsx`, `ChatMessageItem.tsx`, `ChatEmptyState.tsx`, `attachmentUtils.tsx`): Modular two-mode Claude Web layout featuring per-key authorized Model Picker, Extended Thinking toggle (`Brain`), interactive 17-tool "Search & Tools" popover (`SlidersHorizontal`), Writing Style selector (`PenTool`), `/` Slash Command autocomplete menu, AI Prompt Improver (`Wand2`), Voice Dictation (`Mic`), Context Token meter, interactive Thread Header Menu, and message-level actions.
   - `Sidebar.tsx`: Collapsible Claude Web navigation rail with chat search filter, `Starred` and `Recents` sections, `Projects`, `Skills & Commands`, `Memories & Tasks`, `Files & Knowledge`, `Admin Console`, and API Key identity footer with theme toggle and key switcher.
   - `ThinkingPanel.tsx`, `ToolCallGroup.tsx` & `ToolCallBadge.tsx`: Minimalist inline collapsible accordions with warm left-border indents (`border-l-2 border-[#DCD4C2]`) for reasoning and tool executions.
   - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders editorial serif prose, dark warm code blocks (`#191918`) with **"Open in Artifact"** buttons, inline `<artifact>` cards, storage images (`/api/files/{file_id}/content`), and interactive citation pills with source inspector modal.
@@ -180,25 +182,29 @@ chatbot/
 │   │   │   ├── context_optimizer.py # Zero-LLM context optimizations & XML passage layout
 │   │   │   ├── llm.py             # LLM provider factory (Anthropic / OpenAI)
 │   │   │   ├── security.py        # Security & prompt injection guardrails
-│   │   │   └── tools.py           # 6 UUIDv7-based RAG & Multimodal Image tools (per-turn scoped)
+│   │   │   └── tools/             # 17 Modular Agent Tools (scope, document, image, web, calculator, personal, catalog)
+│   │   ├── models/                # Domain-driven SQLAlchemy ORM Models (auth, storage, workspace, memory)
 │   │   ├── prompts/               # Externalized Markdown (.md) System Prompts & Loader
 │   │   │   ├── loader.py          # Frontmatter-stripping, mtime-cached Markdown prompt loader
 │   │   │   ├── coordinator_system.md # Main Coordinator Agent system instructions
 │   │   │   ├── security_guardrail.md # Prompt injection detection instructions
 │   │   │   ├── vision_caption.md  # Vision LLM image auto-captioning prompt
+│   │   │   ├── skills/            # Built-in Claude Skill Markdown definitions
 │   │   │   └── subagents/         # Subagent Markdown prompts (document_analyst.md)
-│   │   ├── services/              # Application logic & service registry
+│   │   ├── services/              # Application business logic & service registry
+│   │   │   ├── auth_service.py    # User/Key seeding, upstream model sync, model entitlement resolution
+│   │   │   ├── workspace_service.py # Writing styles, skills resolution, project system instructions
+│   │   │   ├── chat_stream_service.py # WebSocket/SSE LangGraph streaming & attachment formatting
 │   │   │   ├── registry.py        # Thread-safe lazy RAG service registry
 │   │   │   ├── clip_client.py     # Async HTTP client for OpenCLIP ViT-L-14 service
 │   │   │   ├── document_service.py# Unified StorageFile metadata (UUIDv7 CRUD)
 │   │   │   ├── mq_producer_service.py # Singleton Kafka message producer
 │   │   │   └── file_storage.py    # MinIO S3 object storage service (type-prefixed keys)
-│   │   ├── routers/               # FastAPI route definitions (/api/files, /api/documents, chat, webhooks)
-│   │   ├── schemas/               # Pydantic request/response models (document.py, task_messages.py, chat.py)
+│   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, config, webhook)
+│   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, config, task_messages)
 │   │   ├── utils/                 # Utility modules (uuid7.py, hmac_signing.py)
 │   │   ├── config.py              # Configuration manager & YAML parser
-│   │   ├── database.py            # SQLAlchemy database sessions
-│   │   └── models.py              # ORM models (StorageFile / files table with UUIDv7 PK)
+│   │   └── database.py            # SQLAlchemy database sessions
 │   ├── alembic/                   # PostgreSQL schema migration scripts (incl. UUIDv7 files migration)
 │   ├── graph_rag_config.yaml      # Unified system configuration file
 │   ├── main.py                    # FastAPI server entry point
@@ -209,7 +215,10 @@ chatbot/
 │   └── Dockerfile                 # Container build for CLIP service (port 8002)
 ├── FE/                            # Frontend Web Application
 │   ├── src/                       # React 19 source code
-│   │   ├── components/            # UI components (FileStorageModal, ChatArea, Sidebar, etc.)
+│   │   ├── api/                   # Typed API client services (adminApi.ts, workspaceApi.ts)
+│   │   ├── components/            # UI components (AdminDashboardModal, ChatArea, Sidebar, etc.)
+│   │   │   ├── admin/             # Modular Admin Console tabs (Users, ApiKeys, Models, Settings, Overview)
+│   │   │   └── chat/              # Modular Chat UI components (ChatHeader, ChatComposer, ChatMessageItem, ChatEmptyState)
 │   │   ├── types.ts               # TypeScript interfaces (StorageFileItem, ChatAttachment, Citation)
 │   │   └── App.tsx                # Main frontend application component
 │   ├── server.ts                  # Express 4 API & WebSocket proxy server
@@ -252,8 +261,8 @@ docker compose -f docker-compose.mac.yml up --build -d
 docker compose up postgres minio kafka kafka-init clip-service langfuse -d
 ```
 
-- **CLIP Service (OpenCLIP ViT-L-14 on Port 8002)**:
-  - Health check: `http://localhost:8002/health`
+- **CLIP Service (OpenCLIP ViT-L-14 on Port 8084)**:
+  - Health check: `http://clip-service:8084/health`
 - **Backend Server (FastAPI on Port 8000)**:
   ```bash
   cd BE

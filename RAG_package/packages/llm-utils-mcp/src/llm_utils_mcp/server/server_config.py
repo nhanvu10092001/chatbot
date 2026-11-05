@@ -10,7 +10,7 @@ class ServerConfig:
     name: str
     description: str = ""
     version: str = "1.0.0"
-    host: str = "localhost"
+    host: str = "0.0.0.0"
     port: int = 8000
     max_tools: int = 100
     timeout: float = 30.0

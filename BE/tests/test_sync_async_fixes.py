@@ -27,12 +27,20 @@ async def test_inspect_image_async_uses_ainvoke():
 
     with (
         patch(
-            "app.agent.tools._load_image_bytes_and_record",
+            "app.agent.tools.image_tools._load_image_bytes_and_record",
             return_value=(b"fake-image-bytes", {"id": "019a5000-1111", "filename": "chart.png", "width": 800, "height": 600}, "image/png"),
         ),
-        patch("app.agent.tools.get_services", return_value=mock_services),
+        patch("app.agent.tools.image_tools.get_services", return_value=mock_services),
     ):
-        result = await inspect_image_async("019a5000-1111", question="What is on the chart?")
+        # 1. Without selected_file_ids in strict mode, storage UUID must be blocked
+        denied = await inspect_image_async("019a5000-1111", question="What is on the chart?")
+        assert "Access denied" in denied
+
+        # 2. With 019a5000-1111 in turn scope, inspect_image_async must call llm.ainvoke
+        scoped_cfg = {"configurable": {"selected_file_ids": ["019a5000-1111"]}}
+        result = await inspect_image_async(
+            "019a5000-1111", question="What is on the chart?", config=scoped_cfg
+        )
         assert "Detailed async vision description" in result
         assert "019a5000-1111" in result
         mock_llm.ainvoke.assert_awaited_once()

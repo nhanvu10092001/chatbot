@@ -224,126 +224,131 @@ class TestLangChainIntegration:
 
 
 class TestServiceToolExecute:
-    """Verify the Template Method flow of AbstractServiceTool.execute()."""
+    """Verify the Template Method flow of AbstractApiTool.execute()."""
 
     @pytest.mark.asyncio
     async def test_fire_and_forget(self):
-        """FIRE_AND_FORGET strategy returns immediately after dispatch."""
+        """UploadImageTool downloads image and dispatches multipart upload to FastAPI."""
         from agent_tools.image.upload_tool import UploadImageTool
 
         tool = UploadImageTool()
 
-        mock_producer = MagicMock()
-        mock_s3 = MagicMock()
+        mock_get_resp = MagicMock()
+        mock_get_resp.content = b"fake image bytes"
+        mock_get_resp.raise_for_status = MagicMock()
+
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.headers = {"content-type": "application/json"}
+        mock_post_resp.json.return_value = {"image_id": "test-image-uuid"}
+
+        mock_async_client = AsyncMock()
+        mock_async_client.post = AsyncMock(return_value=mock_post_resp)
+        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
+        mock_async_client.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch("agent_tools.core.clients.get_producer", return_value=mock_producer),
-            patch("agent_tools.core.clients.get_s3_client", return_value=mock_s3),
-            patch("agent_tools.core.clients.get_s3_bucket", return_value="test-bucket"),
-            patch("requests.get") as mock_requests_get,
+            patch("httpx.get", return_value=mock_get_resp),
+            patch("httpx.AsyncClient", return_value=mock_async_client),
         ):
-            mock_response = MagicMock()
-            mock_response.content = b"fake image bytes"
-            mock_response.raise_for_status = MagicMock()
-            mock_requests_get.return_value = mock_response
-
             result = await tool.execute(image_url="http://example.com/test.jpg")
 
             assert result["status"] == "uploaded"
-            assert "image_id" in result
-            assert "s3_path" in result
-            mock_producer.send.assert_called_once()
+            assert result["image_id"] == "test-image-uuid"
+            mock_async_client.post.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_redis_poll_success(self):
-        """REDIS_POLL strategy dispatches and polls Redis."""
+        """BlurTool dispatches synchronous blur request and returns presigned URL."""
         from agent_tools.image.blur_tool import BlurTool
 
         tool = BlurTool()
 
-        mock_producer = MagicMock()
-        redis_result = {"s3_blurred_path": "blur_processed/test.jpeg"}
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.headers = {"content-type": "image/jpeg"}
+        mock_post_resp.content = b"blurred image bytes"
+
+        mock_async_client = AsyncMock()
+        mock_async_client.post = AsyncMock(return_value=mock_post_resp)
+        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
+        mock_async_client.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch.dict(os.environ, {"FASTAPI_BLUR_WEBHOOK_URL": "http://test/webhook"}),
-            patch("agent_tools.core.clients.get_producer", return_value=mock_producer),
-            patch(
-                "agent_tools.core.polling.poll_redis",
-                new_callable=AsyncMock,
-                return_value=redis_result,
+            patch("httpx.AsyncClient", return_value=mock_async_client),
+            patch.object(
+                BlurTool,
+                "_generate_presigned_url",
+                return_value="http://minio/test-bucket/blur_processed/test-id.jpeg",
             ),
         ):
-            result = await tool.execute(image_id="test-id", s3_path="img_upload/test-id")
+            result = await tool.execute(image_id="test-id")
 
             assert result["status"] == "completed"
-            assert result["s3_blurred_path"] == "blur_processed/test.jpeg"
-            mock_producer.send.assert_called_once()
-
-            # Verify payload contains injected request_id and webhook
-            call_kwargs = mock_producer.send.call_args
-            payload = call_kwargs[1]["value"] if "value" in call_kwargs[1] else call_kwargs[0][0]
-            assert "request_id" in payload
-            assert "webhook" in payload
+            assert result["s3_blurred_path"] == "blur_processed/test-id.jpeg"
+            assert "download_url" in result
+            mock_async_client.post.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_mongodb_poll_success(self):
-        """MONGODB_POLL strategy dispatches and polls MongoDB."""
+        """OcrReceiptInvoiceTool dispatches POST and polls GET endpoint until 200."""
         from agent_tools.image.ocr_receipt_invoice_tool import OcrReceiptInvoiceTool
 
         tool = OcrReceiptInvoiceTool()
 
-        mock_producer = MagicMock()
-        mongo_doc = {
-            "image_id": "test-id",
-            "ocr_result": {
-                "re_inv_ocr_status": "processed",
-                "re_inv_ocr_path": "ocr_processed/test.json",
-            },
-        }
-        mock_s3 = MagicMock()
-        mock_s3.download_fileobj = MagicMock(
-            side_effect=lambda bucket, key, stream: stream.write(b'{"merchant": "Test Shop"}')
-        )
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.headers = {"content-type": "application/json"}
+        mock_post_resp.json.return_value = {"message": "processing", "image_id": "test-id"}
+
+        mock_poll_resp = MagicMock()
+        mock_poll_resp.status_code = 200
+        mock_poll_resp.headers = {"content-type": "application/json"}
+        mock_poll_resp.json.return_value = {"merchant": "Test Shop", "total": 1200}
+
+        mock_async_client = AsyncMock()
+        mock_async_client.post = AsyncMock(return_value=mock_post_resp)
+        mock_async_client.get = AsyncMock(return_value=mock_poll_resp)
+        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
+        mock_async_client.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch("agent_tools.core.clients.get_producer", return_value=mock_producer),
-            patch(
-                "agent_tools.core.polling.poll_mongodb",
-                new_callable=AsyncMock,
-                return_value=mongo_doc,
-            ),
-            patch("agent_tools.core.clients.get_s3_client", return_value=mock_s3),
-            patch("agent_tools.core.clients.get_s3_bucket", return_value="test-bucket"),
+            patch("httpx.AsyncClient", return_value=mock_async_client),
+            patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             result = await tool.execute(
                 image_id="test-id",
-                s3_path="img_upload/test-id",
                 language="Japanese",
             )
 
             assert result["status"] == "completed"
-            assert result["image_id"] == "test-id"
-            mock_producer.send.assert_called_once()
+            assert result["ocr_data"]["merchant"] == "Test Shop"
+            mock_async_client.post.assert_called_once()
+            mock_async_client.get.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_redis_poll_timeout(self):
-        """REDIS_POLL strategy raises ToolTimeoutError on timeout."""
-        from agent_tools.core.polling import ToolTimeoutError
+        """BlurTool returns timeout status when API reports timeout."""
         from agent_tools.image.blur_tool import BlurTool
 
         tool = BlurTool()
-        mock_producer = MagicMock()
 
-        with (
-            patch("agent_tools.core.clients.get_producer", return_value=mock_producer),
-            patch(
-                "agent_tools.core.polling.poll_redis",
-                new_callable=AsyncMock,
-                side_effect=ToolTimeoutError("REDIS_POLL", 60, "test-request-id"),
-            ),
-        ):
-            with pytest.raises(ToolTimeoutError):
-                await tool.execute(image_id="test-id", s3_path="img_upload/test-id")
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.headers = {"content-type": "application/json"}
+        mock_post_resp.json.return_value = {
+            "status": "timeout",
+            "message": "Blur processing timed out.",
+        }
+
+        mock_async_client = AsyncMock()
+        mock_async_client.post = AsyncMock(return_value=mock_post_resp)
+        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
+        mock_async_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("httpx.AsyncClient", return_value=mock_async_client):
+            result = await tool.execute(image_id="test-id")
+            assert result["status"] == "timeout"
 
 
 # ═══════════════════════════════════════════════════════════════════════

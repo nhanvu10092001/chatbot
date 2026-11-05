@@ -179,7 +179,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           {matchingModels.length > 0 && (
             <div>
               <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Switch Model (`localhost:8080`)
+                Switch Model (`host.docker.internal:8080`)
               </div>
               <div className="space-y-0.5">
                 {matchingModels.map((m) => (

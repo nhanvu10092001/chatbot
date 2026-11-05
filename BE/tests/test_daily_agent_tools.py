@@ -64,7 +64,7 @@ def test_coordinator_system_prompt_v3_loaded():
 
 def test_get_current_time_tool():
     """Verify get_current_time returns structured ISO timestamp and handles invalid timezones."""
-    from app.agent.daily_tools import get_current_time
+    from app.agent.tools import get_current_time
 
     valid_res = json.loads(get_current_time("Asia/Ho_Chi_Minh"))
     assert valid_res["timezone"] == "Asia/Ho_Chi_Minh"
@@ -78,7 +78,7 @@ def test_get_current_time_tool():
 
 def test_python_calculator_sandbox():
     """Verify safe Python calculator evaluates math, statistics, and blocks unsafe AST operations."""
-    from app.agent.daily_tools import python_calculator
+    from app.agent.tools import python_calculator
 
     # 1. Single expression
     r1 = json.loads(python_calculator("math.sqrt(144) + 2**5"))
@@ -105,7 +105,7 @@ result = {"mean": statistics.mean(prices), "total": sum(prices)}
 
 def test_persistent_user_memory_lifecycle():
     """Verify saving, deduplicating, searching, formatting, and deleting persistent user memories."""
-    from app.agent.daily_tools import (
+    from app.agent.tools import (
         delete_memory_tool_fn,
         save_memory_tool_fn,
         search_memories_tool_fn,
@@ -150,7 +150,7 @@ def test_persistent_user_memory_lifecycle():
 
 def test_daily_tasks_lifecycle():
     """Verify creating, listing, updating, completing, and deleting personal daily tasks."""
-    from app.agent.daily_tools import manage_daily_tasks_fn
+    from app.agent.tools import manage_daily_tasks_fn
     from app.services.memory_service import get_pending_tasks_summary
 
     # Add task
@@ -184,7 +184,7 @@ def test_daily_tasks_lifecycle():
 @pytest.mark.asyncio
 async def test_daily_briefing_and_mocked_weather():
     """Verify generate_daily_briefing aggregates time, weather, tasks, and memories."""
-    from app.agent.daily_tools import generate_daily_briefing_async
+    from app.agent.tools import generate_daily_briefing_async
 
     fake_weather = {
         "provider": "open-meteo",
@@ -193,7 +193,7 @@ async def test_daily_briefing_and_mocked_weather():
         "condition": "Partly cloudy",
         "forecast_3_days": [{"date": "2026-11-05", "min_temp_c": 25.0, "max_temp_c": 33.0}],
     }
-    with patch("app.agent.daily_tools._fetch_weather_async", new=AsyncMock(return_value=fake_weather)):
+    with patch("app.agent.tools.personal_tools._fetch_weather_async", new=AsyncMock(return_value=fake_weather)):
         raw = await generate_daily_briefing_async(city="Ho Chi Minh City", timezone_str="Asia/Ho_Chi_Minh")
         data = json.loads(raw)
         assert data["current_time"]["timezone"] == "Asia/Ho_Chi_Minh"

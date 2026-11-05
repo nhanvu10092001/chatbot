@@ -56,7 +56,7 @@ services:
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://kafka:9092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
@@ -69,7 +69,7 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:29092 || exit 1"]
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:29092 || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 10
@@ -149,7 +149,7 @@ services:
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: 8000
-      CORS_ORIGINS: "http://localhost:3000,http://frontend:3000"
+      CORS_ORIGINS: "http://frontend:3000"
       LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-true}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
@@ -172,7 +172,7 @@ services:
       langfuse:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/config || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://backend:8000/api/config || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -219,7 +219,7 @@ services:
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-langfuse-dev-secret-super-secure-key-12345}
       SALT: ${LANGFUSE_SALT:-langfuse-dev-salt-super-secure-key-12345}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
-      NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL:-http://localhost:3001}
+      NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL:-http://langfuse:3000}
       TELEMETRY_ENABLED: "false"
       # Automated Headless Bootstrap
       LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-chatbot-org}
@@ -232,7 +232,7 @@ services:
       LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-Admin}
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-admin123456}
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:3000/api/public/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://langfuse:3000/api/public/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -421,7 +421,7 @@ services:
     volumes:
       - clip_model_cache:/root/.cache
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8084/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://clip-service:8084/health || exit 1"]
       interval: 20s
       timeout: 10s
       retries: 5
