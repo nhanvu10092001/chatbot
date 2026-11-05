@@ -940,8 +940,11 @@ async def inspect_image_async(
         return f"Error inspecting image '{image_id_or_key}': {str(e)}"
 
 
-def get_agent_tools():
-    """Build and return the SOTA Agentic RAG + Multimodal Image Storage toolset (UUIDv7 file_id)."""
+def get_agent_tools(enabled_tool_names: Optional[List[str]] = None):
+    """Build and return the SOTA Agentic RAG + Multimodal Image Storage toolset (UUIDv7 file_id).
+
+    If `enabled_tool_names` is provided (and does not contain '*'), filters returned tools to that whitelist.
+    """
     list_docs_tool = StructuredTool.from_function(
         func=list_indexed_documents,
         coroutine=list_indexed_documents_async,
@@ -990,7 +993,7 @@ def get_agent_tools():
 
     search_images_text_tool = StructuredTool.from_function(
         func=search_images_by_text,
-        coroutine=search_images_by_text_async,
+        coroutine=search_images_images_text_async if False else search_images_by_text_async,
         name="search_images_by_text",
         description=(
             "Search for images in storage by visual description using OpenCLIP ViT-L-14 cross-modal text-to-image embeddings."
@@ -1020,4 +1023,160 @@ def get_agent_tools():
         inspect_image_tool,
     ]
     daily_tools = get_daily_agent_tools()
-    return storage_tools + daily_tools
+    all_tools = storage_tools + daily_tools
+
+    if enabled_tool_names is not None and "*" not in enabled_tool_names:
+        allowed_set = {str(t).strip() for t in enabled_tool_names if str(t).strip()}
+        return [t for t in all_tools if t.name in allowed_set]
+
+    return all_tools
+
+
+TOOLS_CATALOG = [
+    # Category 1: Workspace Files & Vision RAG (UUIDv7)
+    {
+        "name": "list_indexed_documents",
+        "label": "List Storage Files",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "List accessible UUIDv7 files, types, chunk counts, and image captions.",
+        "default_enabled": True,
+    },
+    {
+        "name": "search_documents",
+        "label": "Hybrid RAG Search",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "5-stage Hybrid Dense + BM25 RRF + Cross-Encoder Reranking search.",
+        "default_enabled": True,
+    },
+    {
+        "name": "get_document_chunks",
+        "label": "Sequential File Reader",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "Read sequential sections and metadata of a specific UUIDv7 file.",
+        "default_enabled": True,
+    },
+    {
+        "name": "search_similar_images",
+        "label": "CLIP Image-to-Image Search",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "Find visually similar images using OpenCLIP ViT-L-14.",
+        "default_enabled": True,
+    },
+    {
+        "name": "search_images_by_text",
+        "label": "CLIP Text-to-Image Search",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "Cross-modal text-to-image search via OpenCLIP ViT-L-14.",
+        "default_enabled": True,
+    },
+    {
+        "name": "inspect_image",
+        "label": "Vision Image Inspector",
+        "category": "rag_storage",
+        "category_label": "Workspace Files & Vision RAG",
+        "description": "Analyze images, charts, diagrams, and OCR with Vision LLM.",
+        "default_enabled": True,
+    },
+    # Category 2: Web Search & Media
+    {
+        "name": "search_web",
+        "label": "Live Web Search",
+        "category": "web_research",
+        "category_label": "Web Search & Media",
+        "description": "Search the live internet via Tavily / DuckDuckGo / Wikipedia.",
+        "default_enabled": True,
+    },
+    {
+        "name": "read_webpage",
+        "label": "Webpage Markdown Reader",
+        "category": "web_research",
+        "category_label": "Web Search & Media",
+        "description": "Extract clean full-text Markdown from any URL via Jina Reader.",
+        "default_enabled": True,
+    },
+    {
+        "name": "get_youtube_transcript",
+        "label": "YouTube Transcript Extractor",
+        "category": "web_research",
+        "category_label": "Web Search & Media",
+        "description": "Fetch captions, transcript, and metadata from YouTube videos.",
+        "default_enabled": True,
+    },
+    # Category 3: Personal Memory & Daily Tasks
+    {
+        "name": "save_memory",
+        "label": "Save Personal Memory",
+        "category": "memory_tasks",
+        "category_label": "Memory & Daily Tasks",
+        "description": "Persist long-term user facts, preferences, and project context.",
+        "default_enabled": True,
+    },
+    {
+        "name": "search_memories",
+        "label": "Recall User Memories",
+        "category": "memory_tasks",
+        "category_label": "Memory & Daily Tasks",
+        "description": "Search and retrieve saved personal memories from PostgreSQL.",
+        "default_enabled": True,
+    },
+    {
+        "name": "delete_memory",
+        "label": "Delete User Memory",
+        "category": "memory_tasks",
+        "category_label": "Memory & Daily Tasks",
+        "description": "Delete outdated or incorrect user memories by UUIDv7 ID.",
+        "default_enabled": True,
+    },
+    {
+        "name": "manage_daily_tasks",
+        "label": "Daily Task Manager",
+        "category": "memory_tasks",
+        "category_label": "Memory & Daily Tasks",
+        "description": "Create, list, update, complete, or delete personal to-do tasks.",
+        "default_enabled": True,
+    },
+    {
+        "name": "generate_daily_briefing",
+        "label": "Morning & Daily Briefing",
+        "category": "memory_tasks",
+        "category_label": "Memory & Daily Tasks",
+        "description": "Compile time, live 3-day weather, tasks, and memories.",
+        "default_enabled": True,
+    },
+    # Category 4: Analysis & Utilities
+    {
+        "name": "python_calculator",
+        "label": "Python Math & Code Sandbox",
+        "category": "utilities",
+        "category_label": "Analysis & Utilities",
+        "description": "Execute AST-validated Python math, statistics, and date logic.",
+        "default_enabled": True,
+    },
+    {
+        "name": "get_weather",
+        "label": "Live Weather & Forecast",
+        "category": "utilities",
+        "category_label": "Analysis & Utilities",
+        "description": "Fetch live weather conditions and 3-day forecast for any city.",
+        "default_enabled": True,
+    },
+    {
+        "name": "get_current_time",
+        "label": "World Clock & Timezone",
+        "category": "utilities",
+        "category_label": "Analysis & Utilities",
+        "description": "Get exact ISO date, time, day of week, and week number.",
+        "default_enabled": True,
+    },
+]
+
+
+def get_tools_catalog() -> List[dict]:
+    """Return the structured catalog of all 17 agent tools."""
+    return [dict(item) for item in TOOLS_CATALOG]
+

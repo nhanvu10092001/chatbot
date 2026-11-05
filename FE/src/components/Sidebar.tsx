@@ -14,8 +14,24 @@ import {
   Upload,
   FolderOpen,
   PanelLeft,
+  Star,
+  Search,
+  Sparkles,
+  FolderKanban,
+  Brain,
+  ShieldCheck,
+  LogOut,
+  KeyRound,
+  Sun,
+  Moon,
+  Command,
 } from 'lucide-react';
-import { ChatSession, StorageFileItem } from '../types';
+import {
+  ChatSession,
+  StorageFileItem,
+  AuthSession,
+  ProjectItem,
+} from '../types';
 import { ALLOWED_UPLOAD_ACCEPT } from './FileStorageModal';
 
 interface SidebarProps {
@@ -25,6 +41,7 @@ interface SidebarProps {
   onNewSession: () => void;
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
+  onToggleStarSession?: (id: string) => void;
   onOpenSettings: () => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
@@ -39,6 +56,20 @@ interface SidebarProps {
   selectedFileIds: string[];
   onToggleSelectFile: (id: string) => void;
   apiBase: string;
+  // Claude Ecosystem Props
+  authSession?: AuthSession | null;
+  onLogout?: () => void;
+  onOpenAdminModal?: () => void;
+  onOpenSkillsModal?: () => void;
+  onOpenProjectsModal?: () => void;
+  onOpenMemoryTasksModal?: () => void;
+  onOpenCommandPalette?: () => void;
+  activeSkillCount?: number;
+  projects?: ProjectItem[];
+  activeProjectId?: string | null;
+  onSelectProject?: (projectId: string | null) => void;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }
 
 export default function Sidebar({
@@ -48,6 +79,7 @@ export default function Sidebar({
   onNewSession,
   onDeleteSession,
   onRenameSession,
+  onToggleStarSession,
   onOpenSettings,
   isMobileOpen,
   onToggleMobile,
@@ -58,9 +90,23 @@ export default function Sidebar({
   onUploadFile,
   onOpenStorageModal,
   selectedFileIds,
+  authSession,
+  onLogout,
+  onOpenAdminModal,
+  onOpenSkillsModal,
+  onOpenProjectsModal,
+  onOpenMemoryTasksModal,
+  onOpenCommandPalette,
+  activeSkillCount = 0,
+  projects = [],
+  activeProjectId = null,
+  onSelectProject,
+  theme = 'light',
+  onToggleTheme,
 }: SidebarProps) {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -89,6 +135,123 @@ export default function Sidebar({
     setEditingSessionId(null);
   };
 
+  const filteredSessions = sessions.filter((s) => {
+    if (activeProjectId && s.projectId && s.projectId !== activeProjectId) {
+      return false;
+    }
+    if (!searchQuery.trim()) return true;
+    return s.title.toLowerCase().includes(searchQuery.toLowerCase());
+  });
+
+  const starredSessions = filteredSessions.filter((s) => s.starred);
+  const recentSessions = filteredSessions.filter((s) => !s.starred);
+  const activeProject = projects.find((p) => p.id === activeProjectId);
+
+  const renderSessionRow = (session: ChatSession) => {
+    const isActive = session.id === activeSessionId;
+    const isEditing = session.id === editingSessionId;
+
+    return (
+      <div
+        key={session.id}
+        onClick={() => {
+          onSelectSession(session.id);
+          if (isMobileOpen) onToggleMobile();
+        }}
+        className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
+          isActive
+            ? 'bg-[#DCD4C2]/85 dark:bg-zinc-800 text-[var(--text-primary)] font-medium'
+            : 'text-[var(--text-secondary)] hover:bg-[#DCD4C2]/45 dark:hover:bg-zinc-800/60 hover:text-[var(--text-primary)]'
+        }`}
+      >
+        <div className="flex items-center min-w-0 flex-1 gap-1.5">
+          {session.starred && (
+            <Star className="w-3 h-3 fill-[#c96442] text-[#c96442] shrink-0" />
+          )}
+          {isEditing ? (
+            <form
+              onSubmit={(e) => submitRename(session.id, e)}
+              className="flex items-center gap-1 flex-1 min-w-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="bg-white dark:bg-zinc-900 border border-[#c96442] rounded px-1.5 py-0.5 text-xs text-[var(--text-primary)] focus:outline-none w-full"
+                autoFocus
+                id={`rename-input-${session.id}`}
+              />
+              <button
+                type="button"
+                onClick={(e) => submitRename(session.id, e)}
+                className="text-[#c96442] hover:text-[#b1573a] p-0.5 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={cancelRename}
+                className="text-[#8a8780] hover:text-[var(--text-primary)] p-0.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          ) : (
+            <span className="truncate pr-14">{session.title}</span>
+          )}
+        </div>
+
+        {!isEditing && (
+          <div
+            className={`absolute right-1.5 hidden group-hover:flex items-center gap-0.5 pl-1.5 py-0.5 rounded-md ${
+              isActive ? 'bg-[#DCD4C2] dark:bg-zinc-800' : 'bg-[#E3DDD0] dark:bg-zinc-800'
+            }`}
+          >
+            {onToggleStarSession && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleStarSession(session.id);
+                }}
+                className="text-[#5b5950] hover:text-[#c96442] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
+                title={session.starred ? 'Unstar chat' : 'Star chat'}
+              >
+                <Star
+                  className={`w-3.5 h-3.5 ${
+                    session.starred ? 'fill-[#c96442] text-[#c96442]' : ''
+                  }`}
+                />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => startRename(session, e)}
+              className="text-[#5b5950] hover:text-[var(--text-primary)] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
+              title="Rename"
+              id={`rename-btn-${session.id}`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteSession(session.id);
+              }}
+              className="text-[#5b5950] hover:text-[#b53333] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
+              title="Delete"
+              id={`delete-btn-${session.id}`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       {/* Mobile Backdrop */}
@@ -101,10 +264,10 @@ export default function Sidebar({
 
       {/* Claude Web Sidebar Rail */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[#EAE4D3] border-r border-[#DCD4C2] text-[#1a1a18] transition-all duration-200 ease-out
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border-main)] text-[var(--text-primary)] transition-all duration-200 ease-out
           lg:translate-x-0 lg:static lg:h-full lg:shrink-0
           ${isMobileOpen ? 'translate-x-0 w-68' : '-translate-x-full'}
-          ${isCollapsed ? 'lg:w-13' : 'lg:w-64'}`}
+          ${isCollapsed ? 'lg:w-14' : 'lg:w-68'}`}
         id="app-sidebar"
       >
         {/* Top Header: Sidebar Toggle + Claude Wordmark */}
@@ -119,19 +282,36 @@ export default function Sidebar({
               onClick={() => onNewSession()}
               className="flex items-center gap-2 text-left focus:outline-none cursor-pointer group"
             >
-              <span className="font-serif text-[21px] font-medium tracking-[-0.02em] text-[#141413]">
+              <span className="font-serif text-[21px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
                 Claude
               </span>
+              {authSession?.role === 'admin' && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[#c96442]/15 text-[#c96442] font-medium">
+                  Enterprise
+                </span>
+              )}
             </button>
           )}
 
           <div className="flex items-center gap-1">
+            {!isCollapsed && onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="Command Palette (Cmd/Ctrl + K)"
+                className="flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-mono text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Command className="size-3" />
+                <span>K</span>
+              </button>
+            )}
+
             {onToggleCollapse && (
               <button
                 type="button"
                 onClick={onToggleCollapse}
                 title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                className="hidden lg:flex size-8 items-center justify-center rounded-lg text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer"
+                className="hidden lg:flex size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 id="sidebar-collapse-btn"
               >
                 <PanelLeft className="size-4" />
@@ -141,7 +321,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onToggleMobile}
-              className="flex lg:hidden size-8 items-center justify-center rounded-lg text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer"
+              className="flex lg:hidden size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <X className="size-4" />
             </button>
@@ -149,7 +329,7 @@ export default function Sidebar({
         </div>
 
         {/* Primary Action: New Chat (Claude Terracotta Circle Icon + Label) */}
-        <div className={`px-2.5 pb-2 ${isCollapsed ? 'flex justify-center' : ''}`}>
+        <div className={`px-2.5 pb-1.5 ${isCollapsed ? 'flex justify-center' : ''}`}>
           <button
             type="button"
             onClick={() => {
@@ -173,13 +353,83 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Navigation Item: Files / Projects Knowledge Base */}
-        <div className={`px-2.5 pb-3 ${isCollapsed ? 'flex flex-col items-center gap-1' : 'space-y-0.5'}`}>
+        {/* Claude Workspace Navigation Rail */}
+        <div
+          className={`px-2.5 pb-2 ${
+            isCollapsed ? 'flex flex-col items-center gap-1' : 'space-y-0.5'
+          }`}
+        >
+          {/* Projects Selector */}
+          {onOpenProjectsModal && (
+            <button
+              type="button"
+              onClick={onOpenProjectsModal}
+              title="Claude Projects (Workspaces)"
+              className={`flex items-center justify-between rounded-lg text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
+                isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <FolderKanban className="size-4 shrink-0 text-[#c96442]" />
+                {!isCollapsed && (
+                  <span className="truncate">
+                    {activeProject ? `Project: ${activeProject.name}` : 'Projects'}
+                  </span>
+                )}
+              </span>
+              {!isCollapsed && (
+                <span className="text-[11px] text-[#8a8780]">
+                  {projects.length}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Skills Library */}
+          {onOpenSkillsModal && (
+            <button
+              type="button"
+              onClick={onOpenSkillsModal}
+              title="Claude Skills & Slash Commands"
+              className={`flex items-center justify-between rounded-lg text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
+                isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Sparkles className="size-4 shrink-0 text-[#c96442]" />
+                {!isCollapsed && <span className="truncate">Skills &amp; Commands</span>}
+              </span>
+              {!isCollapsed && activeSkillCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#c96442]/15 text-[#c96442] text-[10px] font-medium">
+                  {activeSkillCount} active
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Memories & Daily Tasks */}
+          {onOpenMemoryTasksModal && (
+            <button
+              type="button"
+              onClick={onOpenMemoryTasksModal}
+              title="Personal Memory & Daily Tasks Hub"
+              className={`flex items-center justify-between rounded-lg text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
+                isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Brain className="size-4 shrink-0 text-[#5b5950]" />
+                {!isCollapsed && <span className="truncate">Memories &amp; Tasks</span>}
+              </span>
+            </button>
+          )}
+
+          {/* Files / Knowledge Storage */}
           <button
             type="button"
             onClick={() => onOpenStorageModal()}
             title="Files & Knowledge Storage (UUIDv7)"
-            className={`flex items-center justify-between rounded-lg text-[13px] text-[#3d3a35] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer ${
+            className={`flex items-center justify-between rounded-lg text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
               isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
             }`}
             id="open-storage-modal-btn"
@@ -216,10 +466,10 @@ export default function Sidebar({
               />
               <label
                 htmlFor="rag-file-upload"
-                className={`flex items-center gap-2.5 px-1.5 py-1.5 rounded-lg text-[12.5px] transition-colors cursor-pointer ${
+                className={`flex items-center gap-2.5 px-1.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer ${
                   isUploading
                     ? 'text-[#8a8780] cursor-not-allowed'
-                    : 'text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413]'
+                    : 'text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Upload className="size-3.5 shrink-0 text-[#8a8780]" />
@@ -227,120 +477,151 @@ export default function Sidebar({
               </label>
             </div>
           )}
+
+          {/* Enterprise Admin Console Button */}
+          {onOpenAdminModal && (
+            <button
+              type="button"
+              onClick={onOpenAdminModal}
+              title="Enterprise Admin Console (API Keys & localhost:8080 Models)"
+              className={`flex items-center justify-between rounded-lg text-[13px] text-[#c96442] hover:bg-[#c96442]/10 transition-colors cursor-pointer ${
+                isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0 font-medium">
+                <ShieldCheck className="size-4 shrink-0 text-[#c96442]" />
+                {!isCollapsed && <span className="truncate">Admin Console</span>}
+              </span>
+              {!isCollapsed && (
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#c96442]/15 text-[#c96442]">
+                  :8080
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
-        {/* Recents List (Hidden when collapsed) */}
+        {/* Active Project Filter Banner */}
+        {!isCollapsed && activeProject && onSelectProject && (
+          <div className="mx-3 mb-2 px-2.5 py-1.5 rounded-lg bg-[#c96442]/12 border border-[#c96442]/25 flex items-center justify-between text-xs">
+            <span className="truncate font-medium text-[#c96442]">
+              Workspace: {activeProject.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectProject(null)}
+              className="text-[#c96442] hover:underline text-[10px] ml-2 shrink-0"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        {/* Chat Search Box */}
+        {!isCollapsed && (
+          <div className="px-3 pb-2">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-primary)]/70 border border-[var(--border-main)]">
+              <Search className="w-3.5 h-3.5 text-[#8a8780] shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search conversations..."
+                className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[#8a8780] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="text-[#8a8780] hover:text-[var(--text-primary)]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Starred & Recents List (Hidden when collapsed) */}
         <div
           className={`flex-1 overflow-y-auto px-2.5 py-1 transition-opacity duration-150 ${
             isCollapsed ? 'opacity-0 pointer-events-none overflow-hidden' : 'opacity-100'
           }`}
         >
+          {starredSessions.length > 0 && (
+            <div className="mb-3">
+              <div className="px-2 pb-1 pt-0.5 text-[11px] font-medium text-[#c96442] flex items-center gap-1">
+                <Star className="w-3 h-3 fill-[#c96442]" />
+                <span>Starred</span>
+              </div>
+              <div className="space-y-0.5">{starredSessions.map(renderSessionRow)}</div>
+            </div>
+          )}
+
           <div className="px-2 pb-1.5 pt-1 text-[11px] font-medium text-[#8a8780]">
             Recents
           </div>
 
-          {sessions.length === 0 ? (
+          {recentSessions.length === 0 ? (
             <p className="px-2 py-4 text-xs text-[#8a8780]">
-              No recent chats
+              {searchQuery ? 'No matching chats' : 'No recent chats'}
             </p>
           ) : (
             <div className="space-y-0.5" id="chat-sessions-list">
-              {sessions.map((session) => {
-                const isActive = session.id === activeSessionId;
-                const isEditing = session.id === editingSessionId;
-
-                return (
-                  <div
-                    key={session.id}
-                    onClick={() => {
-                      onSelectSession(session.id);
-                      if (isMobileOpen) onToggleMobile();
-                    }}
-                    className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#DCD4C2]/80 text-[#141413] font-medium'
-                        : 'text-[#3d3a35] hover:bg-[#DCD4C2]/45 hover:text-[#141413]'
-                    }`}
-                  >
-                    <div className="flex items-center min-w-0 flex-1">
-                      {isEditing ? (
-                        <form
-                          onSubmit={(e) => submitRename(session.id, e)}
-                          className="flex items-center gap-1 flex-1 min-w-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="text"
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            className="bg-white border border-[#c96442] rounded px-1.5 py-0.5 text-xs text-[#141413] focus:outline-none w-full"
-                            autoFocus
-                            id={`rename-input-${session.id}`}
-                          />
-                          <button
-                            type="button"
-                            onClick={(e) => submitRename(session.id, e)}
-                            className="text-[#c96442] hover:text-[#b1573a] p-0.5 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={cancelRename}
-                            className="text-[#8a8780] hover:text-[#141413] p-0.5 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </form>
-                      ) : (
-                        <span className="truncate pr-10">{session.title}</span>
-                      )}
-                    </div>
-
-                    {!isEditing && (
-                      <div
-                        className={`absolute right-1.5 hidden group-hover:flex items-center gap-0.5 pl-2 py-0.5 rounded-md ${
-                          isActive ? 'bg-[#DCD4C2]' : 'bg-[#E3DDD0]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => startRename(session, e)}
-                          className="text-[#5b5950] hover:text-[#141413] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
-                          title="Rename"
-                          id={`rename-btn-${session.id}`}
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteSession(session.id);
-                          }}
-                          className="text-[#5b5950] hover:text-[#b53333] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
-                          title="Delete"
-                          id={`delete-btn-${session.id}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {recentSessions.map(renderSessionRow)}
             </div>
           )}
         </div>
 
-        {/* Footer User / Settings Pill */}
-        <div className="p-2.5 border-t border-[#DCD4C2]/80 shrink-0">
+        {/* Footer User / API Key Identity + Settings */}
+        <div className="p-2.5 border-t border-[var(--border-main)] shrink-0 space-y-1.5">
+          {!isCollapsed && authSession && (
+            <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-primary)]/75 border border-[var(--border-main)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-6 h-6 rounded-lg bg-[#c96442]/15 text-[#c96442] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-3.5 h-3.5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                    {authSession.name}
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
+                    {authSession.key_prefix} • {authSession.models.length} models
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} Mode`}
+                    className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    title="Switch API Key / Sign out"
+                    className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenSettings}
             title="System Settings"
-            className={`flex items-center gap-2.5 rounded-xl text-[13px] text-[#3d3a35] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer ${
-              isCollapsed ? 'size-9 justify-center mx-auto p-0' : 'w-full px-2.5 py-2'
+            className={`flex items-center gap-2.5 rounded-xl text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
+              isCollapsed ? 'size-9 justify-center mx-auto p-0' : 'w-full px-2.5 py-1.5'
             }`}
             id="open-settings-btn"
           >
@@ -349,11 +630,11 @@ export default function Sidebar({
             </div>
             {!isCollapsed && (
               <div className="flex flex-col items-start min-w-0 flex-1">
-                <span className="truncate font-medium text-[#141413] leading-tight">
-                  Settings &amp; Model
+                <span className="truncate font-medium text-[var(--text-primary)] leading-tight">
+                  Settings &amp; Prompt
                 </span>
-                <span className="truncate text-[11px] text-[#8a8780] leading-tight">
-                  System prompt &amp; parameters
+                <span className="truncate text-[10.5px] text-[#8a8780] leading-tight">
+                  Temperature &amp; system persona
                 </span>
               </div>
             )}

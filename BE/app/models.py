@@ -1,7 +1,7 @@
 """Database models representing schema definitions."""
 
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, DateTime, BigInteger, Text
+from sqlalchemy import Column, Integer, String, DateTime, BigInteger, Text, Boolean
 from sqlalchemy.dialects.postgresql import JSONB
 from app.database import Base
 from app.utils.uuid7 import uuid7_str
@@ -109,4 +109,89 @@ class DailyTask(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+
+
+class ApiKeyRecord(Base):
+    """Postgres model representing user/admin API keys and per-key model/tool entitlements (UUIDv7 PK)."""
+    __tablename__ = "api_keys"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str, index=True)
+    name = Column(String(200), nullable=False)
+    key_value = Column(String(200), unique=True, nullable=False, index=True)
+    key_prefix = Column(String(30), nullable=False, default="sk-claude-")
+    role = Column(String(30), nullable=False, default="user", index=True)  # "admin" | "user"
+    allowed_models = Column(JSONB, default=lambda: ["*"])  # ["*"] or list of model IDs from localhost:8080
+    default_model = Column(String(200), nullable=True)
+    allowed_tools = Column(JSONB, default=lambda: ["*"])
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    usage_count = Column(Integer, nullable=False, default=0)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+class UpstreamModelConfig(Base):
+    """Postgres model representing models discovered from upstream proxy (localhost:8080/v1/models) and admin settings."""
+    __tablename__ = "upstream_models"
+
+    id = Column(String(200), primary_key=True, index=True)
+    display_name = Column(String(250), nullable=False)
+    owned_by = Column(String(100), nullable=True, default="anthropic")
+    description = Column(Text, nullable=True)
+    provider_type = Column(String(50), nullable=False, default="claude")
+    supports_thinking = Column(Boolean, nullable=False, default=False)
+    supports_vision = Column(Boolean, nullable=False, default=True)
+    is_enabled = Column(Boolean, nullable=False, default=True, index=True)
+    sort_order = Column(Integer, nullable=False, default=100)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+class CustomSkill(Base):
+    """Postgres model representing custom user/admin created Claude Skills (UUIDv7 PK)."""
+    __tablename__ = "custom_skills"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str, index=True)
+    name = Column(String(200), nullable=False)
+    slug = Column(String(200), unique=True, nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    icon = Column(String(50), nullable=False, default="sparkles")
+    category = Column(String(80), nullable=False, default="custom")
+    system_prompt = Column(Text, nullable=False)
+    recommended_tools = Column(JSONB, default=list)
+    is_enabled = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+class ProjectWorkspace(Base):
+    """Postgres model representing Claude Projects with custom instructions and scoped UUIDv7 knowledge files (UUIDv7 PK)."""
+    __tablename__ = "projects"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str, index=True)
+    name = Column(String(250), nullable=False)
+    description = Column(Text, nullable=True)
+    color = Column(String(50), nullable=False, default="#C96442")
+    icon = Column(String(50), nullable=False, default="folder")
+    custom_instructions = Column(Text, nullable=True)
+    file_ids = Column(JSONB, default=list)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
 

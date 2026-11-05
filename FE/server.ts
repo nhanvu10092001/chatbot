@@ -151,30 +151,51 @@ async function startServer() {
     }
   );
 
-  // 5. API: Daily Agent Memories, Tasks & Community Detection Endpoints Proxy
-  app.use(["/api/memories", "/api/tasks", "/api/community"], async (req, res) => {
-    try {
-      const queryParams = new URLSearchParams(req.query as any).toString();
-      const targetUrl = queryParams
-        ? `${BACKEND_URL}${req.originalUrl.split("?")[0]}?${queryParams}`
-        : `${BACKEND_URL}${req.originalUrl}`;
+  // 5. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects & Chat Endpoints Proxy
+  app.use(
+    [
+      "/api/memories",
+      "/api/tasks",
+      "/api/community",
+      "/api/auth",
+      "/api/admin",
+      "/api/capabilities",
+      "/api/skills",
+      "/api/projects",
+      "/api/chat",
+    ],
+    async (req, res) => {
+      try {
+        const queryParams = new URLSearchParams(req.query as any).toString();
+        const targetUrl = queryParams
+          ? `${BACKEND_URL}${req.originalUrl.split("?")[0]}?${queryParams}`
+          : `${BACKEND_URL}${req.originalUrl}`;
 
-      const options: RequestInit = {
-        method: req.method,
-        headers: { "Content-Type": "application/json" },
-      };
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        options.body = JSON.stringify(req.body);
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (req.headers["x-api-key"]) {
+          headers["x-api-key"] = String(req.headers["x-api-key"]);
+        }
+        if (req.headers["authorization"]) {
+          headers["authorization"] = String(req.headers["authorization"]);
+        }
+
+        const options: RequestInit = {
+          method: req.method,
+          headers,
+        };
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          options.body = JSON.stringify(req.body);
+        }
+
+        const response = await fetch(targetUrl, options);
+        const data = await response.json();
+        res.status(response.status).json(data);
+      } catch (e: any) {
+        console.error("API proxy error:", e);
+        res.status(500).json({ error: e.message });
       }
-
-      const response = await fetch(targetUrl, options);
-      const data = await response.json();
-      res.status(response.status).json(data);
-    } catch (e: any) {
-      console.error("API proxy error:", e);
-      res.status(500).json({ error: e.message });
     }
-  });
+  );
 
   // 6. General fallback proxy for any other /api/* routes
   app.use(

@@ -25,8 +25,10 @@ export interface Citation {
 }
 
 export interface ChatAttachment {
-  minio_key: string;
-  url: string;
+  minio_key?: string;
+  temp_key?: string;
+  url?: string;
+  preview_url?: string;
   filename: string;
   mime_type?: string;
   file_size?: number;
@@ -41,6 +43,8 @@ export interface StorageFileItem {
   file_size: number;
   minio_key: string;
   thumbnail_key?: string | null;
+  thumbnail_url?: string | null;
+  content_url?: string | null;
   status: 'pending' | 'processing' | 'indexed' | 'deleting' | 'deleted' | 'failed' | string;
   chunk_count?: number;
   entity_count?: number;
@@ -53,6 +57,112 @@ export interface StorageFileItem {
   updated_at?: string | null;
 }
 
+export interface ArtifactItem {
+  id: string;
+  type: 'html' | 'svg' | 'mermaid' | 'markdown' | 'code';
+  title: string;
+  language?: string;
+  content: string;
+  messageId?: string;
+  version?: number;
+}
+
+export interface UpstreamModelItem {
+  id: string;
+  name: string;
+  display_name: string;
+  owned_by?: string;
+  description?: string;
+  supports_thinking?: boolean;
+  supports_vision?: boolean;
+  is_enabled?: boolean;
+  sort_order?: number;
+}
+
+export interface ToolCatalogItem {
+  name: string;
+  label: string;
+  category: 'rag_storage' | 'web_research' | 'memory_tasks' | 'utilities' | string;
+  category_label: string;
+  description: string;
+  default_enabled: boolean;
+}
+
+export interface SkillItem {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  icon: string;
+  category: string;
+  recommended_tools: string[];
+  system_prompt: string;
+  is_builtin: boolean;
+  is_enabled?: boolean;
+}
+
+export interface ResponseStyleItem {
+  id: string;
+  name: string;
+  description: string;
+  instruction?: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  description?: string;
+  color: string;
+  icon?: string;
+  custom_instructions: string;
+  file_ids: string[];
+  created_at?: string;
+}
+
+export interface AuthSession {
+  id: string;
+  name: string;
+  api_key: string;
+  role: 'admin' | 'user';
+  allowed_models: string[];
+  default_model: string;
+  allowed_tools?: string[];
+  models: UpstreamModelItem[];
+}
+
+export interface ApiKeyAdminItem {
+  id: string;
+  name: string;
+  key_value: string;
+  key_prefix: string;
+  role: 'admin' | 'user';
+  allowed_models: string[];
+  default_model?: string;
+  allowed_tools?: string[];
+  is_active: boolean;
+  usage_count: number;
+  last_used_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface UserMemoryItem {
+  id: string;
+  category: 'preference' | 'fact' | 'project' | 'contact' | 'note' | string;
+  content: string;
+  importance: number;
+  created_at?: string;
+}
+
+export interface DailyTaskItem {
+  id: string;
+  title: string;
+  description?: string | null;
+  status: 'todo' | 'in_progress' | 'done' | string;
+  priority: 'low' | 'medium' | 'high' | string;
+  due_date?: string | null;
+  created_at?: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -62,6 +172,9 @@ export interface Message {
   citations?: Citation[];
   attachments?: ChatAttachment[];
   selectedFileIds?: string[];
+  artifacts?: ArtifactItem[];
+  activeSkills?: string[];
+  responseStyle?: string;
   timestamp: number;
   modelUsed?: string;
   error?: boolean;
@@ -73,6 +186,13 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  pinned?: boolean;
+  projectId?: string;
+  modelId?: string;
+  thinkingMode?: boolean;
+  enabledTools?: string[];
+  activeSkillIds?: string[];
+  responseStyle?: string;
   systemInstruction?: string;
   temperature?: number;
   createdAt: number;

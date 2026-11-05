@@ -82,9 +82,15 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
   - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
   - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts, preferences, ongoing projects, contacts, and notes (`id` UUIDv7, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
   - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks, to-dos, and reminders (`id` UUIDv7, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
-- **Prompts Subsystem (`BE/app/prompts/`)**:
-  - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` (`BE/app/prompts/loader.py`) with YAML frontmatter stripping and `mtime`-based hot reload:
-    - `coordinator_system.md` (v3.0): Daily Personal AI Assistant & Multimodal RAG Coordinator instructions with 4-Mode Intent Routing (Mode A: Casual/Coding/Brainstorming without tool overhead; Mode B: Personal Memory, Daily Tasks & Morning Briefings; Mode C: Real-Time World, Web Search, URLs, YouTube & Calculation; Mode D: Workspace UUIDv7 File & Image RAG).
+  - `ApiKeyRecord` (`__tablename__ = "api_keys"`): Stores Enterprise API keys (`id` UUIDv7, `name`, `key_value`, `key_prefix`, `role` [`admin` | `user`], `allowed_models` JSONB list of model IDs or `["*"]`, `default_model`, `allowed_tools` JSONB, `is_active`, `usage_count`, `last_used_at`). Pre-seeded on startup with 3 ready-to-use keys (`sk-claude-admin-master-2026`, `sk-claude-pro-user-2026`, `sk-claude-fast-user-2026`).
+  - `UpstreamModelConfig` (`__tablename__ = "upstream_models"`): Stores models discovered from the live upstream proxy (`http://localhost:8080/v1/models`) along with admin display names, descriptions, capability flags (`supports_thinking`, `supports_vision`, `supports_tools`), and `is_enabled` status.
+  - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
+  - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
+- **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
+  - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` and `load_builtin_skills()` (`BE/app/prompts/loader.py`) with YAML frontmatter parsing and `mtime`-based hot reload:
+    - `coordinator_system.md` (v3.0): Daily Personal AI Assistant & Multimodal RAG Coordinator instructions with 4-Mode Intent Routing and **Claude Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
+    - `title_generator.md` & `prompt_improver.md`: Prompts for automatic 3–6 word AI conversation title generation and 1-click Anthropic Prompt Improver (`POST /api/chat/enhance-prompt`).
+    - `skills/*.md`: 6 built-in Claude Skills (`deep_research.md`, `code_architect.md`, `data_analyst.md`, `doc_auditor.md`, `creative_writer.md`, `chief_of_staff.md`) invokable via `/slug` slash commands or the Skills Picker.
     - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt.
     - `subagents/document_analyst.md`: Deep document analysis subagent system prompt (referenced via `prompt_file` in `graph_rag_config.yaml`).
     - `vision_caption.md`: Vision LLM auto-captioning and keyword tagging prompt.
@@ -120,17 +126,30 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
     - `POST /api/files/chat-image` & `GET /api/files/temp/{temp_key:path}` (ephemeral chat image uploads for visual search / Vision inspection)
     - `DELETE /api/files/{file_id}`
   - Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`) for inspecting and managing persistent user memories and daily tasks.
+  - **Authentication, API Key RBAC & Enterprise Admin Router (`BE/app/routers/auth_admin_router.py`)**:
+    - `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/demo-keys`: Authenticates user or admin API keys (`sk-claude-...`) and returns only the models authorized for that key.
+    - `GET /api/admin/overview`, `GET /api/admin/models`, `POST /api/admin/models/sync`, `PATCH /api/admin/models/{model_id}`: Live model discovery from `http://localhost:8080/v1/models` (with automatic `host.docker.internal` → `localhost` translation via `normalize_host_url()`) and model metadata management.
+    - `GET /api/admin/api-keys`, `POST /api/admin/api-keys`, `PATCH /api/admin/api-keys/{key_id}`, `DELETE /api/admin/api-keys/{key_id}`: Full API Key lifecycle and per-key model entitlement assignment.
+  - **Claude Capabilities & Ecosystem Router (`BE/app/routers/features_router.py`)**:
+    - `GET /api/capabilities`: Returns the caller's authorized models, 17-tool catalog (`TOOLS_CATALOG`), built-in + custom skills, 4 Claude Writing Styles (`Normal`, `Concise`, `Explanatory`, `Formal`), and Claude Projects.
+    - `GET /api/skills`, `POST /api/skills`, `DELETE /api/skills/{skill_id}`: Custom Skill (`SKILL.md`) CRUD.
+    - `GET /api/projects`, `POST /api/projects`, `PUT/PATCH /api/projects/{project_id}`, `DELETE /api/projects/{project_id}`: Claude Projects workspace CRUD with custom instructions and UUIDv7 file scopes.
+    - `POST /api/chat/generate-title` & `POST /api/chat/enhance-prompt`: AI conversation title generator and Anthropic Prompt Improver.
 
 ### Frontend Architecture (`FE/`)
-- **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/files/*`, `/api/documents/*`, and WebSocket `/ws` traffic to FastAPI).
-- **Design System (Claude Web `claude.ai` Replica)**:
-  - Warm Parchment canvas (`#F5F4ED`), Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
+- **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
+- **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
+  - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
 - **Core Components**:
-  - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel (image preview, AI Vision caption, OCR text, code/sheet/slide metadata, content preview).
-  - `ChatArea.tsx`: Two-mode Claude Web layout (**Centered Empty State** with Terracotta `Sparkle` greeting, centered Composer, and horizontal capability pills; **Active Thread State** with unboxed serif assistant prose, warm-sand user bubbles, inline message editing, hover action bars, sticky bottom Composer, UUIDv7 file scope picker, and CLIP/Vision image attachments).
-  - `Sidebar.tsx`: Collapsible Claude Web navigation rail (`w-64` expanded ↔ `w-13` icon rail on desktop), Terracotta `+ New chat` action, `Files & Knowledge` quick access, clean `Recents` thread list, and `Settings & Model` footer.
+  - `LoginScreen.tsx`: Claude editorial Login UI supporting User API Key sign-in, Admin Console sign-in, and 1-click Quick Access pre-seeded demo keys.
+  - `AdminDashboardModal.tsx`: 4-tab Enterprise Admin Console (**API Keys & Model Access** matrix, **Upstream Models (`localhost:8080/v1/models`)** live sync & capability toggles, **Proxy & Runtime Settings**, and **Workspace Analytics**).
+  - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
+  - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.
+  - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel.
+  - `ChatArea.tsx`: Two-mode Claude Web layout featuring per-key authorized Model Picker, Extended Thinking toggle (`Brain`), interactive 17-tool "Search & Tools" popover (`SlidersHorizontal`), Writing Style selector (`PenTool`), `/` Slash Command autocomplete menu, AI Prompt Improver (`Wand2`), Voice Dictation (`Mic`), Context Token meter, interactive Thread Header Menu (Star, Rename, Regenerate AI Title, Fork, Export Markdown, Delete), and message-level "Fork chat from here".
+  - `Sidebar.tsx`: Collapsible Claude Web navigation rail with chat search filter, `Starred` and `Recents` sections, `Projects`, `Skills & Commands`, `Memories & Tasks`, `Files & Knowledge`, `Admin Console`, and API Key identity footer with theme toggle and key switcher.
   - `ThinkingPanel.tsx`, `ToolCallGroup.tsx` & `ToolCallBadge.tsx`: Minimalist inline collapsible accordions with warm left-border indents (`border-l-2 border-[#DCD4C2]`) for reasoning and tool executions.
-  - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders editorial serif prose, dark warm code blocks (`#191918`), inline storage images (`/api/files/{file_id}/content`), and interactive citation pills with source inspector modal.
+  - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders editorial serif prose, dark warm code blocks (`#191918`) with **"Open in Artifact"** buttons, inline `<artifact>` cards, storage images (`/api/files/{file_id}/content`), and interactive citation pills with source inspector modal.
 
 ---
 

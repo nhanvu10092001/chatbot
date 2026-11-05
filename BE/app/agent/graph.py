@@ -67,24 +67,65 @@ def create_traced_task_tool(agents: Dict[str, Any], other_agents_string: List[st
     return task
 
 _compiled_graph = None
+_dynamic_graphs: Dict[tuple, Any] = {}
 _lock = threading.Lock()
 
 
-def get_compiled_graph():
-    """Lazily build and return the compiled moderation+agent StateGraph."""
+def get_compiled_graph(
+    model_id: Optional[str] = None,
+    temperature: Optional[float] = None,
+    enabled_tools: Optional[List[str]] = None,
+):
+    """Lazily build and return the compiled moderation+agent StateGraph.
+
+    When called with no arguments, returns the default singleton `_compiled_graph`.
+    When `model_id`, `temperature`, or `enabled_tools` are provided, caches by configuration tuple.
+    """
     global _compiled_graph
-    if _compiled_graph is not None:
-        return _compiled_graph
-    with _lock:
+    is_default = (
+        model_id is None
+        and temperature is None
+        and (enabled_tools is None or "*" in enabled_tools)
+    )
+    if is_default:
         if _compiled_graph is not None:
             return _compiled_graph
-        _compiled_graph = _build_graph()
-        return _compiled_graph
+        with _lock:
+            if _compiled_graph is not None:
+                return _compiled_graph
+            _compiled_graph = _build_graph()
+            return _compiled_graph
+
+    tools_key = (
+        ("*",)
+        if (enabled_tools is None or "*" in enabled_tools)
+        else tuple(sorted(set(str(t).strip() for t in enabled_tools if str(t).strip())))
+    )
+    cache_key = (
+        (model_id or "").strip(),
+        round(float(temperature), 2) if temperature is not None else -1.0,
+        tools_key,
+    )
+    with _lock:
+        if cache_key in _dynamic_graphs:
+            return _dynamic_graphs[cache_key]
+        built = _build_graph(
+            model_id=model_id,
+            temperature=temperature,
+            enabled_tools=list(tools_key) if tools_key != ("*",) else None,
+        )
+        _dynamic_graphs[cache_key] = built
+        return built
 
 
-def _build_graph():
+def _build_graph(
+    model_id: Optional[str] = None,
+    temperature: Optional[float] = None,
+    enabled_tools: Optional[List[str]] = None,
+):
     from app.config import settings
     from app.services.registry import get_services
+    from app.agent.llm import get_llm_for_model
     from app.agent.tools import get_agent_tools
     from app.agent.security import (
         check_prompt_injection,
@@ -98,7 +139,12 @@ def _build_graph():
     services = get_services()
     cfg = services.rag_config
 
-    agent_tools = get_agent_tools()
+    if model_id or temperature is not None:
+        active_llm = get_llm_for_model(model_id=model_id, temperature=temperature)
+    else:
+        active_llm = services.llm
+
+    agent_tools = get_agent_tools(enabled_tool_names=enabled_tools)
 
     def prune_context_post_hook(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Post-model hook to prune older ToolMessages and prevent context bloat.
@@ -154,11 +200,11 @@ def _build_graph():
     )
 
     logger.info(
-        f"Creating LangGraph Daily Agent with LLM model: {settings.llm_model} "
+        f"Creating LangGraph Daily Agent with LLM model: {model_id or settings.llm_model} "
         f"(tools={len(agent_tools)}, subagents={len(subagents_list)}, context_optimizer=enabled)"
     )
     deep_agent = async_create_deep_agent(
-        model=services.llm,
+        model=active_llm,
         tools=agent_tools,
         instructions=system_prompt,
         builtin_tools=[],
@@ -166,16 +212,20 @@ def _build_graph():
         post_model_hook=prune_context_post_hook,
     )
 
-    def inject_daily_context(state: AgentState) -> dict[str, Any]:
-        """Inject dynamic runtime context (current time, saved user memories, pending tasks) after security check."""
+    def inject_daily_context(state: AgentState, config: Optional[RunnableConfig] = None) -> dict[str, Any]:
+        """Inject dynamic runtime context (current time, memories, tasks, skills, style, project, thinking mode) after security check."""
         from langchain_core.messages import HumanMessage
-        from app.routers.chat_router import _build_daily_runtime_context
+        from app.routers.chat_router import _build_daily_runtime_context, _build_turn_feature_directives
 
         messages = list(state.get("messages", []))
         if not messages:
             return {}
 
+        cfg_dict = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
         runtime_ctx = _build_daily_runtime_context()
+        feature_directives = _build_turn_feature_directives(cfg_dict)
+        combined_prefix = f"{runtime_ctx}\n\n{feature_directives}".strip() if feature_directives else runtime_ctx
+
         # Attach runtime context to the latest HumanMessage so it is available to the agent
         # without creating duplicate SystemMessages or interfering with check_prompt_injection.
         for idx in range(len(messages) - 1, -1, -1):
@@ -184,7 +234,7 @@ def _build_graph():
                 raw_text = str(msg.content or "")
                 if "<daily_runtime_context>" not in raw_text:
                     enriched_msg = HumanMessage(
-                        content=f"{runtime_ctx}\n\n{raw_text}".strip(),
+                        content=f"{combined_prefix}\n\n{raw_text}".strip(),
                         id=msg.id,
                     )
                     return {"messages": [enriched_msg]}

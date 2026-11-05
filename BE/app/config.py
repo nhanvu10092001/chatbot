@@ -23,6 +23,17 @@ def _parse_bool(val) -> bool:
     return bool(val)
 
 
+def normalize_host_url(url: str | None) -> str | None:
+    """Translate host.docker.internal <-> localhost depending on whether running inside Docker."""
+    if not url:
+        return url
+    cleaned = url.strip()
+    in_docker = Path("/.dockerenv").exists()
+    if not in_docker and "host.docker.internal" in cleaned:
+        return cleaned.replace("host.docker.internal", "localhost")
+    return cleaned
+
+
 class Settings:
     """Unified settings from .env + YAML configuration.
 
@@ -47,7 +58,7 @@ class Settings:
                 or claude_dict.get("api_key")
                 or ""
             )
-            self.anthropic_api_url = (
+            self.anthropic_api_url = normalize_host_url(
                 os.getenv("LLM_ANTHROPIC_API_URL")
                 or os.getenv("ANTHROPIC_BASE_URL")
                 or claude_dict.get("base_url")
@@ -61,7 +72,7 @@ class Settings:
             self.llm_temperature = float(os.getenv("LLM_TEMPERATURE") or openai_dict.get("temperature") or 0.7)
             self.llm_max_tokens = 4096
             self.openai_api_key = os.getenv("OPENAI_API_KEY") or openai_dict.get("api_key") or ""
-            self.openai_api_base = (
+            self.openai_api_base = normalize_host_url(
                 os.getenv("LLM_OPENAI_API_BASE")
                 or os.getenv("OPENAI_API_BASE")
                 or os.getenv("OPENAI_BASE_URL")
@@ -79,7 +90,7 @@ class Settings:
             or emb_dict.get("openai", {}).get("model")
             or "text-embedding-3-small"
         )
-        self._emb_openai_base = (
+        self._emb_openai_base = normalize_host_url(
             os.getenv("EMBEDDINGS_OPENAI_API_BASE")
             or os.getenv("OPENAI_API_BASE")
             or os.getenv("OPENAI_BASE_URL")

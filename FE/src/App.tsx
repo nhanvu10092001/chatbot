@@ -3,11 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Sidebar from './components/Sidebar';
-import ChatArea from './components/ChatArea';
+import ChatArea, { extractArtifactsFromContent } from './components/ChatArea';
 import SettingsModal from './components/SettingsModal';
 import FileStorageModal from './components/FileStorageModal';
+import LoginScreen from './components/LoginScreen';
+import AdminDashboardModal from './components/AdminDashboardModal';
+import ArtifactPanel from './components/ArtifactPanel';
+import { SkillsModal } from './components/SkillsModal';
+import { ProjectsModal } from './components/ProjectsModal';
+import MemoryTasksModal from './components/MemoryTasksModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import {
   ChatSession,
   Message,
@@ -15,12 +22,19 @@ import {
   ToolCallState,
   StorageFileItem,
   ChatAttachment,
+  AuthSession,
+  UpstreamModelItem,
+  ToolCatalogItem,
+  SkillItem,
+  ResponseStyleItem,
+  ProjectItem,
+  ArtifactItem,
 } from './types';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
-  "You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. " +
-  "Provide clear, accurate, well-structured answers using Markdown format " +
-  "and write in natural English unless the user requests a different language.";
+  'You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. ' +
+  'Provide clear, accurate, well-structured answers using Markdown format ' +
+  'and write in natural English unless the user requests a different language.';
 
 const DEFAULT_CONFIG: ModelConfig = {
   systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
@@ -41,11 +55,55 @@ function getWsUrl(): string {
 }
 
 export default function App() {
+  // Authentication & API Key Session
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
+    try {
+      const saved = localStorage.getItem('claude_auth_session');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Theme ('light' | 'dark')
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('claude_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('claude_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
+
+  // Sessions & Config
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [config, setConfig] = useState<ModelConfig>(DEFAULT_CONFIG);
 
+  // Modals & Layout States
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [isSkillsModalOpen, setIsSkillsModalOpen] = useState(false);
+  const [isProjectsModalOpen, setIsProjectsModalOpen] = useState(false);
+  const [isMemoryTasksModalOpen, setIsMemoryTasksModalOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -56,18 +114,23 @@ export default function App() {
   });
   const [isStreaming, setIsStreaming] = useState(false);
 
-  const handleToggleSidebarCollapse = () => {
-    setIsSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('claude_sidebar_collapsed', String(next));
-      } catch {
-        // ignore storage error
-      }
-      return next;
-    });
-  };
+  // Claude Capabilities State
+  const [models, setModels] = useState<UpstreamModelItem[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<string>('claude-sonnet-4-6');
+  const [thinkingMode, setThinkingMode] = useState<boolean>(false);
+  const [toolsCatalog, setToolsCatalog] = useState<ToolCatalogItem[]>([]);
+  const [enabledTools, setEnabledTools] = useState<string[]>([]);
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
+  const [styles, setStyles] = useState<ResponseStyleItem[]>([]);
+  const [selectedStyle, setSelectedStyle] = useState<string>('normal');
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
 
+  // Split-Screen Claude Artifact State
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
+
+  // Storage & RAG Files
   const [documents, setDocuments] = useState<StorageFileItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
@@ -84,8 +147,105 @@ export default function App() {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
 
+  // Global Cmd/Ctrl + K Shortcut for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleToggleSidebarCollapse = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('claude_sidebar_collapsed', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  // Fetch capabilities authorized for the current API key
+  const fetchCapabilities = useCallback(async (currentApiKey?: string) => {
+    const keyToUse = currentApiKey || authSession?.api_key || '';
+    try {
+      const res = await fetch(`${API_BASE}/api/capabilities`, {
+        headers: keyToUse ? { 'X-API-Key': keyToUse } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.models) && data.models.length > 0) {
+          setModels(data.models);
+          setSelectedModelId((prev) =>
+            data.models.some((m: UpstreamModelItem) => m.id === prev)
+              ? prev
+              : data.default_model_id || data.models[0].id
+          );
+        }
+        if (Array.isArray(data.tools)) {
+          setToolsCatalog(data.tools);
+          setEnabledTools((prev) =>
+            prev.length > 0 ? prev : data.tools.map((t: ToolCatalogItem) => t.name)
+          );
+        }
+        if (Array.isArray(data.skills)) {
+          setSkills(data.skills);
+        }
+        if (Array.isArray(data.styles)) {
+          setStyles(data.styles);
+        }
+        if (Array.isArray(data.projects)) {
+          setProjects(data.projects);
+        }
+      }
+    } catch (e) {
+      console.error('Error fetching capabilities:', e);
+    }
+  }, [authSession?.api_key]);
+
+  useEffect(() => {
+    if (authSession) {
+      fetchCapabilities(authSession.api_key);
+    }
+  }, [authSession, fetchCapabilities]);
+
+  const handleLoginSuccess = (sessionData: AuthSession, openAdmin = false) => {
+    setAuthSession(sessionData);
+    try {
+      localStorage.setItem('claude_auth_session', JSON.stringify(sessionData));
+    } catch {
+      // ignore
+    }
+    if (sessionData.models && sessionData.models.length > 0) {
+      setModels(sessionData.models);
+      setSelectedModelId(sessionData.models[0].id);
+    }
+    fetchCapabilities(sessionData.api_key);
+    if (openAdmin) {
+      setIsAdminModalOpen(true);
+    }
+  };
+
+  const handleLogout = () => {
+    setAuthSession(null);
+    try {
+      localStorage.removeItem('claude_auth_session');
+    } catch {
+      // ignore
+    }
+  };
+
   const connectWebSocket = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN || wsRef.current?.readyState === WebSocket.CONNECTING) {
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN ||
+      wsRef.current?.readyState === WebSocket.CONNECTING
+    ) {
       return;
     }
 
@@ -94,12 +254,22 @@ export default function App() {
 
     ws.onopen = () => {
       reconnectAttemptRef.current = 0;
-      console.log('WebSocket connected');
     };
 
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        // Handle asynchronous AI title_generated events globally
+        if (data.type === 'title_generated' && data.session_id && data.title) {
+          setSessions((prev) => {
+            const next = prev.map((s) =>
+              s.id === data.session_id ? { ...s, title: data.title } : s
+            );
+            localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+            return next;
+          });
+          return;
+        }
         messageHandlerRef.current?.(data);
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
@@ -108,7 +278,6 @@ export default function App() {
 
     ws.onclose = (event) => {
       wsRef.current = null;
-      // Terminate any hanging stream if WebSocket closes unexpectedly
       setIsStreaming((streaming) => {
         if (streaming) {
           setSessions((prev) => {
@@ -129,8 +298,11 @@ export default function App() {
                   msgs[msgs.length - 1] = {
                     ...last,
                     error: true,
-                    errorMessage: 'Mất kết nối với máy chủ. Vui lòng kiểm tra lại kết nối và thử lại.',
-                    content: last.content || 'Mất kết nối với máy chủ trong quá trình xử lý. Vui lòng bấm Thử lại.',
+                    errorMessage:
+                      'Mất kết nối với máy chủ. Vui lòng kiểm tra lại kết nối và thử lại.',
+                    content:
+                      last.content ||
+                      'Mất kết nối với máy chủ trong quá trình xử lý. Vui lòng bấm Thử lại.',
                     toolCalls: updatedToolCalls,
                   };
                 }
@@ -149,7 +321,6 @@ export default function App() {
       if (!event.wasClean) {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttemptRef.current), 30000);
         reconnectAttemptRef.current++;
-        console.log(`WebSocket closed unexpectedly. Reconnecting in ${delay}ms...`);
         reconnectTimerRef.current = setTimeout(connectWebSocket, delay);
       }
     };
@@ -267,8 +438,8 @@ export default function App() {
     if (savedConfig) {
       try {
         setConfig(JSON.parse(savedConfig));
-      } catch (e) {
-        console.error('Failed to parse saved config, using default');
+      } catch {
+        // ignore
       }
     }
 
@@ -280,8 +451,8 @@ export default function App() {
         if (parsed.length > 0) {
           setActiveSessionId(parsed[0].id);
         }
-      } catch (e) {
-        console.error('Failed to parse saved sessions');
+      } catch {
+        // ignore
       }
     }
   }, []);
@@ -308,11 +479,17 @@ export default function App() {
       systemInstruction: config.systemInstruction,
       temperature: config.temperature,
       createdAt: Date.now(),
+      projectId: activeProjectId || undefined,
+      modelId: selectedModelId,
+      responseStyle: selectedStyle,
+      thinkingMode,
+      activeSkillIds,
     };
 
     const updatedSessions = [newSession, ...sessions];
     saveSessionsToLocal(updatedSessions);
     setActiveSessionId(newSession.id);
+    setActiveArtifact(null);
     return newSession;
   };
 
@@ -336,6 +513,84 @@ export default function App() {
     saveSessionsToLocal(updatedSessions);
   };
 
+  const handleToggleStarSession = (id: string) => {
+    const updatedSessions = sessions.map((s) =>
+      s.id === id ? { ...s, starred: !s.starred } : s
+    );
+    saveSessionsToLocal(updatedSessions);
+  };
+
+  const handleForkSession = (upToMessageId?: string) => {
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (!currentSession) return;
+
+    let messagesToCopy = currentSession.messages;
+    if (upToMessageId) {
+      const idx = currentSession.messages.findIndex((m) => m.id === upToMessageId);
+      if (idx !== -1) {
+        messagesToCopy = currentSession.messages.slice(0, idx + 1);
+      }
+    }
+
+    const forked: ChatSession = {
+      ...currentSession,
+      id: crypto.randomUUID(),
+      title: `${currentSession.title} (Fork)`,
+      messages: messagesToCopy.map((m) => ({ ...m, id: crypto.randomUUID() })),
+      createdAt: Date.now(),
+    };
+
+    const updated = [forked, ...sessions];
+    saveSessionsToLocal(updated);
+    setActiveSessionId(forked.id);
+  };
+
+  const handleRegenerateTitle = async () => {
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (!currentSession || currentSession.messages.length === 0) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/chat/generate-title`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authSession?.api_key ? { 'X-API-Key': authSession.api_key } : {}),
+        },
+        body: JSON.stringify({
+          messages: currentSession.messages.map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          model_id: selectedModelId,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.title) {
+          handleRenameSession(currentSession.id, data.title);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to regenerate title:', e);
+    }
+  };
+
+  const handleToggleSkill = (skillId: string) => {
+    setActiveSkillIds((prev) =>
+      prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId]
+    );
+  };
+
+  const handleSelectProject = (projectId: string | null) => {
+    setActiveProjectId(projectId);
+    if (projectId) {
+      const proj = projects.find((p) => p.id === projectId);
+      if (proj && proj.file_ids && proj.file_ids.length > 0) {
+        setSelectedFileIds(proj.file_ids);
+      }
+    }
+  };
+
   const handleSendMessage = async (
     text: string,
     attachments?: ChatAttachment[],
@@ -355,6 +610,8 @@ export default function App() {
         systemInstruction: config.systemInstruction,
         temperature: config.temperature,
         createdAt: Date.now(),
+        projectId: activeProjectId || undefined,
+        modelId: selectedModelId,
       };
       sessionsListToMap = [sessionToUse, ...sessions];
       setActiveSessionId(sessionToUse.id);
@@ -362,7 +619,8 @@ export default function App() {
       sessionToUse = currentSession;
     }
 
-    const activeScopedIds = scopedIds ?? (selectedFileIds.length > 0 ? selectedFileIds : undefined);
+    const activeScopedIds =
+      scopedIds ?? (selectedFileIds.length > 0 ? selectedFileIds : undefined);
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
@@ -371,14 +629,16 @@ export default function App() {
       timestamp: Date.now(),
       status: 'sending',
       ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      ...(activeScopedIds && activeScopedIds.length > 0 ? { selectedFileIds: activeScopedIds } : {}),
+      ...(activeScopedIds && activeScopedIds.length > 0
+        ? { selectedFileIds: activeScopedIds }
+        : {}),
     };
 
     const isFirstMessage = sessionToUse.messages.length === 0;
     const originalTitle = sessionToUse.title;
     const newTitle = isFirstMessage
-      ? text.length > 30
-        ? text.substring(0, 30) + '...'
+      ? text.length > 36
+        ? text.substring(0, 36) + '...'
         : text
       : originalTitle;
 
@@ -390,7 +650,7 @@ export default function App() {
       role: 'model',
       content: '',
       timestamp: Date.now(),
-      modelUsed: 'Graph RAG Assistant',
+      modelUsed: selectedModelId,
     };
 
     const initialSessionsState = sessionsListToMap.map((s) => {
@@ -449,9 +709,7 @@ export default function App() {
           return {
             ...s,
             messages: s.messages.map((m) =>
-              m.id === userMessage.id
-                ? { ...m, status: 'sent' as const }
-                : m
+              m.id === userMessage.id ? { ...m, status: 'sent' as const } : m
             ),
           };
         }
@@ -467,7 +725,8 @@ export default function App() {
     const currentToolCalls: Record<number, ToolCallState> = {};
 
     const updateSessionMessages = () => {
-      const toolCallsSnapshot = Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+      const toolCallsSnapshot =
+        Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
 
       setSessions((prevSessions) => {
         const next = prevSessions.map((s) => {
@@ -481,10 +740,16 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(toolCallsSnapshot ? { toolCalls: toolCallsSnapshot } : {}),
-                    ...(accumulatedCitations.length > 0 ? { citations: [...accumulatedCitations] } : {}),
+                    ...(accumulatedCitations.length > 0
+                      ? { citations: [...accumulatedCitations] }
+                      : {}),
                   };
                 }
-                if (m.id === userMessage.id && m.status !== 'delivered' && m.status !== 'read') {
+                if (
+                  m.id === userMessage.id &&
+                  m.status !== 'delivered' &&
+                  m.status !== 'read'
+                ) {
                   return { ...m, status: 'delivered' as const };
                 }
                 return m;
@@ -508,7 +773,14 @@ export default function App() {
         }
       }
 
-      const finalToolCallsSnapshot = Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+      const finalToolCallsSnapshot =
+        Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+
+      // Auto-open Claude Artifact if the assistant created one in this turn
+      const { artifacts } = extractArtifactsFromContent(accumulatedText);
+      if (artifacts.length > 0) {
+        setActiveArtifact(artifacts[artifacts.length - 1]);
+      }
 
       setSessions((prevSessions) => {
         const next = prevSessions.map((s) => {
@@ -525,7 +797,9 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(finalToolCallsSnapshot ? { toolCalls: finalToolCallsSnapshot } : {}),
-                    ...(accumulatedCitations.length > 0 ? { citations: [...accumulatedCitations] } : {}),
+                    ...(accumulatedCitations.length > 0
+                      ? { citations: [...accumulatedCitations] }
+                      : {}),
                   };
                 }
                 return m;
@@ -670,7 +944,8 @@ export default function App() {
         }
         finalizeStream();
       } else if (msgType === 'error') {
-        const errorToolCalls = Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+        const errorToolCalls =
+          Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
         if (errorToolCalls) {
           for (const k of Object.keys(errorToolCalls)) {
             const idx = Number(k);
@@ -679,7 +954,8 @@ export default function App() {
             }
           }
         }
-        const errText = parsed.error || 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại.';
+        const errText =
+          parsed.error || 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại.';
         setSessions((prev) => {
           const next = prev.map((s) => {
             if (s.id === sessionToUse.id) {
@@ -689,7 +965,9 @@ export default function App() {
                   m.id === assistantMessageId
                     ? {
                         ...m,
-                        content: accumulatedText ? `${accumulatedText}\n\n⚠️ ${errText}` : errText,
+                        content: accumulatedText
+                          ? `${accumulatedText}\n\n⚠️ ${errText}`
+                          : errText,
                         error: true,
                         errorMessage: errText,
                         toolCalls: errorToolCalls,
@@ -717,18 +995,28 @@ export default function App() {
         ...(m.attachments ? { attachments: m.attachments } : {}),
       }));
 
-    wsRef.current!.send(JSON.stringify({
-      type: 'chat',
-      session_id: sessionToUse.id,
-      selected_file_ids: activeScopedIds || [],
-      messages: sanitizedOutgoing,
-      config: {
-        systemInstruction: config.systemInstruction,
-        temperature: config.temperature,
-        topP: config.topP,
-        topK: config.topK,
-      },
-    }));
+    wsRef.current!.send(
+      JSON.stringify({
+        type: 'chat',
+        session_id: sessionToUse.id,
+        api_key: authSession?.api_key || '',
+        model_id: selectedModelId,
+        thinking_mode: thinkingMode,
+        enabled_tools:
+          enabledTools.length === toolsCatalog.length ? undefined : enabledTools,
+        skill_ids: activeSkillIds,
+        response_style: selectedStyle,
+        project_id: activeProjectId || undefined,
+        selected_file_ids: activeScopedIds || [],
+        messages: sanitizedOutgoing,
+        config: {
+          systemInstruction: config.systemInstruction,
+          temperature: config.temperature,
+          topP: config.topP,
+          topK: config.topK,
+        },
+      })
+    );
   };
 
   const handleRetryMessage = (messageId: string) => {
@@ -739,7 +1027,6 @@ export default function App() {
     const msgIndex = currentSession.messages.findIndex((m) => m.id === messageId);
     if (msgIndex === -1) return;
 
-    // Find the user message associated with this failed turn (the one right before it)
     let userMsgIndex = -1;
     for (let i = msgIndex - 1; i >= 0; i--) {
       if (currentSession.messages[i].role === 'user') {
@@ -750,8 +1037,6 @@ export default function App() {
     if (userMsgIndex === -1) return;
 
     const userMsg = currentSession.messages[userMsgIndex];
-
-    // Remove the failed message and the user message from the session
     const cleanedMessages = currentSession.messages.filter(
       (_, idx) => idx !== msgIndex && idx !== userMsgIndex
     );
@@ -761,7 +1046,6 @@ export default function App() {
     );
     saveSessionsToLocal(updatedSessions);
 
-    // Re-send the user's prompt
     setTimeout(() => {
       handleSendMessage(userMsg.content, userMsg.attachments, userMsg.selectedFileIds);
     }, 50);
@@ -796,7 +1080,11 @@ export default function App() {
     saveSessionsToLocal(updatedSessions);
 
     setTimeout(() => {
-      handleSendMessage(newContent.trim(), targetMsg.attachments, targetMsg.selectedFileIds);
+      handleSendMessage(
+        newContent.trim(),
+        targetMsg.attachments,
+        targetMsg.selectedFileIds
+      );
     }, 50);
   };
 
@@ -825,9 +1113,31 @@ export default function App() {
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+
+  // Collect all artifacts generated in the active session
+  const sessionArtifacts = useMemo(() => {
+    if (!activeSession) return [];
+    const list: ArtifactItem[] = [];
+    activeSession.messages.forEach((m) => {
+      if (m.role === 'model' && m.content) {
+        const { artifacts } = extractArtifactsFromContent(m.content);
+        list.push(...artifacts);
+      }
+    });
+    return list;
+  }, [activeSession]);
+
+  // Show LoginScreen if user is not authenticated with an API Key
+  if (!authSession) {
+    return <LoginScreen apiBase={API_BASE} onLoginSuccess={handleLoginSuccess} />;
+  }
 
   return (
-    <main className="flex w-screen h-screen overflow-hidden bg-[#F5F4ED] font-sans antialiased text-[#1a1a18]" id="main-layout">
+    <main
+      className="flex w-screen h-screen overflow-hidden bg-[var(--bg-primary)] font-sans antialiased text-[var(--text-primary)]"
+      id="main-layout"
+    >
       <Sidebar
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -835,6 +1145,7 @@ export default function App() {
         onNewSession={handleNewSession}
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
+        onToggleStarSession={handleToggleStarSession}
         onOpenSettings={() => setIsSettingsOpen(true)}
         isMobileOpen={isMobileSidebarOpen}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
@@ -849,29 +1160,91 @@ export default function App() {
         selectedFileIds={selectedFileIds}
         onToggleSelectFile={handleToggleSelectFile}
         apiBase={API_BASE}
+        authSession={authSession}
+        onLogout={handleLogout}
+        onOpenAdminModal={() => setIsAdminModalOpen(true)}
+        onOpenSkillsModal={() => setIsSkillsModalOpen(true)}
+        onOpenProjectsModal={() => setIsProjectsModalOpen(true)}
+        onOpenMemoryTasksModal={() => setIsMemoryTasksModalOpen(true)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        activeSkillCount={activeSkillIds.length}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={handleSelectProject}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
-      <ChatArea
-        session={activeSession}
-        onSendMessage={handleSendMessage}
-        onRetryMessage={handleRetryMessage}
-        onDeleteMessage={handleDeleteMessage}
-        onEditMessage={handleEditMessage}
-        isStreaming={isStreaming}
-        onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
-        isSidebarCollapsed={isSidebarCollapsed}
-        onToggleSidebarCollapse={handleToggleSidebarCollapse}
-        onNewSession={handleNewSession}
-        onStopGeneration={handleStopGeneration}
-        files={documents}
-        selectedFileIds={selectedFileIds}
-        onToggleSelectFile={handleToggleSelectFile}
-        onSetSelectedFileIds={setSelectedFileIds}
-        onUploadChatImage={handleUploadChatImage}
-        onOpenStorageModal={handleOpenStorageModal}
-        apiBase={API_BASE}
-      />
+      {/* Main Split-Screen Container: ChatArea + Optional Claude ArtifactPanel */}
+      <div className="flex-1 flex h-full overflow-hidden">
+        <ChatArea
+          session={activeSession}
+          onSendMessage={handleSendMessage}
+          onRetryMessage={handleRetryMessage}
+          onDeleteMessage={handleDeleteMessage}
+          onEditMessage={handleEditMessage}
+          onForkSession={handleForkSession}
+          onRegenerateTitle={handleRegenerateTitle}
+          onToggleStarSession={handleToggleStarSession}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
+          isStreaming={isStreaming}
+          onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+          isSidebarCollapsed={isSidebarCollapsed}
+          onToggleSidebarCollapse={handleToggleSidebarCollapse}
+          onNewSession={handleNewSession}
+          onStopGeneration={handleStopGeneration}
+          files={documents}
+          selectedFileIds={selectedFileIds}
+          onToggleSelectFile={handleToggleSelectFile}
+          onSetSelectedFileIds={setSelectedFileIds}
+          onUploadChatImage={handleUploadChatImage}
+          onOpenStorageModal={handleOpenStorageModal}
+          apiBase={API_BASE}
+          apiKey={authSession.api_key}
+          models={models}
+          selectedModelId={selectedModelId}
+          onSelectModel={setSelectedModelId}
+          thinkingMode={thinkingMode}
+          onToggleThinkingMode={() => setThinkingMode((v) => !v)}
+          toolsCatalog={toolsCatalog}
+          enabledTools={enabledTools}
+          onSetEnabledTools={setEnabledTools}
+          skills={skills}
+          activeSkillIds={activeSkillIds}
+          onToggleSkill={handleToggleSkill}
+          onOpenSkillsModal={() => setIsSkillsModalOpen(true)}
+          styles={styles}
+          selectedStyle={selectedStyle}
+          onSelectStyle={setSelectedStyle}
+          activeProject={activeProject}
+          onOpenProjectsModal={() => setIsProjectsModalOpen(true)}
+          onOpenArtifact={(art) => setActiveArtifact(art)}
+          sessionArtifactsCount={sessionArtifacts.length}
+          onToggleArtifactDrawer={() => {
+            if (activeArtifact) {
+              setActiveArtifact(null);
+            } else if (sessionArtifacts.length > 0) {
+              setActiveArtifact(sessionArtifacts[sessionArtifacts.length - 1]);
+            }
+          }}
+        />
 
+        {activeArtifact && (
+          <ArtifactPanel
+            artifact={activeArtifact}
+            allArtifacts={
+              sessionArtifacts.some((a) => a.id === activeArtifact.id)
+                ? sessionArtifacts
+                : [...sessionArtifacts, activeArtifact]
+            }
+            onSelectArtifact={setActiveArtifact}
+            onClose={() => setActiveArtifact(null)}
+          />
+        )}
+      </div>
+
+      {/* Modals */}
       <FileStorageModal
         isOpen={isStorageModalOpen}
         onClose={() => setIsStorageModalOpen(false)}
@@ -892,6 +1265,75 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
         config={config}
         onSaveConfig={handleSaveConfig}
+      />
+
+      <AdminDashboardModal
+        isOpen={isAdminModalOpen}
+        onClose={() => setIsAdminModalOpen(false)}
+        apiBase={API_BASE}
+        onModelsOrKeysUpdated={() => fetchCapabilities(authSession.api_key)}
+        onSwitchActiveApiKey={async (newKey) => {
+          try {
+            const res = await fetch(`${API_BASE}/api/auth/login`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ api_key: newKey }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              handleLoginSuccess(data, false);
+            }
+          } catch {
+            // ignore
+          }
+        }}
+      />
+
+      <SkillsModal
+        isOpen={isSkillsModalOpen}
+        onClose={() => setIsSkillsModalOpen(false)}
+        apiKey={authSession.api_key}
+        skills={skills}
+        activeSkillIds={activeSkillIds}
+        onToggleSkill={handleToggleSkill}
+        onSkillsUpdated={() => fetchCapabilities(authSession.api_key)}
+      />
+
+      <ProjectsModal
+        isOpen={isProjectsModalOpen}
+        onClose={() => setIsProjectsModalOpen(false)}
+        apiKey={authSession.api_key}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        onSelectProject={handleSelectProject}
+        onProjectsUpdated={() => fetchCapabilities(authSession.api_key)}
+      />
+
+      <MemoryTasksModal
+        isOpen={isMemoryTasksModalOpen}
+        onClose={() => setIsMemoryTasksModalOpen(false)}
+        apiBase={API_BASE}
+      />
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        sessions={sessions}
+        models={models}
+        skills={skills}
+        projects={projects}
+        onSelectSession={handleSelectSession}
+        onNewChat={handleNewSession}
+        onSelectModel={setSelectedModelId}
+        onToggleSkill={handleToggleSkill}
+        onSelectProject={handleSelectProject}
+        onOpenAdmin={() => setIsAdminModalOpen(true)}
+        onOpenMemoryTasks={() => setIsMemoryTasksModalOpen(true)}
+        onOpenStorage={() => handleOpenStorageModal()}
+        onOpenSkills={() => setIsSkillsModalOpen(true)}
+        onOpenProjects={() => setIsProjectsModalOpen(true)}
+        onToggleTheme={handleToggleTheme}
+        theme={theme}
       />
     </main>
   );

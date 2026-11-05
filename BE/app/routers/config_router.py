@@ -29,8 +29,12 @@ async def get_config():
 @router.get("/v1/models", response_model=ModelListResponse)
 @router.get("/models", response_model=ModelListResponse)
 async def list_models():
-    current_model = settings.llm_model or "gpt-4o-mini"
-    model_ids = list(set([current_model, "gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo", "claude-3-7-sonnet-20250219"]))
+    from app.routers.auth_admin_router import list_all_models_sync
+    models = list_all_models_sync(include_disabled=False)
+    if models:
+        return ModelListResponse(data=[ModelInfo(id=m["id"]) for m in models])
+    current_model = settings.llm_model or "claude-sonnet-4-6"
+    model_ids = list(set([current_model, "claude-sonnet-4-6", "claude-opus-4-6-thinking", "claude-haiku-1"]))
     return ModelListResponse(
         data=[ModelInfo(id=mid) for mid in model_ids]
     )
