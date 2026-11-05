@@ -222,7 +222,7 @@ def _build_graph(
             return {}
 
         cfg_dict = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
-        runtime_ctx = _build_daily_runtime_context()
+        runtime_ctx = _build_daily_runtime_context(user_id=cfg_dict.get("user_id"))
         feature_directives = _build_turn_feature_directives(cfg_dict)
         combined_prefix = f"{runtime_ctx}\n\n{feature_directives}".strip() if feature_directives else runtime_ctx
 

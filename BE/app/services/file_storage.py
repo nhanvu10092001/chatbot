@@ -4,8 +4,6 @@ import logging
 import threading
 from datetime import datetime
 from typing import Optional
-import boto3
-from botocore.client import Config
 
 from app.config import settings
 from app.utils.uuid7 import uuid7_str
@@ -14,6 +12,7 @@ logger = logging.getLogger("BE.services.file_storage")
 
 _s3_client = None
 _lock = threading.Lock()
+_MEMORY_OBJECTS: dict[str, bytes] = {}
 
 
 def _get_s3_client():
@@ -24,6 +23,9 @@ def _get_s3_client():
     with _lock:
         if _s3_client is not None:
             return _s3_client
+
+        import boto3
+        from botocore.client import Config
 
         _protocol = "https" if settings.minio_secure else "http"
         _s3_client = boto3.client(

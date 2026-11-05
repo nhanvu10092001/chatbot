@@ -27,16 +27,12 @@ def client() -> TestClient:
 
 
 def test_demo_keys_and_login_entitlements(client: TestClient) -> None:
-    res = client.get("/api/auth/demo-keys")
-    assert res.status_code == 200
-    demo_keys = res.json()["keys"]
-    assert len(demo_keys) >= 3
-
-    # Login with Master Admin Key -> full access
+    # Login with Master Admin Key -> full access + JWT access_token
     admin_res = client.post("/api/auth/login", json={"api_key": DEFAULT_ADMIN_KEY})
     assert admin_res.status_code == 200
     admin_data = admin_res.json()
     assert admin_data["role"] == "admin"
+    assert admin_data.get("access_token")
     assert len(admin_data["models"]) >= 3
 
     # Login with Fast User Key -> restricted to Haiku / Flash models

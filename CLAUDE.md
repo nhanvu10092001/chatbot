@@ -77,15 +77,26 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 - **Webhook**: `BE/app/routers/webhook_router.py` — `POST /api/internal/webhooks/task-complete` verifies HMAC-SHA256 signature with 5-minute replay protection, updates the `StorageFile` record in PostgreSQL (`files` table), and invalidates semantic cache.
 
 ### Backend Architecture (`BE/`)
+- **Zero-Trust Authentication & Multi-Tenant Isolation (`BE/app/auth/`)**:
+  - **Mandatory Authentication**: Every user must authenticate via Email/Username + Password (`POST /api/auth/login` or `POST /api/auth/register`) or Personal/Enterprise API Key (`X-API-Key` / `Bearer`). Anonymous fallback is disabled across all REST and WebSocket endpoints.
+  - **Dual-Token Cryptographic Engine (`BE/app/auth/security.py`, `BE/app/auth/dependencies.py`)**:
+    - **Password Hashing**: `Argon2id` (`argon2-cffi` with RFC-compliant fallback) + password policy enforcement.
+    - **Short-Lived JWT Access Token (`HS256`, 15m TTL)**: Held strictly in frontend memory (`FE/src/authClient.ts`) to prevent XSS token theft; includes `sub` (`user_id`), `role`, `sid`, and `jti`.
+    - **Rotating `HttpOnly` Refresh Token Cookie (`claude_refresh_token`, 14d TTL)**: 384-bit CSPRNG token stored as a `SHA-256` digest in `auth_sessions` (`AuthSessionRecord`) with `token_family_id` tracking. If a rotated refresh token is replayed, the entire token family is immediately revoked (**Token Family Reuse Detection**).
+    - **Brute-Force Protection**: Locks account for 15 minutes (`HTTP 423 Locked`) after 5 consecutive failed password attempts; Admins can unlock accounts via `PATCH /api/admin/users/{user_id}`.
+  - **Per-User Multi-Tenant Isolation**: All user data tables (`files`, `user_memories`, `daily_tasks`, `projects`, `custom_skills`, `chat_threads`) and LangGraph Agent tools (`RunnableConfig["configurable"]["user_id"]`) are strictly isolated by `user_id`.
 - **UUIDv7 & Data Model (`BE/app/utils/uuid7.py`, `BE/app/models.py`)**:
-  - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
-  - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
-  - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts, preferences, ongoing projects, contacts, and notes (`id` UUIDv7, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
-  - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks, to-dos, and reminders (`id` UUIDv7, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
-  - `ApiKeyRecord` (`__tablename__ = "api_keys"`): Stores Enterprise API keys (`id` UUIDv7, `name`, `key_value`, `key_prefix`, `role` [`admin` | `user`], `allowed_models` JSONB list of model IDs or `["*"]`, `default_model`, `allowed_tools` JSONB, `is_active`, `usage_count`, `last_used_at`). Pre-seeded on startup with 3 ready-to-use keys (`sk-claude-admin-master-2026`, `sk-claude-pro-user-2026`, `sk-claude-fast-user-2026`).
+  - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ChatThread` (`chat_threads`), `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
+  - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `is_active`, `failed_login_attempts`, `locked_until`, and `last_login_at`. Pre-seeded on startup (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
+  - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
+  - `ChatThread` (`__tablename__ = "chat_threads"`): Stores server-persisted multi-tenant chat conversations (`id`, `user_id`, `title`, `starred`, `project_id`, `model_id`, `system_instruction`, `temperature`, `messages_json`).
+  - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `user_id` (multi-tenant owner), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
+  - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts (`id` UUIDv7, `user_id`, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
+  - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks (`id` UUIDv7, `user_id`, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
+  - `ApiKeyRecord` (`__tablename__ = "api_keys"`): Stores Enterprise/Personal API keys (`id` UUIDv7, `user_id`, `name`, `key_value`, `key_hash` SHA-256, `key_prefix`, `role` [`admin` | `user`], `allowed_models` JSONB, `default_model`, `allowed_tools` JSONB, `is_active`, `usage_count`, `last_used_at`).
   - `UpstreamModelConfig` (`__tablename__ = "upstream_models"`): Stores models discovered from the live upstream proxy (`http://localhost:8080/v1/models`) along with admin display names, descriptions, capability flags (`supports_thinking`, `supports_vision`, `supports_tools`), and `is_enabled` status.
-  - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
-  - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
+  - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `user_id`, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
+  - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `user_id`, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
 - **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
   - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` and `load_builtin_skills()` (`BE/app/prompts/loader.py`) with YAML frontmatter parsing and `mtime`-based hot reload:
     - `coordinator_system.md` (v3.0): Daily Personal AI Assistant & Multimodal RAG Coordinator instructions with 4-Mode Intent Routing and **Claude Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
@@ -127,13 +138,15 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
     - `DELETE /api/files/{file_id}`
   - Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`) for inspecting and managing persistent user memories and daily tasks.
   - **Authentication, API Key RBAC & Enterprise Admin Router (`BE/app/routers/auth_admin_router.py`)**:
-    - `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/demo-keys`: Authenticates user or admin API keys (`sk-claude-...`) and returns only the models authorized for that key.
+    - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `GET /api/auth/me`, `GET /api/auth/sessions`, `POST /api/auth/change-password`: Zero-Trust Dual-Token authentication (short-lived JWT access token + rotating `HttpOnly` refresh cookie with reuse detection and 5-strike brute-force lockout).
+    - `GET /api/admin/users`, `POST /api/admin/users`, `PATCH /api/admin/users/{user_id}`, `DELETE /api/admin/users/{user_id}`: Admin User Governance (create user, role promotion, account disable/unlock, password reset, model entitlements).
     - `GET /api/admin/overview`, `GET /api/admin/models`, `POST /api/admin/models/sync`, `PATCH /api/admin/models/{model_id}`: Live model discovery from `http://localhost:8080/v1/models` (with automatic `host.docker.internal` → `localhost` translation via `normalize_host_url()`) and model metadata management.
     - `GET /api/admin/api-keys`, `POST /api/admin/api-keys`, `PATCH /api/admin/api-keys/{key_id}`, `DELETE /api/admin/api-keys/{key_id}`: Full API Key lifecycle and per-key model entitlement assignment.
   - **Claude Capabilities & Ecosystem Router (`BE/app/routers/features_router.py`)**:
-    - `GET /api/capabilities`: Returns the caller's authorized models, 17-tool catalog (`TOOLS_CATALOG`), built-in + custom skills, 4 Claude Writing Styles (`Normal`, `Concise`, `Explanatory`, `Formal`), and Claude Projects.
-    - `GET /api/skills`, `POST /api/skills`, `DELETE /api/skills/{skill_id}`: Custom Skill (`SKILL.md`) CRUD.
-    - `GET /api/projects`, `POST /api/projects`, `PUT/PATCH /api/projects/{project_id}`, `DELETE /api/projects/{project_id}`: Claude Projects workspace CRUD with custom instructions and UUIDv7 file scopes.
+    - `GET /api/capabilities`: Returns the caller's authorized models, 17-tool catalog (`TOOLS_CATALOG`), built-in + user-scoped custom skills, 4 Claude Writing Styles (`Normal`, `Concise`, `Explanatory`, `Formal`), and user-scoped Claude Projects.
+    - `GET /api/skills`, `POST /api/skills`, `DELETE /api/skills/{skill_id}`: Per-user Custom Skill (`SKILL.md`) CRUD.
+    - `GET /api/projects`, `POST /api/projects`, `PUT/PATCH /api/projects/{project_id}`, `DELETE /api/projects/{project_id}`: Per-user Claude Projects workspace CRUD with custom instructions and UUIDv7 file scopes.
+    - `GET /api/chat/threads`, `PUT /api/chat/threads/{thread_id}`, `DELETE /api/chat/threads/{thread_id}`: Server-side per-user chat history persistence.
     - `POST /api/chat/generate-title` & `POST /api/chat/enhance-prompt`: AI conversation title generator and Anthropic Prompt Improver.
 
 ### Frontend Architecture (`FE/`)
@@ -141,8 +154,9 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
 - **Core Components**:
-  - `LoginScreen.tsx`: Claude editorial Login UI supporting User API Key sign-in, Admin Console sign-in, and 1-click Quick Access pre-seeded demo keys.
-  - `AdminDashboardModal.tsx`: 4-tab Enterprise Admin Console (**API Keys & Model Access** matrix, **Upstream Models (`localhost:8080/v1/models`)** live sync & capability toggles, **Proxy & Runtime Settings**, and **Workspace Analytics**).
+  - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection and 401 silent retry.
+  - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login & Self-Registration UI supporting Email/Username + Password sign-in, Self-Registration with live password strength meter, and optional Personal/Enterprise API Key login (public demo keys removed).
+  - `AdminDashboardModal.tsx`: 5-tab Enterprise Admin Console (**Users & Accounts** multi-tenant governance + account unlock, **API Keys & Model Access** matrix, **Upstream Models (`localhost:8080/v1/models`)** live sync & capability toggles, **Proxy & Runtime Settings**, and **Workspace Analytics**).
   - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
   - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.
   - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel.
@@ -158,6 +172,9 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 chatbot/
 ├── BE/                            # Backend FastAPI Application
 │   ├── app/                       # Application source package
+│   │   ├── auth/                  # Zero-Trust Auth & Cryptographic Engine
+│   │   │   ├── security.py        # Argon2id password hashing, HS256 JWT, SHA-256 refresh token hashing
+│   │   │   └── dependencies.py    # FastAPI dependencies (get_current_user, require_admin)
 │   │   ├── agent/                 # LangGraph Agent & Guardrails Engine
 │   │   │   ├── graph.py           # LangGraph workflow definition & RunnableConfig propagation
 │   │   │   ├── context_optimizer.py # Zero-LLM context optimizations & XML passage layout

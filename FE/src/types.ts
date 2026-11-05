@@ -121,13 +121,35 @@ export interface ProjectItem {
 
 export interface AuthSession {
   id: string;
+  user_id?: string;
+  username?: string;
+  email?: string;
+  full_name?: string;
   name: string;
   api_key: string;
+  access_token?: string;
+  session_id?: string;
   role: 'admin' | 'user';
   allowed_models: string[];
   default_model: string;
   allowed_tools?: string[];
   models: UpstreamModelItem[];
+}
+
+export interface UserAdminItem {
+  id: string;
+  username: string;
+  email: string;
+  full_name: string;
+  role: 'admin' | 'user';
+  allowed_models: string[];
+  default_model?: string;
+  allowed_tools?: string[];
+  is_active: boolean;
+  failed_login_attempts?: number;
+  is_locked?: boolean;
+  last_login_at?: string | null;
+  created_at?: string | null;
 }
 
 export interface ApiKeyAdminItem {
@@ -187,6 +209,7 @@ export interface ChatSession {
   title: string;
   messages: Message[];
   pinned?: boolean;
+  starred?: boolean;
   projectId?: string;
   modelId?: string;
   thinkingMode?: boolean;

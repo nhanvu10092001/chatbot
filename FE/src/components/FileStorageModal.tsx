@@ -25,6 +25,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { StorageFileItem } from '../types';
+import { withAuthUrl } from '../authClient';
 
 export const ALLOWED_UPLOAD_ACCEPT =
   '.pdf,.txt,.md,.docx,.doc,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tiff,.tif,' +
@@ -386,11 +387,11 @@ export default function FileStorageModal({
                         {isImage ? (
                           <div className="w-12 h-12 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] overflow-hidden shrink-0 flex items-center justify-center">
                             <img
-                              src={`${apiBase}/api/files/${file.id}/thumbnail`}
+                              src={withAuthUrl(`${apiBase}/api/files/${file.id}/thumbnail`)}
                               alt={file.filename}
                               className="w-full h-full object-cover"
                               onError={(e) => {
-                                (e.target as HTMLImageElement).src = `${apiBase}/api/files/${file.id}/content`;
+                                (e.target as HTMLImageElement).src = withAuthUrl(`${apiBase}/api/files/${file.id}/content`);
                               }}
                             />
                           </div>
@@ -506,7 +507,7 @@ export default function FileStorageModal({
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <a
-                      href={`${apiBase}/api/files/${inspectedFile.id}/content`}
+                      href={withAuthUrl(`${apiBase}/api/files/${inspectedFile.id}/content`)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 text-[#5b5950] hover:text-[#141413] hover:bg-[#EAE4D3] rounded-xl transition"
@@ -551,7 +552,7 @@ export default function FileStorageModal({
                     </h4>
                     <div className="rounded-xl border border-[#E5E0D6] bg-white p-2 flex items-center justify-center max-h-64 overflow-hidden">
                       <img
-                        src={`${apiBase}/api/files/${inspectedFile.id}/content`}
+                        src={withAuthUrl(`${apiBase}/api/files/${inspectedFile.id}/content`)}
                         alt={inspectedFile.filename}
                         className="max-h-60 object-contain rounded-lg"
                       />

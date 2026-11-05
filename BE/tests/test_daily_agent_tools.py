@@ -219,42 +219,54 @@ def test_query_router_allows_short_tool_queries():
 
 
 def test_memory_and_task_rest_endpoints():
-    """Verify FastAPI /api/memories and /api/tasks endpoints work end-to-end."""
+    """Verify FastAPI /api/memories and /api/tasks endpoints work end-to-end with mandatory auth."""
     from fastapi.testclient import TestClient
     from app.main import app
 
     client = TestClient(app)
 
+    # Unauthenticated request must return 401
+    assert client.get("/api/memories").status_code == 401
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": "admin123"},
+    )
+    assert login_res.status_code == 200
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
     # Create memory via REST
     resp_m = client.post(
         "/api/memories",
+        headers=headers,
         json={"content": "User lives in Ho Chi Minh City", "category": "fact", "importance": 4},
     )
     assert resp_m.status_code == 200
     mem_id = resp_m.json()["id"]
 
     # List memories via REST
-    list_m = client.get("/api/memories", params={"query": "Ho Chi Minh"})
+    list_m = client.get("/api/memories", headers=headers, params={"query": "Ho Chi Minh"})
     assert list_m.status_code == 200
     assert any(m["id"] == mem_id for m in list_m.json()["memories"])
 
     # Delete memory via REST
-    del_m = client.delete(f"/api/memories/{mem_id}")
+    del_m = client.delete(f"/api/memories/{mem_id}", headers=headers)
     assert del_m.status_code == 200
 
     # Create task via REST
     resp_t = client.post(
         "/api/tasks",
+        headers=headers,
         json={"title": "Test REST Task", "priority": "high"},
     )
     assert resp_t.status_code == 200
     task_id = resp_t.json()["task"]["id"]
 
     # Patch task via REST
-    patch_t = client.patch(f"/api/tasks/{task_id}", json={"status": "done"})
+    patch_t = client.patch(f"/api/tasks/{task_id}", headers=headers, json={"status": "done"})
     assert patch_t.status_code == 200
     assert patch_t.json()["task"]["status"] == "done"
 
     # Delete task via REST
-    del_t = client.delete(f"/api/tasks/{task_id}")
+    del_t = client.delete(f"/api/tasks/{task_id}", headers=headers)
     assert del_t.status_code == 200

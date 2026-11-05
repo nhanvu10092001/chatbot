@@ -578,15 +578,20 @@ export default function Sidebar({
           {!isCollapsed && authSession && (
             <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-primary)]/75 border border-[var(--border-main)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-[#c96442]/15 text-[#c96442] flex items-center justify-center shrink-0">
-                  <KeyRound className="w-3.5 h-3.5" />
+                <div className="w-6 h-6 rounded-lg bg-[#c96442]/15 text-[#c96442] flex items-center justify-center shrink-0 text-xs font-serif font-medium uppercase">
+                  {(authSession.full_name || authSession.username || authSession.name || 'U').slice(0, 1)}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                    {authSession.name}
+                  <div className="text-xs font-medium text-[var(--text-primary)] truncate flex items-center gap-1.5">
+                    <span className="truncate">{authSession.full_name || authSession.name}</span>
+                    {authSession.role === 'admin' && (
+                      <span className="px-1 py-0.2 rounded bg-[#c96442]/15 text-[#c96442] text-[9px] font-mono uppercase shrink-0">
+                        Admin
+                      </span>
+                    )}
                   </div>
                   <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
-                    {authSession.key_prefix} • {authSession.models.length} models
+                    {authSession.email || (authSession.username ? `@${authSession.username}` : authSession.key_prefix)} • {authSession.models.length} models
                   </div>
                 </div>
               </div>

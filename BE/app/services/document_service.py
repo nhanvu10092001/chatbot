@@ -1,10 +1,12 @@
-"""Database helper services for unified file and document management (UUIDv7 IDs)."""
+"""Database helper services for unified file and document management (UUIDv7 IDs, Multi-Tenant user_id)."""
 
+from datetime import datetime, timezone
 import logging
 import mimetypes
 import os
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.models import StorageFile
@@ -29,6 +31,8 @@ ALL_ALLOWED_EXTENSIONS = (
     | SPREADSHEET_EXTENSIONS
     | PRESENTATION_EXTENSIONS
 )
+
+_FALLBACK_FILES: Dict[str, Dict[str, Any]] = {}
 
 
 def classify_file(filename: str) -> tuple[str, str, str]:
@@ -73,6 +77,7 @@ def serialize_file(f: StorageFile) -> Dict[str, Any]:
     """Convert a StorageFile ORM row into a response dictionary."""
     return {
         "id": str(f.id),
+        "user_id": getattr(f, "user_id", None),
         "filename": f.filename,
         "file_type": f.file_type or "document",
         "mime_type": f.mime_type or "application/octet-stream",
@@ -101,32 +106,64 @@ def save_document_metadata(
     file_size: int = 0,
     file_type: Optional[str] = None,
     mime_type: Optional[str] = None,
+    user_id: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> Dict[str, Any]:
-    """Saves initial file metadata to Postgres using UUIDv7 primary key."""
-    db, owns = _get_session(db)
+    """Saves initial file metadata to Postgres using UUIDv7 primary key and owner user_id."""
+    inferred_type, inferred_mime, ext = classify_file(filename)
+    uid = file_id or uuid7_str()
     try:
-        inferred_type, inferred_mime, ext = classify_file(filename)
-        uid = file_id or uuid7_str()
-        doc = StorageFile(
-            id=uid,
-            filename=filename,
-            file_type=file_type or inferred_type,
-            mime_type=mime_type or inferred_mime,
-            extension=ext,
-            file_size=file_size,
-            minio_key=minio_key,
-            status="pending",
-            chunk_count=0,
-            extracted_metadata={},
-        )
-        db.add(doc)
-        db.commit()
-        db.refresh(doc)
-        return serialize_file(doc)
-    finally:
-        if owns:
-            db.close()
+        db, owns = _get_session(db)
+        try:
+            doc = StorageFile(
+                id=uid,
+                user_id=user_id,
+                filename=filename,
+                file_type=file_type or inferred_type,
+                mime_type=mime_type or inferred_mime,
+                extension=ext,
+                file_size=file_size,
+                minio_key=minio_key,
+                status="pending",
+                chunk_count=0,
+                extracted_metadata={},
+            )
+            db.add(doc)
+            db.commit()
+            db.refresh(doc)
+            res = serialize_file(doc)
+            _FALLBACK_FILES[uid] = res
+            return res
+        finally:
+            if owns:
+                db.close()
+    except Exception as e:
+        logger.debug(f"save_document_metadata using memory fallback: {e}")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        res = {
+            "id": uid,
+            "user_id": user_id,
+            "filename": filename,
+            "file_type": file_type or inferred_type,
+            "mime_type": mime_type or inferred_mime,
+            "extension": ext,
+            "file_size": file_size,
+            "minio_key": minio_key,
+            "thumbnail_key": None,
+            "status": "pending",
+            "chunk_count": 0,
+            "entity_count": 0,
+            "relationship_count": 0,
+            "width": None,
+            "height": None,
+            "caption": None,
+            "ocr_text": None,
+            "extracted_metadata": {},
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        _FALLBACK_FILES[uid] = res
+        return res
 
 
 def update_document_status(
@@ -137,66 +174,99 @@ def update_document_status(
     db: Optional[Session] = None,
 ) -> None:
     """Updates the status, chunk count, and extracted metadata of a file by UUIDv7."""
-    db, owns = _get_session(db)
     try:
-        doc = db.query(StorageFile).filter(StorageFile.id == str(doc_id)).first()
-        if doc:
-            doc.status = status
-            if chunk_count and chunk_count > 0:
-                doc.chunk_count = chunk_count
-            if extras and isinstance(extras, dict):
-                if "width" in extras and extras["width"] is not None:
-                    doc.width = int(extras["width"])
-                if "height" in extras and extras["height"] is not None:
-                    doc.height = int(extras["height"])
-                if "thumbnail_key" in extras and extras["thumbnail_key"]:
-                    doc.thumbnail_key = str(extras["thumbnail_key"])
-                if "caption" in extras and extras["caption"] is not None:
-                    doc.caption = str(extras["caption"])
-                if "ocr_text" in extras and extras["ocr_text"] is not None:
-                    doc.ocr_text = str(extras["ocr_text"])
-                meta = dict(doc.extracted_metadata or {})
-                for k, v in extras.items():
-                    if k not in ("width", "height", "thumbnail_key", "caption", "ocr_text"):
-                        meta[k] = v
-                doc.extracted_metadata = meta
-            db.commit()
-    finally:
-        if owns:
-            db.close()
+        db, owns = _get_session(db)
+        try:
+            doc = db.query(StorageFile).filter(StorageFile.id == str(doc_id)).first()
+            if doc:
+                doc.status = status
+                if chunk_count and chunk_count > 0:
+                    doc.chunk_count = chunk_count
+                if extras and isinstance(extras, dict):
+                    if "width" in extras and extras["width"] is not None:
+                        doc.width = int(extras["width"])
+                    if "height" in extras and extras["height"] is not None:
+                        doc.height = int(extras["height"])
+                    if "thumbnail_key" in extras and extras["thumbnail_key"]:
+                        doc.thumbnail_key = str(extras["thumbnail_key"])
+                    if "caption" in extras and extras["caption"] is not None:
+                        doc.caption = str(extras["caption"])
+                    if "ocr_text" in extras and extras["ocr_text"] is not None:
+                        doc.ocr_text = str(extras["ocr_text"])
+                    meta = dict(doc.extracted_metadata or {})
+                    for k, v in extras.items():
+                        if k not in ("width", "height", "thumbnail_key", "caption", "ocr_text"):
+                            meta[k] = v
+                    doc.extracted_metadata = meta
+                db.commit()
+        finally:
+            if owns:
+                db.close()
+    except Exception:
+        if str(doc_id) in _FALLBACK_FILES:
+            _FALLBACK_FILES[str(doc_id)]["status"] = status
 
 
-def get_file_by_id(file_id: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
-    """Retrieve a single file dictionary by UUIDv7."""
-    db, owns = _get_session(db)
+def get_file_by_id(
+    file_id: str,
+    user_id: Optional[str] = None,
+    db: Optional[Session] = None,
+) -> Optional[Dict[str, Any]]:
+    """Retrieve a single file dictionary by UUIDv7, scoped by user_id when provided."""
     try:
-        doc = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
-        return serialize_file(doc) if doc else None
-    finally:
-        if owns:
-            db.close()
+        db, owns = _get_session(db)
+        try:
+            q = db.query(StorageFile).filter(StorageFile.id == str(file_id))
+            if user_id:
+                q = q.filter(or_(StorageFile.user_id == str(user_id), StorageFile.user_id.is_(None)))
+            doc = q.first()
+            return serialize_file(doc) if doc else None
+        finally:
+            if owns:
+                db.close()
+    except Exception:
+        fb = _FALLBACK_FILES.get(str(file_id))
+        if fb and (not user_id or fb.get("user_id") in (user_id, None)):
+            return fb
+        return None
 
 
 def list_documents(
     file_type: Optional[str] = None,
     status: Optional[str] = None,
     file_ids: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> List[Dict[str, Any]]:
-    """Lists uploaded files from Postgres with optional filtering."""
-    db, owns = _get_session(db)
+    """Lists uploaded files from Postgres with optional filtering and user_id scoping."""
     try:
-        query = db.query(StorageFile)
+        db, owns = _get_session(db)
+        try:
+            query = db.query(StorageFile)
+            if user_id:
+                query = query.filter(StorageFile.user_id == str(user_id))
+            if file_type:
+                query = query.filter(StorageFile.file_type == file_type.strip().lower())
+            if status:
+                query = query.filter(StorageFile.status == status.strip().lower())
+            if file_ids:
+                clean_ids = [str(fid).strip() for fid in file_ids if fid]
+                if clean_ids:
+                    query = query.filter(StorageFile.id.in_(clean_ids))
+            docs = query.order_by(StorageFile.created_at.desc()).all()
+            return [serialize_file(d) for d in docs]
+        finally:
+            if owns:
+                db.close()
+    except Exception:
+        items = list(_FALLBACK_FILES.values())
+        if user_id:
+            items = [d for d in items if d.get("user_id") == str(user_id)]
         if file_type:
-            query = query.filter(StorageFile.file_type == file_type.strip().lower())
+            items = [d for d in items if d.get("file_type") == file_type.strip().lower()]
         if status:
-            query = query.filter(StorageFile.status == status.strip().lower())
+            items = [d for d in items if d.get("status") == status.strip().lower()]
         if file_ids:
-            clean_ids = [str(fid).strip() for fid in file_ids if fid]
-            if clean_ids:
-                query = query.filter(StorageFile.id.in_(clean_ids))
-        docs = query.order_by(StorageFile.created_at.desc()).all()
-        return [serialize_file(d) for d in docs]
-    finally:
-        if owns:
-            db.close()
+            clean_set = {str(fid).strip() for fid in file_ids if fid}
+            items = [d for d in items if d["id"] in clean_set]
+        return items

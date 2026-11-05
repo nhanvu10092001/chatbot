@@ -14,10 +14,42 @@ async function startServer() {
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
   const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 
+  const forwardAuthAndCookies = (req: express.Request, extra: Record<string, string> = {}) => {
+    const headers: Record<string, string> = { ...extra };
+    if (req.headers["authorization"]) {
+      headers["authorization"] = String(req.headers["authorization"]);
+    }
+    if (req.headers["x-api-key"]) {
+      headers["x-api-key"] = String(req.headers["x-api-key"]);
+    }
+    if (req.headers["cookie"]) {
+      headers["cookie"] = String(req.headers["cookie"]);
+    }
+    if (req.headers["user-agent"]) {
+      headers["user-agent"] = String(req.headers["user-agent"]);
+    }
+    return headers;
+  };
+
+  const forwardSetCookie = (response: Response, res: express.Response) => {
+    const getSetCookie = (response.headers as any).getSetCookie;
+    if (typeof getSetCookie === "function") {
+      const cookies = getSetCookie.call(response.headers);
+      if (cookies && cookies.length > 0) {
+        res.setHeader("Set-Cookie", cookies);
+        return;
+      }
+    }
+    const rawSetCookie = response.headers.get("set-cookie");
+    if (rawSetCookie) {
+      res.setHeader("Set-Cookie", rawSetCookie);
+    }
+  };
+
   // Helper to proxy multipart/form-data uploads before express.json() consumes streams
   const proxyMultipartUpload = (targetPath: string) => async (req: express.Request, res: express.Response) => {
     try {
-      const headers: Record<string, string> = {};
+      const headers = forwardAuthAndCookies(req);
       if (req.headers["content-type"]) {
         headers["content-type"] = req.headers["content-type"];
       }
@@ -30,6 +62,7 @@ async function startServer() {
         duplex: "half",
       });
 
+      forwardSetCookie(response, res);
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (e: any) {
@@ -67,7 +100,7 @@ async function startServer() {
     try {
       const response = await fetch(`${BACKEND_URL}/api/verify-key`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: forwardAuthAndCookies(req, { "Content-Type": "application/json" }),
         body: JSON.stringify(req.body),
       });
       const data = await response.json();
@@ -90,13 +123,16 @@ async function startServer() {
   app.use("/ws", wsProxy);
 
   // 4. API: Unified Files & Legacy Documents Endpoints
-  app.get(["/api/files", "/api/documents"], async (req, res) => {
+  app.get(["/api/files", "/api/documents", "/api/storage/files"], async (req, res) => {
     try {
       const queryParams = new URLSearchParams(req.query as any).toString();
       const targetUrl = queryParams
         ? `${BACKEND_URL}/api/files?${queryParams}`
         : `${BACKEND_URL}/api/files`;
-      const response = await fetch(targetUrl);
+      const response = await fetch(targetUrl, {
+        headers: forwardAuthAndCookies(req),
+      });
+      forwardSetCookie(response, res);
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (e: any) {
@@ -106,7 +142,10 @@ async function startServer() {
 
   app.get(["/api/files/:id", "/api/documents/:id"], async (req, res) => {
     try {
-      const response = await fetch(`${BACKEND_URL}/api/files/${req.params.id}`);
+      const response = await fetch(`${BACKEND_URL}/api/files/${req.params.id}`, {
+        headers: forwardAuthAndCookies(req),
+      });
+      forwardSetCookie(response, res);
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (e: any) {
@@ -118,7 +157,9 @@ async function startServer() {
     try {
       const response = await fetch(`${BACKEND_URL}/api/files/${req.params.id}`, {
         method: "DELETE",
+        headers: forwardAuthAndCookies(req),
       });
+      forwardSetCookie(response, res);
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (e: any) {
@@ -137,7 +178,10 @@ async function startServer() {
     ],
     async (req, res) => {
       try {
-        const response = await fetch(`${BACKEND_URL}${req.originalUrl}`);
+        const response = await fetch(`${BACKEND_URL}${req.originalUrl}`, {
+          headers: forwardAuthAndCookies(req),
+        });
+        forwardSetCookie(response, res);
         res.status(response.status);
         const contentType = response.headers.get("content-type");
         if (contentType) res.setHeader("Content-Type", contentType);
@@ -171,13 +215,7 @@ async function startServer() {
           ? `${BACKEND_URL}${req.originalUrl.split("?")[0]}?${queryParams}`
           : `${BACKEND_URL}${req.originalUrl}`;
 
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (req.headers["x-api-key"]) {
-          headers["x-api-key"] = String(req.headers["x-api-key"]);
-        }
-        if (req.headers["authorization"]) {
-          headers["authorization"] = String(req.headers["authorization"]);
-        }
+        const headers = forwardAuthAndCookies(req, { "Content-Type": "application/json" });
 
         const options: RequestInit = {
           method: req.method,
@@ -188,6 +226,7 @@ async function startServer() {
         }
 
         const response = await fetch(targetUrl, options);
+        forwardSetCookie(response, res);
         const data = await response.json();
         res.status(response.status).json(data);
       } catch (e: any) {

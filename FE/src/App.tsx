@@ -30,6 +30,13 @@ import {
   ProjectItem,
   ArtifactItem,
 } from './types';
+import {
+  getAccessToken,
+  setAccessToken,
+  clearAccessToken,
+  refreshAccessToken,
+  installAuthFetchInterceptor,
+} from './authClient';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
   'You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. ' +
@@ -48,22 +55,18 @@ const API_BASE = window.location.hostname === 'localhost' ? 'http://localhost:80
 function getWsUrl(): string {
   const loc = window.location;
   const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-  if (loc.hostname === 'localhost' && loc.port !== '8000') {
-    return 'ws://localhost:8000/ws/chat';
-  }
-  return `${protocol}//${loc.host}/ws/chat`;
+  const base =
+    loc.hostname === 'localhost' && loc.port !== '8000'
+      ? 'ws://localhost:8000/ws/chat'
+      : `${protocol}//${loc.host}/ws/chat`;
+  const token = getAccessToken();
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
 export default function App() {
-  // Authentication & API Key Session
-  const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
-    try {
-      const saved = localStorage.getItem('claude_auth_session');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Authentication & Zero-Trust Session State
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
 
   // Theme ('light' | 'dark')
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -215,31 +218,92 @@ export default function App() {
     }
   }, [authSession, fetchCapabilities]);
 
-  const handleLoginSuccess = (sessionData: AuthSession, openAdmin = false) => {
-    setAuthSession(sessionData);
-    try {
-      localStorage.setItem('claude_auth_session', JSON.stringify(sessionData));
-    } catch {
-      // ignore
-    }
-    if (sessionData.models && sessionData.models.length > 0) {
-      setModels(sessionData.models);
-      setSelectedModelId(sessionData.models[0].id);
-    }
-    fetchCapabilities(sessionData.api_key);
-    if (openAdmin) {
-      setIsAdminModalOpen(true);
-    }
-  };
+  const handleLoginSuccess = useCallback(
+    (sessionData: AuthSession, openAdmin = false) => {
+      if (sessionData.access_token) {
+        setAccessToken(sessionData.access_token);
+      }
+      setAuthSession(sessionData);
+      if (sessionData.models && sessionData.models.length > 0) {
+        setModels(sessionData.models);
+        setSelectedModelId(sessionData.models[0].id);
+      }
+      fetchCapabilities(sessionData.api_key);
+      if (openAdmin && sessionData.role === 'admin') {
+        setIsAdminModalOpen(true);
+      }
+    },
+    [fetchCapabilities]
+  );
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    clearAccessToken();
     setAuthSession(null);
+    setSessions([]);
+    setActiveSessionId(null);
+    setDocuments([]);
+    setSelectedFileIds([]);
+    setProjects([]);
+    setActiveProjectId(null);
+    setActiveArtifact(null);
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
     try {
       localStorage.removeItem('claude_auth_session');
     } catch {
       // ignore
     }
-  };
+  }, []);
+
+  // Install Zero-Trust fetch interceptor and restore session via HttpOnly refresh cookie
+  useEffect(() => {
+    installAuthFetchInterceptor(
+      API_BASE,
+      (refreshed) => {
+        setAuthSession(refreshed);
+        if (refreshed.models && refreshed.models.length > 0) {
+          setModels(refreshed.models);
+        }
+      },
+      () => {
+        clearAccessToken();
+        setAuthSession(null);
+      }
+    );
+
+    let cancelled = false;
+    (async () => {
+      setIsAuthChecking(true);
+      const restored = await refreshAccessToken(API_BASE);
+      if (!cancelled) {
+        if (restored) {
+          setAuthSession(restored);
+          if (restored.models && restored.models.length > 0) {
+            setModels(restored.models);
+            setSelectedModelId(restored.models[0].id);
+          }
+        } else {
+          setAuthSession(null);
+        }
+        setIsAuthChecking(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const connectWebSocket = useCallback(() => {
     if (
@@ -333,6 +397,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!authSession) return;
     connectWebSocket();
     return () => {
       if (reconnectTimerRef.current) {
@@ -343,9 +408,10 @@ export default function App() {
         wsRef.current.close();
       }
     };
-  }, [connectWebSocket]);
+  }, [authSession, connectWebSocket]);
 
-  const fetchDocuments = async () => {
+  const fetchDocuments = useCallback(async () => {
+    if (!authSession) return;
     try {
       const res = await fetch(`${API_BASE}/api/files`);
       if (res.ok) {
@@ -355,13 +421,14 @@ export default function App() {
     } catch (e) {
       console.error('Error fetching storage files', e);
     }
-  };
+  }, [authSession]);
 
   useEffect(() => {
+    if (!authSession) return;
     fetchDocuments();
     const interval = setInterval(fetchDocuments, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [authSession, fetchDocuments]);
 
   const handleToggleSelectFile = (id: string) => {
     setSelectedFileIds((prev) =>
@@ -433,6 +500,35 @@ export default function App() {
     }
   };
 
+  const userSessionsStorageKey = useMemo(
+    () => (authSession?.id ? `claude_chat_sessions_${authSession.id}` : 'claude_chat_sessions_guest'),
+    [authSession?.id]
+  );
+
+  const syncThreadToBackend = useCallback(
+    async (session: ChatSession) => {
+      if (!authSession) return;
+      try {
+        await fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(session.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: session.title,
+            starred: Boolean(session.starred),
+            project_id: session.projectId || null,
+            model_id: session.modelId || selectedModelId,
+            system_instruction: session.systemInstruction || config.systemInstruction,
+            temperature: session.temperature ?? config.temperature,
+            messages: session.messages || [],
+          }),
+        });
+      } catch {
+        // non-blocking background sync
+      }
+    },
+    [authSession, selectedModelId, config.systemInstruction, config.temperature]
+  );
+
   useEffect(() => {
     const savedConfig = localStorage.getItem('openai_chat_config');
     if (savedConfig) {
@@ -442,24 +538,75 @@ export default function App() {
         // ignore
       }
     }
-
-    const savedSessions = localStorage.getItem('openai_chat_sessions');
-    if (savedSessions) {
-      try {
-        const parsed = JSON.parse(savedSessions);
-        setSessions(parsed);
-        if (parsed.length > 0) {
-          setActiveSessionId(parsed[0].id);
-        }
-      } catch {
-        // ignore
-      }
-    }
   }, []);
 
-  const saveSessionsToLocal = (newSessions: ChatSession[]) => {
+  useEffect(() => {
+    if (!authSession) {
+      setSessions([]);
+      setActiveSessionId(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/chat/threads`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          if (Array.isArray(data.threads) && data.threads.length > 0) {
+            const loaded: ChatSession[] = data.threads.map((t: any) => ({
+              id: t.id,
+              title: t.title || 'Conversation',
+              starred: Boolean(t.starred),
+              projectId: t.projectId || undefined,
+              modelId: t.modelId || 'claude-sonnet-4-6',
+              systemInstruction: t.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION,
+              temperature: t.temperature ?? 0.7,
+              messages: Array.isArray(t.messages) ? t.messages : [],
+              createdAt: t.createdAt || Date.now(),
+            }));
+            setSessions(loaded);
+            setActiveSessionId(loaded[0].id);
+            localStorage.setItem(userSessionsStorageKey, JSON.stringify(loaded));
+            return;
+          }
+        }
+      } catch {
+        // fallback to user-scoped localStorage
+      }
+
+      if (cancelled) return;
+      const savedSessions = localStorage.getItem(userSessionsStorageKey);
+      if (savedSessions) {
+        try {
+          const parsed = JSON.parse(savedSessions);
+          setSessions(parsed);
+          setActiveSessionId(parsed.length > 0 ? parsed[0].id : null);
+        } catch {
+          setSessions([]);
+          setActiveSessionId(null);
+        }
+      } else {
+        setSessions([]);
+        setActiveSessionId(null);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession, userSessionsStorageKey]);
+
+  const saveSessionsToLocal = (newSessions: ChatSession[], changedSession?: ChatSession) => {
     setSessions(newSessions);
-    localStorage.setItem('openai_chat_sessions', JSON.stringify(newSessions));
+    try {
+      localStorage.setItem(userSessionsStorageKey, JSON.stringify(newSessions));
+    } catch {
+      // ignore
+    }
+    if (changedSession) {
+      syncThreadToBackend(changedSession);
+    }
   };
 
   const handleSaveConfig = (newConfig: ModelConfig) => {
@@ -487,7 +634,7 @@ export default function App() {
     };
 
     const updatedSessions = [newSession, ...sessions];
-    saveSessionsToLocal(updatedSessions);
+    saveSessionsToLocal(updatedSessions, newSession);
     setActiveSessionId(newSession.id);
     setActiveArtifact(null);
     return newSession;
@@ -496,6 +643,9 @@ export default function App() {
   const handleDeleteSession = (id: string) => {
     const updatedSessions = sessions.filter((s) => s.id !== id);
     saveSessionsToLocal(updatedSessions);
+    fetch(`${API_BASE}/api/chat/threads/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
 
     if (activeSessionId === id) {
       if (updatedSessions.length > 0) {
@@ -507,17 +657,27 @@ export default function App() {
   };
 
   const handleRenameSession = (id: string, newTitle: string) => {
-    const updatedSessions = sessions.map((s) =>
-      s.id === id ? { ...s, title: newTitle } : s
-    );
-    saveSessionsToLocal(updatedSessions);
+    let target: ChatSession | undefined;
+    const updatedSessions = sessions.map((s) => {
+      if (s.id === id) {
+        target = { ...s, title: newTitle };
+        return target;
+      }
+      return s;
+    });
+    saveSessionsToLocal(updatedSessions, target);
   };
 
   const handleToggleStarSession = (id: string) => {
-    const updatedSessions = sessions.map((s) =>
-      s.id === id ? { ...s, starred: !s.starred } : s
-    );
-    saveSessionsToLocal(updatedSessions);
+    let target: ChatSession | undefined;
+    const updatedSessions = sessions.map((s) => {
+      if (s.id === id) {
+        target = { ...s, starred: !s.starred };
+        return target;
+      }
+      return s;
+    });
+    saveSessionsToLocal(updatedSessions, target);
   };
 
   const handleForkSession = (upToMessageId?: string) => {
@@ -783,9 +943,10 @@ export default function App() {
       }
 
       setSessions((prevSessions) => {
+        let completedSession: ChatSession | undefined;
         const next = prevSessions.map((s) => {
           if (s.id === sessionToUse.id) {
-            return {
+            completedSession = {
               ...s,
               messages: s.messages.map((m) => {
                 if (m.id === userMessage.id) {
@@ -805,10 +966,18 @@ export default function App() {
                 return m;
               }),
             };
+            return completedSession;
           }
           return s;
         });
-        localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+        try {
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        if (completedSession) {
+          syncThreadToBackend(completedSession);
+        }
         return next;
       });
 
@@ -999,6 +1168,7 @@ export default function App() {
       JSON.stringify({
         type: 'chat',
         session_id: sessionToUse.id,
+        access_token: getAccessToken() || '',
         api_key: authSession?.api_key || '',
         model_id: selectedModelId,
         thinking_mode: thinkingMode,
@@ -1128,7 +1298,19 @@ export default function App() {
     return list;
   }, [activeSession]);
 
-  // Show LoginScreen if user is not authenticated with an API Key
+  // Show loading state while verifying HttpOnly refresh cookie session
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen w-full bg-[#FAF9F5] flex items-center justify-center font-sans text-[#5b5950] text-sm">
+        <div className="flex items-center gap-2.5">
+          <div className="size-4 rounded-full border-2 border-[#c96442] border-t-transparent animate-spin" />
+          <span>Đang xác thực phiên đăng nhập bảo mật...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory Login Gate: Show LoginScreen if user is not authenticated
   if (!authSession) {
     return <LoginScreen apiBase={API_BASE} onLoginSuccess={handleLoginSuccess} />;
   }
@@ -1162,7 +1344,9 @@ export default function App() {
         apiBase={API_BASE}
         authSession={authSession}
         onLogout={handleLogout}
-        onOpenAdminModal={() => setIsAdminModalOpen(true)}
+        onOpenAdminModal={
+          authSession.role === 'admin' ? () => setIsAdminModalOpen(true) : undefined
+        }
         onOpenSkillsModal={() => setIsSkillsModalOpen(true)}
         onOpenProjectsModal={() => setIsProjectsModalOpen(true)}
         onOpenMemoryTasksModal={() => setIsMemoryTasksModalOpen(true)}

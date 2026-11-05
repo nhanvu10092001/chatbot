@@ -163,7 +163,7 @@ def _build_attachment_context(
     )
 
 
-def _build_daily_runtime_context() -> str:
+def _build_daily_runtime_context(user_id: Optional[str] = None) -> str:
     """Build a compact dynamic runtime context block (current time, saved user memories, pending tasks)."""
     import datetime as dt
     from zoneinfo import ZoneInfo
@@ -179,10 +179,10 @@ def _build_daily_runtime_context() -> str:
 
     try:
         from app.services.memory_service import get_core_memory_prompt_block, get_pending_tasks_summary
-        mem_block = get_core_memory_prompt_block(limit=10)
+        mem_block = get_core_memory_prompt_block(limit=10, user_id=user_id)
         if mem_block and mem_block != "No saved user memories yet.":
             parts.append(f"- Saved User Memories & Preferences:\n{mem_block}")
-        tasks_block = get_pending_tasks_summary(limit=8)
+        tasks_block = get_pending_tasks_summary(limit=8, user_id=user_id)
         if tasks_block and tasks_block != "No pending tasks.":
             parts.append(f"- Pending Daily Tasks:\n{tasks_block}")
     except Exception as e:
@@ -322,17 +322,22 @@ async def _stream_to_ws(
 ) -> None:
     from langchain_core.messages import AIMessage, HumanMessage
 
-    # 0. Verify API Key & Model Entitlement if api_key is provided
+    # 0. Verify JWT Access Token or API Key & Model Entitlement if api_key is provided
     effective_model_id = (model_id or "").strip() or None
     if api_key and api_key.strip():
-        from app.routers.auth_admin_router import verify_api_key_and_resolve_models
+        from app.routers.auth_admin_router import verify_token_or_api_key
 
-        key_info = verify_api_key_and_resolve_models(api_key.strip(), increment_usage=True)
+        key_info = verify_token_or_api_key(api_key.strip(), increment_usage=True)
         if not key_info.get("valid"):
             await websocket.send_json(
-                {"type": "error", "error": key_info.get("error", "Invalid API Key.")}
+                {
+                    "type": "error",
+                    "error": key_info.get("error", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại."),
+                }
             )
             return
+
+        user_id = str(key_info.get("id") or user_id or "")
         allowed_models = key_info.get("allowed_models") or ["*"]
         if "*" not in allowed_models and key_info.get("role") != "admin":
             if effective_model_id and effective_model_id not in allowed_models:
@@ -347,7 +352,7 @@ async def _stream_to_ws(
     if project_id and project_id.strip():
         from app.routers.features_router import get_project_by_id_sync
 
-        proj = get_project_by_id_sync(project_id.strip())
+        proj = get_project_by_id_sync(project_id.strip(), user_id=user_id)
         if proj:
             project_instructions = proj.get("custom_instructions") or ""
             proj_files = proj.get("file_ids") or []
@@ -355,6 +360,7 @@ async def _stream_to_ws(
                 selected_file_ids = list(proj_files)
 
     turn_cfg_dict: dict[str, Any] = {
+        "user_id": user_id,
         "selected_file_ids": selected_file_ids or [],
         "strict_empty_file_scope": settings.strict_empty_file_scope,
         "model_id": effective_model_id,
@@ -495,7 +501,7 @@ async def _stream_to_ws(
                     if not direct_msgs:
                         direct_msgs = [HumanMessage(content=last_user_msg)]
                     feature_dir = _build_turn_feature_directives(turn_cfg_dict)
-                    sys_content = f"{load_prompt('coordinator_system.md')}\n\n{_build_daily_runtime_context()}"
+                    sys_content = f"{load_prompt('coordinator_system.md')}\n\n{_build_daily_runtime_context(user_id=user_id)}"
                     if feature_dir:
                         sys_content = f"{sys_content}\n\n{feature_dir}"
                     direct_msgs = [SystemMessage(content=sys_content)] + direct_msgs
@@ -805,7 +811,33 @@ async def ws_chat(websocket: WebSocket) -> None:
                 skill_ids = raw.get("skill_ids") or []
                 response_style = raw.get("response_style") or "normal"
                 project_id = raw.get("project_id")
-                api_key = raw.get("api_key")
+                api_key = (
+                    raw.get("access_token")
+                    or raw.get("api_key")
+                    or websocket.query_params.get("token")
+                    or websocket.query_params.get("api_key")
+                )
+                if not api_key:
+                    rt_cookie = websocket.cookies.get("claude_refresh_token")
+                    if rt_cookie:
+                        from app.routers.auth_admin_router import resolve_user_from_refresh_cookie
+
+                        cookie_user = resolve_user_from_refresh_cookie(rt_cookie)
+                        if cookie_user and cookie_user.get("valid"):
+                            user_id = str(cookie_user.get("id"))
+                            from app.auth.security import create_access_token
+
+                            api_key, _ = create_access_token(cookie_user)
+
+                if not api_key or not str(api_key).strip():
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "error": "Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống chat.",
+                        }
+                    )
+                    continue
+
                 generate_title = raw.get("generate_title")
                 cfg_obj = raw.get("config") or {}
                 custom_sys = cfg_obj.get("systemInstruction") if isinstance(cfg_obj, dict) else None

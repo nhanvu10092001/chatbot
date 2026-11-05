@@ -17,6 +17,7 @@ from urllib.parse import quote_plus, unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
@@ -856,24 +857,45 @@ class DeleteMemoryInput(BaseModel):
     memory_id: str = Field(description="Exact UUIDv7 `id` of the memory to delete.")
 
 
-def save_memory_tool_fn(content: str, category: str = "fact", importance: int = 3) -> str:
+def _extract_user_id(config: Optional[RunnableConfig]) -> Optional[str]:
+    if config and isinstance(config, dict):
+        uid = config.get("configurable", {}).get("user_id")
+        if uid and str(uid).strip():
+            return str(uid).strip()
+    return None
+
+
+def save_memory_tool_fn(
+    content: str,
+    category: str = "fact",
+    importance: int = 3,
+    config: Optional[RunnableConfig] = None,
+) -> str:
     try:
-        rec = save_user_memory(content=content, category=category, importance=importance)
+        uid = _extract_user_id(config)
+        rec = save_user_memory(content=content, category=category, importance=importance, user_id=uid)
         return json.dumps({"status": "saved", "memory": rec}, ensure_ascii=False, indent=2)
     except Exception as e:
         return json.dumps({"error": f"Failed to save memory: {str(e)}"}, ensure_ascii=False)
 
 
-async def save_memory_tool_async(content: str, category: str = "fact", importance: int = 3) -> str:
-    return await asyncio.to_thread(save_memory_tool_fn, content, category, importance)
+async def save_memory_tool_async(
+    content: str,
+    category: str = "fact",
+    importance: int = 3,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    return await asyncio.to_thread(save_memory_tool_fn, content, category, importance, config)
 
 
 def search_memories_tool_fn(
     query: Optional[str] = None,
     category: Optional[str] = None,
     limit: int = 15,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
-    memories = search_user_memories(query=query, category=category, limit=limit)
+    uid = _extract_user_id(config)
+    memories = search_user_memories(query=query, category=category, limit=limit, user_id=uid)
     return json.dumps(
         {"count": len(memories), "memories": memories},
         ensure_ascii=False,
@@ -885,17 +907,25 @@ async def search_memories_tool_async(
     query: Optional[str] = None,
     category: Optional[str] = None,
     limit: int = 15,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
-    return await asyncio.to_thread(search_memories_tool_fn, query, category, limit)
+    return await asyncio.to_thread(search_memories_tool_fn, query, category, limit, config)
 
 
-def delete_memory_tool_fn(memory_id: str) -> str:
-    deleted = delete_user_memory(memory_id=memory_id)
+def delete_memory_tool_fn(
+    memory_id: str,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    uid = _extract_user_id(config)
+    deleted = delete_user_memory(memory_id=memory_id, user_id=uid)
     return json.dumps({"deleted": deleted, "memory_id": memory_id}, ensure_ascii=False)
 
 
-async def delete_memory_tool_async(memory_id: str) -> str:
-    return await asyncio.to_thread(delete_memory_tool_fn, memory_id)
+async def delete_memory_tool_async(
+    memory_id: str,
+    config: Optional[RunnableConfig] = None,
+) -> str:
+    return await asyncio.to_thread(delete_memory_tool_fn, memory_id, config)
 
 
 # =====================================================================
@@ -944,8 +974,10 @@ def manage_daily_tasks_fn(
     status: Optional[str] = None,
     priority: str = "medium",
     due_date: Optional[str] = None,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
     try:
+        uid = _extract_user_id(config)
         res = manage_task(
             action=action,
             title=title,
@@ -954,6 +986,7 @@ def manage_daily_tasks_fn(
             status=status,
             priority=priority,
             due_date=due_date,
+            user_id=uid,
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
     except Exception as e:
@@ -968,6 +1001,7 @@ async def manage_daily_tasks_async(
     status: Optional[str] = None,
     priority: str = "medium",
     due_date: Optional[str] = None,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
     return await asyncio.to_thread(
         manage_daily_tasks_fn,
@@ -978,6 +1012,7 @@ async def manage_daily_tasks_async(
         status,
         priority,
         due_date,
+        config,
     )
 
 
@@ -1002,13 +1037,15 @@ class DailyBriefingInput(BaseModel):
 async def generate_daily_briefing_async(
     city: str = "Ho Chi Minh City",
     timezone_str: str = "Asia/Ho_Chi_Minh",
+    config: Optional[RunnableConfig] = None,
 ) -> str:
+    uid = _extract_user_id(config)
     time_info = json.loads(get_current_time(timezone_str=timezone_str))
     weather_info = await _fetch_weather_async(city=city)
-    tasks = await asyncio.to_thread(list_active_tasks, None, 25)
+    tasks = await asyncio.to_thread(list_active_tasks, None, 25, uid)
     pending_tasks = [t for t in tasks if t.get("status") in ("todo", "in_progress")]
     completed_tasks = [t for t in tasks if t.get("status") == "done"]
-    memories = await asyncio.to_thread(search_user_memories, None, None, 10)
+    memories = await asyncio.to_thread(search_user_memories, None, None, 10, uid)
 
     briefing = {
         "current_time": time_info,
@@ -1026,8 +1063,9 @@ async def generate_daily_briefing_async(
 def generate_daily_briefing(
     city: str = "Ho Chi Minh City",
     timezone_str: str = "Asia/Ho_Chi_Minh",
+    config: Optional[RunnableConfig] = None,
 ) -> str:
-    return asyncio.run(generate_daily_briefing_async(city=city, timezone_str=timezone_str))
+    return asyncio.run(generate_daily_briefing_async(city=city, timezone_str=timezone_str, config=config))
 
 
 # =====================================================================

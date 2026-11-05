@@ -1,14 +1,15 @@
-"""FastAPI router endpoints for unified file & image storage (UUIDv7 file_id)."""
+"""FastAPI router endpoints for unified file & image storage (UUIDv7 file_id, Zero-Trust user isolation)."""
 
 import io
 import logging
 import os
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import get_current_user
 from app.dependencies import get_db
 from app.models import StorageFile
 from app.schemas.document import (
@@ -45,15 +46,18 @@ MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB across all supported file types
 async def get_documents(
     file_type: Optional[str] = Query(default=None, description="Filter by file_type (document, image, code, spreadsheet, presentation)"),
     status: Optional[str] = Query(default=None, description="Filter by status (indexed, processing, pending, failed)"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logger.info(f"Listing storage files (file_type={file_type}, status={status})...")
-    return list_documents(file_type=file_type, status=status, db=db)
+    uid = str(current_user["id"])
+    logger.info(f"Listing storage files for user {uid} (file_type={file_type}, status={status})...")
+    return list_documents(file_type=file_type, status=status, user_id=uid, db=db)
 
 
 @router.post("/api/files/chat-image")
 async def upload_chat_image_attachment(
     file: UploadFile = File(...),
+    _current_user: Dict[str, Any] = Depends(get_current_user),
 ):
     """Upload an image directly from the chat input for multimodal analysis & visual similarity search."""
     filename = file.filename or "chat_image.jpg"
@@ -85,7 +89,10 @@ async def upload_chat_image_attachment(
 
 
 @router.get("/api/files/temp/{path:path}")
-async def serve_temp_chat_image(path: str):
+async def serve_temp_chat_image(
+    path: str,
+    _current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Stream a temporary chat image from MinIO."""
     try:
         file_bytes = get_file_from_minio(path)
@@ -93,7 +100,7 @@ async def serve_temp_chat_image(path: str):
         return StreamingResponse(
             io.BytesIO(file_bytes),
             media_type=mime_type if mime_type.startswith("image/") else "image/jpeg",
-            headers={"Cache-Control": "public, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=3600"},
         )
     except Exception as e:
         logger.warning(f"Temp image '{path}' not found: {e}")
@@ -102,19 +109,29 @@ async def serve_temp_chat_image(path: str):
 
 @router.get("/api/files/{file_id}", response_model=DocumentResponse)
 @router.get("/api/documents/{file_id}", response_model=DocumentResponse)
-async def get_single_file(file_id: str, db: Session = Depends(get_db)):
+async def get_single_file(
+    file_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """Get detailed metadata and extracted content for a specific file by UUIDv7."""
-    item = get_file_by_id(file_id, db=db)
+    uid = str(current_user["id"])
+    item = get_file_by_id(file_id, user_id=uid, db=db)
     if not item:
         raise HTTPException(status_code=404, detail=f"File with ID '{file_id}' not found.")
     return item
 
 
 @router.get("/api/files/{file_id}/content")
-async def serve_file_content(file_id: str, db: Session = Depends(get_db)):
+async def serve_file_content(
+    file_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """Stream the raw file content from MinIO by UUIDv7 file_id."""
+    uid = str(current_user["id"])
     doc = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
-    if not doc:
+    if not doc or (doc.user_id and doc.user_id != uid and current_user.get("role") != "admin"):
         raise HTTPException(status_code=404, detail=f"File '{file_id}' not found.")
     try:
         file_bytes = get_file_from_minio(doc.minio_key)
@@ -122,7 +139,7 @@ async def serve_file_content(file_id: str, db: Session = Depends(get_db)):
             io.BytesIO(file_bytes),
             media_type=doc.mime_type or "application/octet-stream",
             headers={
-                "Cache-Control": "public, max-age=86400",
+                "Cache-Control": "private, max-age=86400",
                 "Content-Disposition": f'inline; filename="{doc.filename}"',
             },
         )
@@ -132,10 +149,15 @@ async def serve_file_content(file_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/api/files/{file_id}/thumbnail")
-async def serve_file_thumbnail(file_id: str, db: Session = Depends(get_db)):
+async def serve_file_thumbnail(
+    file_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """Stream the 300x300 thumbnail for an image file (falls back to original image if thumbnail not ready)."""
+    uid = str(current_user["id"])
     doc = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
-    if not doc:
+    if not doc or (doc.user_id and doc.user_id != uid and current_user.get("role") != "admin"):
         raise HTTPException(status_code=404, detail=f"File '{file_id}' not found.")
     key_to_fetch = doc.thumbnail_key or (doc.minio_key if doc.file_type == "image" else None)
     if not key_to_fetch:
@@ -146,7 +168,7 @@ async def serve_file_thumbnail(file_id: str, db: Session = Depends(get_db)):
         return StreamingResponse(
             io.BytesIO(file_bytes),
             media_type=media_type,
-            headers={"Cache-Control": "public, max-age=86400"},
+            headers={"Cache-Control": "private, max-age=86400"},
         )
     except Exception as e:
         logger.error(f"Failed to stream thumbnail for {file_id}: {e}")
@@ -157,10 +179,12 @@ async def serve_file_thumbnail(file_id: str, db: Session = Depends(get_db)):
 @router.post("/api/documents/upload", response_model=DocumentUploadResponse)
 async def upload_document(
     file: UploadFile = File(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    uid = str(current_user["id"])
     filename = file.filename or "uploaded_file"
-    logger.info(f"Received file upload request: {filename}")
+    logger.info(f"Received file upload request from user {uid}: {filename}")
 
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALL_ALLOWED_EXTENSIONS:
@@ -191,7 +215,7 @@ async def upload_document(
         content_type=mime_type,
     )
 
-    # 2. Save metadata (status = pending, id = UUIDv7)
+    # 2. Save metadata (status = pending, id = UUIDv7, user_id = uid)
     doc_metadata = save_document_metadata(
         filename=filename,
         minio_key=minio_key,
@@ -199,6 +223,7 @@ async def upload_document(
         file_size=len(file_bytes),
         file_type=file_type,
         mime_type=mime_type,
+        user_id=uid,
         db=db,
     )
 
@@ -212,7 +237,7 @@ async def upload_document(
     )
     logger.info(
         f"Index task dispatched for file {doc_metadata['id']} "
-        f"(type={file_type}, cid={correlation_id})"
+        f"(type={file_type}, user={uid}, cid={correlation_id})"
     )
 
     return {
@@ -232,11 +257,16 @@ async def upload_document(
     response_model=DocumentDeleteResponse,
     status_code=202,
 )
-async def delete_uploaded_document(doc_id: str, db: Session = Depends(get_db)):
-    logger.info(f"Received request to delete file: {doc_id}")
+async def delete_uploaded_document(
+    doc_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    uid = str(current_user["id"])
+    logger.info(f"Received request from user {uid} to delete file: {doc_id}")
 
     doc = db.query(StorageFile).filter(StorageFile.id == str(doc_id)).first()
-    if not doc:
+    if not doc or (doc.user_id and doc.user_id != uid and current_user.get("role") != "admin"):
         raise HTTPException(
             status_code=404,
             detail=f"File with ID {doc_id} not found.",
