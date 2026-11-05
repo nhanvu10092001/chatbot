@@ -319,6 +319,24 @@ class ThinkingTagSplitter:
 _ThinkingTagSplitter = ThinkingTagSplitter
 
 
+class _SessionScopedWebSocket:
+    """Wraps a WebSocket to automatically attach `session_id` to outgoing JSON frames for multiplexed chat."""
+
+    def __init__(self, ws: Any, session_id: Optional[str]) -> None:
+        self._ws = ws
+        self._session_id = session_id
+
+    async def send_json(self, data: Any, *args: Any, **kwargs: Any) -> None:
+        if isinstance(data, dict) and self._session_id and "session_id" not in data:
+            payload = {**data, "session_id": self._session_id}
+        else:
+            payload = data
+        await self._ws.send_json(payload, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ws, name)
+
+
 async def stream_chat_to_ws(
     websocket: WebSocket,
     messages: List[Message],
@@ -338,6 +356,8 @@ async def stream_chat_to_ws(
 ) -> None:
     """Orchestrate a chat turn over WebSocket: Auth validation, Cache check, Router check, and LangGraph streaming."""
     from langchain_core.messages import AIMessage, HumanMessage
+
+    websocket = _SessionScopedWebSocket(websocket, session_id)  # type: ignore[assignment]
 
     effective_model_id = (model_id or "").strip() or None
     if api_key and api_key.strip():

@@ -48,18 +48,26 @@ All uploaded files (documents, images, code, spreadsheets, presentations up to 5
 9. **`llm-utils-mcp`**: Model Context Protocol (MCP) server, FastMCP integrations, and OpenAPI transformation utilities.
 10. **`agent_tool_packages`**: Standalone tool library (`agent-tool-library`) implementing utility tools compatible with LangChain.
 
-### Microservice Architecture (Workers + CLIP Service + Message Queue)
+### Microservice Architecture (MCP Tool Server + Workers + CLIP Service + Message Queue)
 
-The system uses an **event-driven microservice architecture** for heavy background tasks (file parsing, OCR, Vision auto-captioning, CLIP embedding, text indexing, and deletion). The FastAPI API server publishes task messages keyed by `file_id` (UUIDv7) to **Kafka** (KRaft mode, no ZooKeeper) via `mq_packages`. Independent consumer workers process the tasks asynchronously and fire **HMAC-SHA256 signed webhooks** back to the API to update file status and extracted metadata in PostgreSQL (`files` table).
+The system uses an **event-driven and out-of-process microservice architecture** so heavy workloads never block the main FastAPI `backend` API server or WebSocket chat stream:
+1. **Dedicated MCP Tool Server (`mcp-server/`, `graph_rag_mcp_server`, port `8003`)**:
+   - Standalone microservice container built from `mcp-server/Dockerfile` (`mcp-server/main.py` & `mcp-server/tools/`), executing all **17 Agent Tools** out-of-process via the **Model Context Protocol (MCP / JSON-RPC 2.0)** (`GET /health`, `GET|POST /mcp/tools/list`, `POST /mcp/tools/call`, and SSE `/sse-mcp`).
+   - Offloads CPU/GIL-heavy and I/O-heavy operations — including 5-stage Hybrid RAG (`QueryService` + PGVector + BM25 + Cross-Encoder Reranking `BAAI/bge-reranker-large`), OpenCLIP `ViT-L-14` image searches, Vision LLM inspection, live web search/scraping, sandboxed Python calculator, and persistent user memory / daily tasks — out of `graph_rag_backend`.
+   - `BE/app/agent/tools/mcp_client.py` (`wrap_tool_as_mcp_proxy`) forwards per-turn Zero-Trust `RunnableConfig["configurable"]` (`user_id`, `selected_file_ids`, `strict_empty_file_scope`) in `_meta.configurable` over non-blocking `httpx.AsyncClient` connection pools, with automatic local fallback (`MCP_FALLBACK_LOCAL=true`) when running standalone tests.
+2. **Kafka Background Workers (`workers/`)**:
+   - The FastAPI API server publishes task messages keyed by `file_id` (UUIDv7) to **Kafka** (KRaft mode, no ZooKeeper) via `mq_packages`. Independent consumer workers process file parsing, OCR (Tesseract `vie+eng` + PaddleOCR circuit-breaker fallback), Vision auto-captioning, CLIP embedding, text indexing, and deletion asynchronously and fire **HMAC-SHA256 signed webhooks** back to the API to update file status and extracted metadata in PostgreSQL (`files` table).
 
 ```
-  ┌────────────┐   produce    ┌───────────────┐   consume    ┌──────────────────┐
-  │  FastAPI    │ ──────────► │  Kafka (KRaft) │ ──────────► │  Index Worker    │ ──► CLIP Service (ViT-L-14)
-  │  Backend    │             │                │             │  Delete Worker   │ ──► Vision LLM + OCR
-  │             │ ◄────────── │  DLQ Topics    │ ◄────────── │  DLQ Scheduler   │
-  └────────────┘   webhook    └───────────────┘   retry      └──────────────────┘
-       │ HMAC-SHA256                                               │
-       └──────────────────────────────────────────────────────────┘
+  ┌────────────┐  MCP JSON-RPC  ┌──────────────────────┐
+  │            │ ─────────────► │  MCP Tool Server     │ ──► Hybrid RAG + Cross-Encoder Reranker
+  │  FastAPI   │   (port 8003)  │  (17 Agent Tools)    │ ──► CLIP Service + Vision LLM + Web
+  │  Backend   │                └──────────────────────┘
+  │ (Non-Block)│   produce      ┌───────────────┐   consume    ┌──────────────────┐
+  │            │ ─────────────► │  Kafka (KRaft) │ ──────────► │  Index Worker    │ ──► CLIP Service (ViT-L-14)
+  │            │                │                │             │  Delete Worker   │ ──► Vision LLM + OCR
+  │            │ ◄───────────── │  DLQ Topics    │ ◄────────── │  DLQ Scheduler   │
+  └────────────┘   webhook      └───────────────┘   retry      └──────────────────┘
 ```
 
 - **CLIP Service (`clip-service/`)**: Dedicated FastAPI microservice serving OpenCLIP `ViT-L-14` (`laion2b_s32b_b82k`, 768-dim L2-normalized vectors) on port `8002`:

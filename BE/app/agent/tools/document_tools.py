@@ -348,14 +348,24 @@ async def search_documents_async(
                 query_ctx["file_id"] = effective_ids[0]
 
         res = await services.query_service.query_async(query_ctx)
-        return _format_search_documents_result(
-            res, query, effective_ids, top_k=safe_top_k, user_id=turn_user_id
+        return await asyncio.to_thread(
+            _format_search_documents_result,
+            res,
+            query,
+            effective_ids,
+            safe_top_k,
+            turn_user_id,
         )
     except Exception as e:
         logger.error(f"Error querying vector store (async): {e}", exc_info=True)
         fallback_res = {"status": "error", "error": str(e), "sources": []}
-        return _format_search_documents_result(
-            fallback_res, query, effective_ids, top_k=safe_top_k, user_id=turn_user_id
+        return await asyncio.to_thread(
+            _format_search_documents_result,
+            fallback_res,
+            query,
+            effective_ids,
+            safe_top_k,
+            turn_user_id,
         )
 
 

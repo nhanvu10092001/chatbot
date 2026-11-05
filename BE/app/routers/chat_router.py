@@ -46,9 +46,9 @@ __all__ = [
 
 @router.websocket("/ws/chat")
 async def ws_chat(websocket: WebSocket) -> None:
-    """Handle real-time full-duplex chat streaming and turn cancellation over WebSocket."""
+    """Handle real-time full-duplex chat streaming and per-session concurrent execution over WebSocket."""
     await websocket.accept()
-    streaming_task: asyncio.Task | None = None
+    streaming_tasks: dict[str, asyncio.Task] = {}
 
     try:
         while True:
@@ -56,13 +56,17 @@ async def ws_chat(websocket: WebSocket) -> None:
             msg_type = raw.get("type")
 
             if msg_type == "chat":
-                if streaming_task and not streaming_task.done():
-                    streaming_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await streaming_task
-
                 raw_messages = raw.get("messages", [])
                 session_id = raw.get("session_id") or raw.get("conversation_id")
+                task_key = str(session_id or "default")
+
+                # Only cancel an existing task if it belongs to the exact same session_id
+                existing_task = streaming_tasks.get(task_key)
+                if existing_task and not existing_task.done():
+                    existing_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await existing_task
+
                 user_id = raw.get("user_id")
                 selected_file_ids = raw.get("selected_file_ids") or []
                 model_id = raw.get("model_id") or raw.get("model")
@@ -86,12 +90,13 @@ async def ws_chat(websocket: WebSocket) -> None:
                             api_key, _ = create_access_token(cookie_user)
 
                 if not api_key or not str(api_key).strip():
-                    await websocket.send_json(
-                        {
-                            "type": "error",
-                            "error": "Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống chat.",
-                        }
-                    )
+                    err_payload = {
+                        "type": "error",
+                        "error": "Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống chat.",
+                    }
+                    if session_id:
+                        err_payload["session_id"] = session_id
+                    await websocket.send_json(err_payload)
                     continue
 
                 generate_title = raw.get("generate_title")
@@ -100,7 +105,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                 temp_val = cfg_obj.get("temperature") if isinstance(cfg_obj, dict) else None
 
                 messages = [Message(**m) if isinstance(m, dict) else m for m in raw_messages]
-                streaming_task = asyncio.create_task(
+                task = asyncio.create_task(
                     stream_chat_to_ws(
                         websocket,
                         messages,
@@ -119,17 +124,41 @@ async def ws_chat(websocket: WebSocket) -> None:
                         generate_title=generate_title,
                     )
                 )
+                streaming_tasks[task_key] = task
+
+                def _cleanup_task(t: asyncio.Task, k: str = task_key) -> None:
+                    if streaming_tasks.get(k) is t:
+                        streaming_tasks.pop(k, None)
+
+                task.add_done_callback(_cleanup_task)
 
             elif msg_type == "cancel":
-                if streaming_task and not streaming_task.done():
-                    streaming_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await streaming_task
-                    await websocket.send_json({"type": "cancelled"})
+                target_sid = raw.get("session_id") or raw.get("conversation_id")
+                if target_sid:
+                    t_key = str(target_sid)
+                    target_task = streaming_tasks.pop(t_key, None)
+                    if target_task and not target_task.done():
+                        target_task.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await target_task
+                        await websocket.send_json({"type": "cancelled", "session_id": target_sid})
+                else:
+                    for t_key, target_task in list(streaming_tasks.items()):
+                        streaming_tasks.pop(t_key, None)
+                        if target_task and not target_task.done():
+                            target_task.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await target_task
+                            cancel_evt = {"type": "cancelled"}
+                            if t_key != "default":
+                                cancel_evt["session_id"] = t_key
+                            await websocket.send_json(cancel_evt)
 
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
-        if streaming_task and not streaming_task.done():
-            streaming_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await streaming_task
+        for target_task in list(streaming_tasks.values()):
+            if target_task and not target_task.done():
+                target_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await target_task
+        streaming_tasks.clear()

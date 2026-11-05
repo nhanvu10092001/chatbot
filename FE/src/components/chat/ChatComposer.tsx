@@ -1115,17 +1115,30 @@ export default function ChatComposer({
             )}
           </div>
 
-          {/* Primary Action Button (Send / Stop) */}
+          {/* Primary Action Button (Send / Queue / Stop) */}
           {isStreaming ? (
-            <button
-              type="button"
-              onClick={onStopGeneration}
-              className="flex size-8 items-center justify-center rounded-lg bg-[#c96442] text-white transition-colors hover:bg-[#b1573a] cursor-pointer"
-              id="stop-msg-btn"
-              title="Stop generation"
-            >
-              <div className="size-2.5 rounded-[2px] bg-current" />
-            </button>
+            <div className="flex items-center gap-1">
+              {(input.trim().length > 0 || attachments.length > 0) && (
+                <button
+                  type="button"
+                  onClick={onSend}
+                  className="flex size-8 items-center justify-center rounded-lg bg-[#c96442] text-white transition-colors hover:bg-[#b1573a] cursor-pointer"
+                  id="queue-msg-btn"
+                  title="Xếp hàng tin nhắn (tự động gửi khi tool chạy xong)"
+                >
+                  <ArrowUp className="size-4 stroke-[2.2]" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onStopGeneration}
+                className="flex size-8 items-center justify-center rounded-lg bg-[#1a1a18]/80 text-white transition-colors hover:bg-[#1a1a18] cursor-pointer"
+                id="stop-msg-btn"
+                title="Stop generation"
+              >
+                <div className="size-2.5 rounded-[2px] bg-current" />
+              </button>
+            </div>
           ) : (
             <button
               type="button"

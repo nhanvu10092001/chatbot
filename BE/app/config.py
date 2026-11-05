@@ -218,6 +218,29 @@ class Settings:
             else image_dict.get("auto_ocr", True)
         )
 
+        # MCP Tool Server Offloading Config
+        mcp_dict = config_dict.get("mcp_server", {})
+        self.mcp_tools_enabled = _parse_bool(
+            os.getenv("MCP_TOOLS_ENABLED")
+            if os.getenv("MCP_TOOLS_ENABLED") is not None
+            else mcp_dict.get("enabled", True)
+        )
+        self.mcp_server_url = normalize_host_url(
+            os.getenv("MCP_SERVER_URL")
+            or mcp_dict.get("server_url")
+            or "http://mcp-server:8003"
+        ) or "http://mcp-server:8003"
+        self.mcp_timeout = float(
+            os.getenv("MCP_TIMEOUT")
+            or mcp_dict.get("timeout")
+            or 120.0
+        )
+        self.mcp_fallback_local = _parse_bool(
+            os.getenv("MCP_FALLBACK_LOCAL")
+            if os.getenv("MCP_FALLBACK_LOCAL") is not None
+            else mcp_dict.get("fallback_local", True)
+        )
+
         # Langfuse Observability Config
         lf_dict = config_dict.get("langfuse", {})
         lf_env_enabled = os.getenv("LANGFUSE_ENABLED")

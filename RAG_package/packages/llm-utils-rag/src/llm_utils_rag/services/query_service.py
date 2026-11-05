@@ -27,6 +27,8 @@ class QueryService:
 
     def __init__(self, config: Dict[str, Any]):
         self.config = config
+        self._cached_reranker = None
+        self._reranker_initialized = False
 
     # ── Shared helpers ─────────────────────────────────────────────────
 
@@ -132,7 +134,13 @@ class QueryService:
         return combined[0]
 
     def _build_reranker(self, llm, embeddings=None):
-        """Build a reranker from config (or None if disabled)."""
+        """Build or return cached reranker from config (or None if disabled)."""
+        if self._reranker_initialized:
+            if self._cached_reranker is not None and embeddings is not None:
+                self._cached_reranker.embeddings = embeddings
+            if self._cached_reranker is not None and llm is not None and hasattr(self._cached_reranker, "llm"):
+                self._cached_reranker.llm = llm
+            return self._cached_reranker
         if embeddings is None:
             try:
                 embeddings_config = self.config.get("embeddings", {})
@@ -140,7 +148,9 @@ class QueryService:
             except Exception as e:
                 logger.debug("Could not initialize embeddings for reranker MMR: %s", e)
                 embeddings = None
-        return RerankerFactory.create(self.config, llm=llm, embeddings=embeddings)
+        self._cached_reranker = RerankerFactory.create(self.config, llm=llm, embeddings=embeddings)
+        self._reranker_initialized = True
+        return self._cached_reranker
 
     def _create_rag_chain(
         self,

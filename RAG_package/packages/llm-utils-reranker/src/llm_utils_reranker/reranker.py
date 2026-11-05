@@ -77,6 +77,8 @@ class BaseReranker(ABC):
 class FlashRankReranker(BaseReranker):
     """Lightweight reranker using FlashRank (no GPU required, ~30ms/query)."""
 
+    _RANKER_CACHE: Dict[str, Any] = {}
+
     def __init__(
         self,
         model_name: str = "ms-marco-MiniLM-L-12-v2",
@@ -96,8 +98,10 @@ class FlashRankReranker(BaseReranker):
 
     def _get_ranker(self):
         if self._ranker is None:
-            from flashrank import Ranker
-            self._ranker = Ranker(model_name=self.model_name)
+            if self.model_name not in self._RANKER_CACHE:
+                from flashrank import Ranker
+                self._RANKER_CACHE[self.model_name] = Ranker(model_name=self.model_name)
+            self._ranker = self._RANKER_CACHE[self.model_name]
         return self._ranker
 
     def _score_documents_sync(
@@ -197,6 +201,8 @@ class FlashRankReranker(BaseReranker):
 class CrossEncoderReranker(BaseReranker):
     """High-quality reranker using HuggingFace CrossEncoder models."""
 
+    _MODEL_CACHE: Dict[str, Any] = {}
+
     def __init__(
         self,
         model_name: str = "BAAI/bge-reranker-v2-m3",
@@ -216,8 +222,10 @@ class CrossEncoderReranker(BaseReranker):
 
     def _get_model(self):
         if self._model is None:
-            from sentence_transformers import CrossEncoder
-            self._model = CrossEncoder(self.model_name)
+            if self.model_name not in self._MODEL_CACHE:
+                from sentence_transformers import CrossEncoder
+                self._MODEL_CACHE[self.model_name] = CrossEncoder(self.model_name)
+            self._model = self._MODEL_CACHE[self.model_name]
         return self._model
 
     def _score_documents_sync(

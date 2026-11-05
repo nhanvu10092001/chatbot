@@ -123,7 +123,8 @@ export default function App() {
       return false;
     }
   });
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingSessionIds, setStreamingSessionIds] = useState<Record<string, boolean>>({});
+  const isStreaming = Boolean(activeSessionId && streamingSessionIds[activeSessionId]);
 
   // Claude Capabilities State
   const [models, setModels] = useState<UpstreamModelItem[]>([]);
@@ -155,6 +156,7 @@ export default function App() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const messageHandlerRef = useRef<((data: any) => void) | null>(null);
+  const sessionHandlersRef = useRef<Map<string, (data: any) => void>>(new Map());
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
@@ -344,7 +346,10 @@ export default function App() {
           });
           return;
         }
-        messageHandlerRef.current?.(data);
+        const targetHandler =
+          (data.session_id && sessionHandlersRef.current.get(data.session_id)) ||
+          messageHandlerRef.current;
+        targetHandler?.(data);
       } catch (e) {
         console.error('Failed to parse WebSocket message:', e);
       }
@@ -352,11 +357,12 @@ export default function App() {
 
     ws.onclose = (event) => {
       wsRef.current = null;
-      setIsStreaming((streaming) => {
-        if (streaming) {
+      setStreamingSessionIds((prevStreaming) => {
+        const activeIds = Object.keys(prevStreaming).filter((k) => prevStreaming[k]);
+        if (activeIds.length > 0) {
           setSessions((prev) => {
             const next = prev.map((s) => {
-              if (s.id === activeSessionIdRef.current) {
+              if (prevStreaming[s.id] || s.id === activeSessionIdRef.current) {
                 const msgs = [...s.messages];
                 if (msgs.length > 0 && msgs[msgs.length - 1].role === 'model') {
                   const last = msgs[msgs.length - 1];
@@ -388,8 +394,9 @@ export default function App() {
             return next;
           });
         }
-        return false;
+        return {};
       });
+      sessionHandlersRef.current.clear();
       messageHandlerRef.current = null;
 
       if (!event.wasClean) {
@@ -400,7 +407,8 @@ export default function App() {
     };
 
     ws.onerror = () => {
-      setIsStreaming(false);
+      setStreamingSessionIds({});
+      sessionHandlersRef.current.clear();
       messageHandlerRef.current = null;
       ws.close();
     };
@@ -495,44 +503,20 @@ export default function App() {
 
   const handleUploadChatImage = async (file: File): Promise<ChatAttachment | null> => {
     try {
-      const res = await uploadChatAttachmentFile(API_BASE, file);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        alert(`File upload failed: ${err.detail || 'Unknown error'}`);
-        return null;
-      }
-      const data = await res.json();
-      const mkey = data.minio_key || data.temp_key || '';
-      const rawPreview = data.preview_url || data.url || data.thumbnail_url || data.content_url || '';
-      const extFromName = file.name.includes('.')
-        ? `.${file.name.split('.').pop()?.toLowerCase()}`
-        : '';
-      // Refresh storage list in background so the uploaded file appears in FileStorageModal
-      fetchDocuments();
-      if (data.file_id) {
+      const attachment = await uploadChatAttachmentFile(API_BASE, file, (fileId) => {
+        fetchDocuments();
+        if (fileId) {
+          setSelectedFileIds((prev) =>
+            prev.includes(fileId) ? prev : [...prev, fileId]
+          );
+        }
+      });
+      if (attachment?.file_id) {
         setSelectedFileIds((prev) =>
-          prev.includes(data.file_id) ? prev : [...prev, data.file_id]
+          prev.includes(attachment.file_id!) ? prev : [...prev, attachment.file_id!]
         );
       }
-      return {
-        file_id: data.file_id || data.document?.id,
-        minio_key: mkey,
-        temp_key: mkey,
-        url: rawPreview,
-        preview_url: rawPreview,
-        thumbnail_url: data.thumbnail_url || data.document?.thumbnail_url || null,
-        content_url: data.content_url || data.document?.content_url || null,
-        filename: data.filename || file.name,
-        file_type:
-          data.file_type ||
-          data.document?.file_type ||
-          (file.type.startsWith('image/') ? 'image' : 'document'),
-        mime_type: data.mime_type || file.type || 'application/octet-stream',
-        extension: data.extension || data.document?.extension || extFromName,
-        file_size: data.file_size ?? file.size,
-        width: data.width ?? data.document?.width ?? null,
-        height: data.height ?? data.document?.height ?? null,
-      };
+      return attachment;
     } catch (e) {
       console.error('Error uploading chat attachment:', e);
       alert('Connection error when uploading file!');
@@ -761,14 +745,27 @@ export default function App() {
     }
   };
 
+  const clearSessionStreaming = useCallback((sid: string) => {
+    setStreamingSessionIds((prev) => {
+      if (!prev[sid]) return prev;
+      const next = { ...prev };
+      delete next[sid];
+      return next;
+    });
+    sessionHandlersRef.current.delete(sid);
+    if (activeSessionIdRef.current === sid) {
+      messageHandlerRef.current = null;
+    }
+  }, []);
+
   const handleSendMessage = async (
     text: string,
     attachments?: ChatAttachment[],
     scopedIds?: string[]
   ) => {
-    if (isStreaming) return;
-
     let currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (currentSession && streamingSessionIds[currentSession.id]) return;
+
     let sessionToUse: ChatSession;
     let sessionsListToMap = sessions;
 
@@ -835,7 +832,7 @@ export default function App() {
     });
 
     saveSessionsToLocal(initialSessionsState);
-    setIsStreaming(true);
+    setStreamingSessionIds((prev) => ({ ...prev, [sessionToUse.id]: true }));
 
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       connectWebSocket();
@@ -851,7 +848,7 @@ export default function App() {
           reject(new Error('WebSocket connection timeout'));
         }, 5000);
       }).catch((err) => {
-        setIsStreaming(false);
+        clearSessionStreaming(sessionToUse.id);
         setSessions((prev) => {
           const next = prev.map((s) => {
             if (s.id === sessionToUse.id) {
@@ -991,11 +988,10 @@ export default function App() {
         return next;
       });
 
-      setIsStreaming(false);
-      messageHandlerRef.current = null;
+      clearSessionStreaming(sessionToUse.id);
     };
 
-    messageHandlerRef.current = (parsed: any) => {
+    const handleSessionEvent = (parsed: any) => {
       if (parsed.error && parsed.type !== 'error') {
         setSessions((prev) => {
           const next = prev.map((s) => {
@@ -1014,8 +1010,7 @@ export default function App() {
           localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
           return next;
         });
-        setIsStreaming(false);
-        messageHandlerRef.current = null;
+        clearSessionStreaming(sessionToUse.id);
         return;
       }
 
@@ -1160,10 +1155,12 @@ export default function App() {
           localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
           return next;
         });
-        setIsStreaming(false);
-        messageHandlerRef.current = null;
+        clearSessionStreaming(sessionToUse.id);
       }
     };
+
+    sessionHandlersRef.current.set(sessionToUse.id, handleSessionEvent);
+    messageHandlerRef.current = handleSessionEvent;
 
     const sanitizedOutgoing = updatedMessages
       .filter((m) => !m.error && (m.content || '').trim().length > 0)
@@ -1270,7 +1267,12 @@ export default function App() {
 
   const handleStopGeneration = () => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'cancel' }));
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'cancel',
+          ...(activeSessionId ? { session_id: activeSessionId } : {}),
+        })
+      );
     }
   };
 

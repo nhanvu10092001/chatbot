@@ -131,6 +131,16 @@ export default function ChatArea({
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState(false);
+  const [queuedBySession, setQueuedBySession] = useState<
+    Record<
+      string,
+      Array<{
+        text: string;
+        attachments?: ChatAttachment[];
+        selectedFileIds?: string[];
+      }>
+    >
+  >({});
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -231,7 +241,7 @@ export default function ChatArea({
   };
 
   const handleSend = () => {
-    if ((!input.trim() && attachments.length === 0) || isStreaming) return;
+    if (!input.trim() && attachments.length === 0) return;
     const hasImgAtt = attachments.some((a) => isAttachmentImage(a));
     const textToSend =
       input.trim() ||
@@ -240,14 +250,45 @@ export default function ChatArea({
           ? 'Hãy phân tích chi tiết hình ảnh đính kèm này và trích xuất các thông tin quan trọng.'
           : 'Hãy đọc và phân tích chi tiết nội dung của tệp tài liệu đính kèm này.'
         : '');
-    onSendMessage(
-      textToSend,
-      attachments.length > 0 ? attachments : undefined,
-      selectedFileIds.length > 0 ? selectedFileIds : undefined
-    );
+    const attToSend = attachments.length > 0 ? attachments : undefined;
+    const scopedToSend = selectedFileIds.length > 0 ? selectedFileIds : undefined;
+
     setInput('');
     setAttachments([]);
+
+    if (isStreaming && session?.id) {
+      setQueuedBySession((prev) => ({
+        ...prev,
+        [session.id]: [
+          ...(prev[session.id] || []),
+          {
+            text: textToSend,
+            attachments: attToSend,
+            selectedFileIds: scopedToSend,
+          },
+        ],
+      }));
+      return;
+    }
+
+    onSendMessage(textToSend, attToSend, scopedToSend);
   };
+
+  // Auto-dispatch queued message as soon as current tool/stream turn finishes
+  useEffect(() => {
+    if (isStreaming || !session?.id) return;
+    const sessionQueue = queuedBySession[session.id];
+    if (!sessionQueue || sessionQueue.length === 0) return;
+
+    const [nextMsg, ...remaining] = sessionQueue;
+    setQueuedBySession((prev) => ({
+      ...prev,
+      [session.id]: remaining,
+    }));
+    onSendMessage(nextMsg.text, nextMsg.attachments, nextMsg.selectedFileIds);
+  }, [isStreaming, session?.id, queuedBySession, onSendMessage]);
+
+  const activeSessionQueue = session?.id ? queuedBySession[session.id] || [] : [];
 
   const isEmptyThread = !session || session.messages.length === 0;
   const totalThreadChars =
@@ -365,6 +406,33 @@ export default function ChatArea({
           </div>
 
           <footer className="sticky bottom-0 mx-auto mt-auto w-full max-w-3xl bg-linear-to-b from-transparent via-[var(--bg-primary)]/90 to-[var(--bg-primary)] pt-3 pb-2.5">
+            {activeSessionQueue.length > 0 && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#c96442]/30 bg-[#c96442]/10 px-3.5 py-2 text-xs text-[var(--text-primary)] shadow-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="size-2 rounded-full bg-[#c96442] animate-pulse shrink-0" />
+                  <span className="font-medium text-[#c96442] shrink-0">
+                    Đang chờ gửi ({activeSessionQueue.length}):
+                  </span>
+                  <span className="truncate text-[var(--text-secondary)]">
+                    {activeSessionQueue[0].text}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (session?.id) {
+                      setQueuedBySession((prev) => ({
+                        ...prev,
+                        [session.id]: [],
+                      }));
+                    }
+                  }}
+                  className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-red-500 transition-colors shrink-0 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </div>
+            )}
             <ChatComposer isEmptyStateView={false} {...sharedComposerProps} />
             <p className="pt-2 text-center text-[11.5px] text-[#8a8780] font-sans">
               Claude can make mistakes. Please double-check responses.

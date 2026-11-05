@@ -1,5 +1,7 @@
 """Agent Tools Catalog & Unified Toolset Factory."""
 
+import logging
+import os
 from typing import List, Optional
 from langchain_core.tools import StructuredTool
 
@@ -27,12 +29,11 @@ from app.agent.tools.image_tools import (
 )
 from app.agent.tools.personal_tools import get_daily_agent_tools
 
+logger = logging.getLogger("BE.agent.tools.catalog")
 
-def get_agent_tools(enabled_tool_names: Optional[List[str]] = None):
-    """Build and return the SOTA Agentic RAG + Multimodal Image Storage + Daily Agent toolset (UUIDv7 file_id).
 
-    If `enabled_tool_names` is provided (and does not contain '*'), filters returned tools to that whitelist.
-    """
+def get_local_agent_tools(enabled_tool_names: Optional[List[str]] = None) -> List[StructuredTool]:
+    """Build and return the local in-process SOTA Agentic RAG + Multimodal Image Storage + Daily Agent toolset."""
     list_docs_tool = StructuredTool.from_function(
         func=list_indexed_documents,
         coroutine=list_indexed_documents_async,
@@ -116,6 +117,35 @@ def get_agent_tools(enabled_tool_names: Optional[List[str]] = None):
         return [t for t in all_tools if t.name in allowed_set]
 
     return all_tools
+
+
+def get_agent_tools(
+    enabled_tool_names: Optional[List[str]] = None,
+    use_mcp: Optional[bool] = None,
+) -> List[StructuredTool]:
+    """Build and return the Agent toolset, offloading execution to the MCP Server when enabled.
+
+    If `enabled_tool_names` is provided (and does not contain '*'), filters returned tools to that whitelist.
+    """
+    from app.config import settings
+    from app.agent.tools.mcp_client import wrap_tool_as_mcp_proxy
+
+    local_tools = get_local_agent_tools(enabled_tool_names=enabled_tool_names)
+
+    is_mcp_server_process = os.getenv("IS_MCP_SERVER", "").strip().lower() in ("1", "true", "yes")
+    should_use_mcp = (
+        use_mcp
+        if use_mcp is not None
+        else (getattr(settings, "mcp_tools_enabled", True) and not is_mcp_server_process)
+    )
+
+    if should_use_mcp:
+        logger.debug(
+            f"Wrapping {len(local_tools)} agent tools as async MCP Server proxies ({settings.mcp_server_url})"
+        )
+        return [wrap_tool_as_mcp_proxy(t) for t in local_tools]
+
+    return local_tools
 
 
 TOOLS_CATALOG = [

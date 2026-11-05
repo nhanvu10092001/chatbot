@@ -9,7 +9,13 @@ from app.agent.tools.calculator_tool import (
 from app.agent.tools.catalog import (
     TOOLS_CATALOG,
     get_agent_tools,
+    get_local_agent_tools,
     get_tools_catalog,
+)
+from app.agent.tools.mcp_client import (
+    call_mcp_tool_async,
+    call_mcp_tool_sync,
+    wrap_tool_as_mcp_proxy,
 )
 from app.agent.tools.document_tools import (
     GetDocumentChunksInput,

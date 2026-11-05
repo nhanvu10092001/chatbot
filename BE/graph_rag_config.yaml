@@ -266,3 +266,13 @@ image_service:
   auto_caption: true
   auto_ocr: true
 
+# -----------------------------------------------------------------------------
+# Dedicated MCP Tool Server Offloading Configuration
+# -----------------------------------------------------------------------------
+mcp_server:
+  enabled: true
+  server_url: "http://mcp-server:8003"
+  timeout: 120
+  fallback_local: true
+
+

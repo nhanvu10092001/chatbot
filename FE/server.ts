@@ -74,6 +74,7 @@ async function startServer() {
   // Register multipart upload routes BEFORE express.json()
   app.post("/api/files/upload", proxyMultipartUpload("/api/files/upload"));
   app.post("/api/files/chat-image", proxyMultipartUpload("/api/files/chat-image"));
+  app.post("/api/files/chat-attachment", proxyMultipartUpload("/api/files/chat-attachment"));
   app.post("/api/documents/upload", proxyMultipartUpload("/api/documents/upload"));
 
   // Middleware to parse JSON request bodies
