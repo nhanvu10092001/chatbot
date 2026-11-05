@@ -41,8 +41,18 @@ class PDFExtractor(BaseExtractor):
         pdf_cfg = self.config.get("pdf", {})
         if not pdf_cfg and "extraction" in self.config:
             pdf_cfg = self.config.get("extraction", {}).get("pdf", {})
+        ocr_cfg = (
+            self.config.get("extraction", {}).get("ocr", {})
+            if isinstance(self.config.get("extraction"), dict)
+            else self.config.get("ocr", {})
+        )
         self.primary_loader = pdf_cfg.get("primary_loader", "pymupdf")
-        self.enable_ocr = pdf_cfg.get("enable_ocr", False)
+        if "enable_ocr" in pdf_cfg:
+            self.enable_ocr = bool(pdf_cfg.get("enable_ocr"))
+        elif "enabled" in ocr_cfg:
+            self.enable_ocr = bool(ocr_cfg.get("enabled"))
+        else:
+            self.enable_ocr = True
         self.extract_tables = pdf_cfg.get("extract_tables", False)
         self.min_text_threshold = pdf_cfg.get("min_text_threshold") or pdf_cfg.get("min_chars", MIN_TEXT_THRESHOLD)
         self.ocr_dpi = int(pdf_cfg.get("ocr_dpi", 150))
@@ -71,13 +81,13 @@ class PDFExtractor(BaseExtractor):
             metadata["loader"] = loader_name
             metadata["pages"] = pages_count
 
-            # Standard fallback if text is empty/minimal
-            if self.enable_ocr and len(text.strip()) < self.min_text_threshold:
-                ocr_text, ocr_meta = self._ocr_fallback(file_path)
-                if ocr_text:
-                    text = ocr_text
-                    metadata.update(ocr_meta)
-                    metadata["ocr_used"] = True
+        # Fallback if extracted text is still empty/minimal and OCR wasn't already run
+        if len(text.strip()) < self.min_text_threshold and not metadata.get("ocr_used"):
+            ocr_text, ocr_meta = self._ocr_fallback(file_path)
+            if ocr_text:
+                text = ocr_text
+                metadata.update(ocr_meta)
+                metadata["ocr_used"] = True
 
         # Optional table extraction
         if self.extract_tables:
@@ -110,17 +120,24 @@ class PDFExtractor(BaseExtractor):
         all_pages_text = []
 
         ocr_chain = None
-        if self.enable_ocr:
-            try:
-                from llm_utils_parser.ocr import OCRFactory
-                ocr_chain = OCRFactory.create_chain(self.config)
-            except Exception as e:
-                logger.warning(f"Failed to create OCR chain: {e}")
+        ocr_chain_initialized = False
+
+        def _get_ocr_chain():
+            nonlocal ocr_chain, ocr_chain_initialized
+            if not ocr_chain_initialized:
+                ocr_chain_initialized = True
+                try:
+                    from llm_utils_parser.ocr import OCRFactory
+                    ocr_chain = OCRFactory.create_chain(self.config)
+                except Exception as e:
+                    logger.warning(f"Failed to create OCR chain: {e}")
+            return ocr_chain
 
         def _run_ocr(img_bytes: bytes, mime_type: str = "image/png") -> str:
-            if not ocr_chain:
+            chain = _get_ocr_chain()
+            if not chain:
                 return ""
-            for ocr_engine in ocr_chain:
+            for ocr_engine in chain:
                 try:
                     res = ocr_engine.extract_image_bytes(img_bytes, mime_type=mime_type)
                     if res and res.strip():
@@ -154,8 +171,8 @@ class PDFExtractor(BaseExtractor):
                             is_scanned = True
                             break
 
-            if is_scanned and self.enable_ocr and ocr_chain:
-                # Render full page to bitmap and OCR
+            if is_scanned and _get_ocr_chain():
+                # Render full page to bitmap and OCR (always OCR scanned pages even if embedded image OCR is off)
                 logger.info(f"Page {page_num} detected as scanned image, running full-page OCR...")
                 pix = page.get_pixmap(dpi=self.ocr_dpi)
                 img_bytes = pix.tobytes("png")
@@ -173,7 +190,7 @@ class PDFExtractor(BaseExtractor):
                 if page_text:
                     page_components.append(page_text)
 
-                if self.enable_ocr and ocr_chain and len(images) > 0:
+                if self.enable_ocr and len(images) > 0 and _get_ocr_chain():
                     for img_idx, img_info in enumerate(images):
                         xref = img_info[0]
                         try:

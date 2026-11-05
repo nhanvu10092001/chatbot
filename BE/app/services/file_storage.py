@@ -272,7 +272,11 @@ def extract_file_text_preview_sync(
             except Exception as pptx_err:
                 logger.debug(f"python-pptx sync preview fallback for {filename}: {pptx_err}")
 
-        if not extracted_text:
+        BINARY_CONTAINER_EXTENSIONS = {
+            ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"
+        }
+
+        if not extracted_text and ext not in BINARY_CONTAINER_EXTENSIONS:
             # Plaintext / Markdown / CSV / JSON / YAML / Code decode
             try:
                 extracted_text = file_bytes.decode("utf-8")
@@ -288,6 +292,9 @@ def extract_file_text_preview_sync(
             meta["content_preview"] = clean_text[:2500]
             meta["extracted_text"] = clean_text[:80000]
             meta["char_count"] = len(clean_text)
+        elif ext == ".pdf":
+            meta["is_scanned"] = True
+            meta["char_count"] = 0
     except Exception as e:
         logger.warning(f"Sync text preview extraction warning for {filename}: {e}")
 

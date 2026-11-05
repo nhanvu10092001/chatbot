@@ -402,8 +402,10 @@ class IndexWorker(BaseWorker):
             raise RuntimeError(res.get("error", "Unknown indexing error"))
 
         chunk_count = res.get("indexed_documents", 0)
-        extraction_meta = res.get("extraction_metadata", {})
+        extraction_meta = dict(res.get("extraction_metadata", {}) or {})
         chunking_meta = res.get("chunking_metadata", {})
+        if extraction_meta.get("ocr_used") and extraction_meta.get("extracted_text"):
+            extraction_meta.setdefault("ocr_text", extraction_meta["extracted_text"][:20000])
 
         logger.info(
             f"File {doc_id} ('{filename}', type='{file_type}') indexed. "

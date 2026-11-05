@@ -147,33 +147,48 @@ class IndexingService:
             llm = self._create_llm()
 
         vector_provider = self._get_vector_provider(context)
-        documents = [Document(page_content=content_string, metadata=metadata)]
+        documents = (
+            [Document(page_content=content_string, metadata=metadata)]
+            if content_string and content_string.strip()
+            else []
+        )
 
         with timer.stage("chunking"):
-            texts = self._chunk_documents(documents, embeddings, llm=llm, filename=filename)
+            texts = (
+                self._chunk_documents(documents, embeddings, llm=llm, filename=filename)
+                if documents
+                else []
+            )
+            texts = [t for t in texts if t.page_content and t.page_content.strip()]
             self._apply_doc_metadata(texts, filename, file_id=file_id)
 
-        with timer.stage("vectorstore_create"):
-            vectorstore = VectorStoreFactory.create_vectorstore_with_config(
-                provider=vector_provider,
-                embeddings=embeddings,
-                collection_name=collection_name,
-                config=self.config,
-            )
-
-        with timer.stage("vectorstore_insert"):
-            try:
-                uuids = VectorStoreFactory.add_documents_to_vectorstore(
-                    vectorstore=vectorstore, documents=texts
+        uuids = []
+        if texts:
+            with timer.stage("vectorstore_create"):
+                vectorstore = VectorStoreFactory.create_vectorstore_with_config(
+                    provider=vector_provider,
+                    embeddings=embeddings,
+                    collection_name=collection_name,
+                    config=self.config,
                 )
-                if not uuids:
-                    uuids = []
-            except Exception as e:
-                logger.error("Failed to add documents to vectorstore: %s", e)
-                raise
-            finally:
-                if hasattr(vectorstore, "close"):
-                    vectorstore.close()
+
+            with timer.stage("vectorstore_insert"):
+                try:
+                    added = VectorStoreFactory.add_documents_to_vectorstore(
+                        vectorstore=vectorstore, documents=texts
+                    )
+                    uuids = added if isinstance(added, list) else []
+                except Exception as e:
+                    logger.error("Failed to add documents to vectorstore: %s", e)
+                    raise
+                finally:
+                    if hasattr(vectorstore, "close"):
+                        vectorstore.close()
+        else:
+            logger.warning(
+                "indexing.empty_content collection=%s file_id=%s filename=%s — skipping vectorstore insert",
+                collection_name, file_id, filename,
+            )
 
         logger.info(
             "indexing.completed collection=%s file_id=%s chunks=%d total=%.1fms",
@@ -192,7 +207,9 @@ class IndexingService:
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
-                "content_preview": content_string[:600],
+                "char_count": cleaned_chars,
+                "content_preview": content_string[:2500],
+                "extracted_text": content_string[:80000],
                 **extraction_meta,
             },
         }
@@ -257,39 +274,55 @@ class IndexingService:
             llm = self._create_llm()
 
         vector_provider = self._get_vector_provider(context)
-        documents = [Document(page_content=content_string, metadata=metadata)]
+        documents = (
+            [Document(page_content=content_string, metadata=metadata)]
+            if content_string and content_string.strip()
+            else []
+        )
 
         vectorstore = None
+        uuids = []
         try:
             with timer.stage("chunking"):
-                texts = await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
+                texts = (
+                    await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
+                    if documents
+                    else []
+                )
+                texts = [t for t in texts if t.page_content and t.page_content.strip()]
                 self._apply_doc_metadata(texts, filename, file_id=file_id)
 
-            with timer.stage("vectorstore_create"):
-                vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
-                    provider=vector_provider,
-                    embeddings=embeddings,
-                    collection_name=collection_name,
-                    config=self.config,
-                )
+            if texts:
+                with timer.stage("vectorstore_create"):
+                    vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
+                        provider=vector_provider,
+                        embeddings=embeddings,
+                        collection_name=collection_name,
+                        config=self.config,
+                    )
 
-            async def add_batch(batch_docs):
-                return await VectorStoreFactory.add_documents_to_vectorstore_async(
-                    vectorstore=vectorstore, documents=batch_docs
-                )
+                async def add_batch(batch_docs):
+                    return await VectorStoreFactory.add_documents_to_vectorstore_async(
+                        vectorstore=vectorstore, documents=batch_docs
+                    )
 
-            batch_size = embeddings_config.get(
-                embeddings_config.get("provider", ""), {}
-            )
-            if isinstance(batch_size, dict):
-                batch_size = batch_size.get("indexing_batch_size", 100)
+                batch_size = embeddings_config.get(
+                    embeddings_config.get("provider", ""), {}
+                )
+                if isinstance(batch_size, dict):
+                    batch_size = batch_size.get("indexing_batch_size", 100)
+                else:
+                    batch_size = 100
+
+                with timer.stage("vectorstore_insert"):
+                    batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
+                    batch_uuids = await asyncio.gather(*[add_batch(b) for b in batches])
+                    uuids = [uid for batch in batch_uuids if isinstance(batch, list) for uid in batch]
             else:
-                batch_size = 100
-
-            with timer.stage("vectorstore_insert"):
-                batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
-                batch_uuids = await asyncio.gather(*[add_batch(b) for b in batches])
-                uuids = [uid for batch in batch_uuids if batch for uid in batch]
+                logger.warning(
+                    "indexing.async.empty_content collection=%s file_id=%s filename=%s — skipping vectorstore insert",
+                    collection_name, file_id, filename,
+                )
         finally:
             if vectorstore is not None and hasattr(vectorstore, "aclose"):
                 try:
@@ -316,7 +349,9 @@ class IndexingService:
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
-                "content_preview": content_string[:600],
+                "char_count": cleaned_chars,
+                "content_preview": content_string[:2500],
+                "extracted_text": content_string[:80000],
                 **extraction_meta,
             },
         }

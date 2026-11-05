@@ -42,8 +42,9 @@ class PaddleOCRProvider(BaseOCR):
         self.model = self.config.get("model", "PaddlePaddle/PaddleOCR-VL-1.5")
         self.lang = self.config.get("lang", "vi")
         self.prompt = self.config.get("prompt", DEFAULT_PROMPT)
-        self.timeout = float(self.config.get("timeout", 120.0))
+        self.timeout = float(self.config.get("timeout", 30.0))
         self._client = None
+        self._unreachable_until: float = 0.0
 
     def _get_client(self):
         """Lazy-init OpenAI-compatible client."""
@@ -51,11 +52,14 @@ class PaddleOCRProvider(BaseOCR):
             return self._client
 
         try:
+            import httpx
             from openai import OpenAI
 
             self._client = OpenAI(
                 base_url=self.base_url,
                 api_key=self.api_key or "EMPTY",
+                max_retries=0,
+                timeout=httpx.Timeout(self.timeout, connect=3.0),
             )
             return self._client
         except ImportError:
@@ -66,6 +70,8 @@ class PaddleOCRProvider(BaseOCR):
 
     def extract_image_bytes(self, image_bytes: bytes, mime_type: str = "image/png") -> str:
         """Extract text directly from in-memory image bytes using OpenAI-compatible Vision API."""
+        if time.monotonic() < self._unreachable_until:
+            return ""
         try:
             client = self._get_client()
             encoded = base64.b64encode(image_bytes).decode("utf-8")
@@ -88,7 +94,8 @@ class PaddleOCRProvider(BaseOCR):
             if response.choices and len(response.choices) > 0:
                 return response.choices[0].message.content or ""
         except Exception as e:
-            logger.warning(f"Paddle OCR error extracting from image bytes: {e}")
+            self._unreachable_until = time.monotonic() + 60.0
+            logger.debug(f"Paddle OCR unavailable on image bytes ({self.base_url}): {e}")
         return ""
 
     def _get_image_data_list(self, file_path: Path) -> List[str]:
@@ -151,6 +158,9 @@ class PaddleOCRProvider(BaseOCR):
 
     def extract_text(self, file_path: str | Path) -> Tuple[str, Dict[str, Any]]:
         """Extract text from images or scanned PDFs using OpenAI SDK client."""
+        if time.monotonic() < self._unreachable_until:
+            return "", {"ocr_error": "paddle_endpoint_temporarily_unreachable"}
+
         file_path = Path(file_path)
         t0 = time.perf_counter()
 
@@ -198,7 +208,8 @@ class PaddleOCRProvider(BaseOCR):
             logger.error(f"Dependency error: {e}")
             return "", {"ocr_error": str(e)}
         except Exception as e:
-            logger.error(f"Error communicating with Paddle OCR-VL via OpenAI client at {self.base_url}: {e}")
+            self._unreachable_until = time.monotonic() + 60.0
+            logger.debug(f"Error communicating with Paddle OCR-VL via OpenAI client at {self.base_url}: {e}")
             return "", {"ocr_error": str(e)}
 
         content = "\n\n".join(all_content)

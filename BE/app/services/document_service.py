@@ -193,7 +193,7 @@ def save_document_metadata(
 def update_document_status(
     doc_id: str,
     status: str,
-    chunk_count: int = 0,
+    chunk_count: Optional[int] = None,
     extras: Optional[Dict[str, Any]] = None,
     db: Optional[Session] = None,
 ) -> None:
@@ -204,8 +204,8 @@ def update_document_status(
             doc = db.query(StorageFile).filter(StorageFile.id == str(doc_id)).first()
             if doc:
                 doc.status = status
-                if chunk_count and chunk_count > 0:
-                    doc.chunk_count = chunk_count
+                if chunk_count is not None and (chunk_count > 0 or status == "indexed"):
+                    doc.chunk_count = int(chunk_count)
                 if extras and isinstance(extras, dict):
                     if "width" in extras and extras["width"] is not None:
                         doc.width = int(extras["width"])
@@ -218,6 +218,9 @@ def update_document_status(
                     if "ocr_text" in extras and extras["ocr_text"] is not None:
                         doc.ocr_text = str(extras["ocr_text"])
                     meta = dict(doc.extracted_metadata or {})
+                    if status == "indexed":
+                        meta.pop("last_error", None)
+                        meta.pop("is_scanned", None)
                     for k, v in extras.items():
                         if k not in ("width", "height", "thumbnail_key", "caption", "ocr_text"):
                             meta[k] = v

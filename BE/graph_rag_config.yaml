@@ -158,13 +158,13 @@ query_router:
 extraction:
   pdf:
     extractor: "full"          # "pymupdf" | "full" | "ocr"
-    enable_ocr: false
+    enable_ocr: true
     min_chars: 50
 
   ocr:
-    enabled: false
-    provider: "paddle" # "tesseract" | "paddle" | "docling" | "deepseek"
-    fallback_chain: ["paddle", "tesseract"]
+    enabled: true
+    provider: "tesseract" # "tesseract" | "paddle" | "docling" | "deepseek"
+    fallback_chain: ["tesseract", "paddle"]
 
     tesseract:
       lang: "vie+eng"

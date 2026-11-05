@@ -143,6 +143,9 @@ def _process_and_store_uploaded_file(
         extracted_text = text_meta.get("extracted_text") or ""
         if extracted_text:
             initial_chunks = max(1, (len(extracted_text) // 1000) + 1)
+        elif text_meta.get("is_scanned"):
+            initial_status = "processing"
+            initial_chunks = 0
 
     # 3. Save metadata to PostgreSQL (with fallback to memory store)
     doc_metadata = save_document_metadata(

@@ -30,9 +30,15 @@ class VectorStoreDocumentManager:
         Raises:
             VectorStoreDocumentError: If adding documents fails
         """
+        valid_docs = [
+            doc for doc in (documents or [])
+            if getattr(doc, "page_content", None) and str(doc.page_content).strip()
+        ]
+        if not valid_docs:
+            return []
         try:
-            vectorstore.add_documents(documents, **kwargs)
-            return vectorstore
+            res = vectorstore.add_documents(valid_docs, **kwargs)
+            return res if res is not None else vectorstore
         except Exception as e:
             raise VectorStoreDocumentError(
                 f"Failed to add documents to vector store: {str(e)}"
@@ -57,8 +63,14 @@ class VectorStoreDocumentManager:
         Raises:
             VectorStoreDocumentError: If adding documents fails
         """
+        valid_docs = [
+            doc for doc in (documents or [])
+            if getattr(doc, "page_content", None) and str(doc.page_content).strip()
+        ]
+        if not valid_docs:
+            return []
         try:
-            response = await vectorstore.aadd_documents(documents, **kwargs)
+            response = await vectorstore.aadd_documents(valid_docs, **kwargs)
             return response
         except Exception as e:
             raise VectorStoreDocumentError(
