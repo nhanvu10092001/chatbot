@@ -1009,7 +1009,9 @@ def get_agent_tools():
         args_schema=InspectImageInput,
     )
 
-    return [
+    from app.agent.daily_tools import get_daily_agent_tools
+
+    storage_tools = [
         list_docs_tool,
         search_docs_tool,
         read_chunks_tool,
@@ -1017,3 +1019,5 @@ def get_agent_tools():
         search_images_text_tool,
         inspect_image_tool,
     ]
+    daily_tools = get_daily_agent_tools()
+    return storage_tools + daily_tools

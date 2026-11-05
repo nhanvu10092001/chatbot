@@ -78,25 +78,40 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 
 ### Backend Architecture (`BE/`)
 - **UUIDv7 & Data Model (`BE/app/utils/uuid7.py`, `BE/app/models.py`)**:
-  - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `StorageFile` (`__tablename__ = "files"`).
-  - Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
+  - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
+  - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
+  - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts, preferences, ongoing projects, contacts, and notes (`id` UUIDv7, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
+  - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks, to-dos, and reminders (`id` UUIDv7, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
 - **Prompts Subsystem (`BE/app/prompts/`)**:
   - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` (`BE/app/prompts/loader.py`) with YAML frontmatter stripping and `mtime`-based hot reload:
-    - `coordinator_system.md`: Main Coordinator Agent instructions tailored for zero-prompt per-turn file scoping.
+    - `coordinator_system.md` (v3.0): Daily Personal AI Assistant & Multimodal RAG Coordinator instructions with 4-Mode Intent Routing (Mode A: Casual/Coding/Brainstorming without tool overhead; Mode B: Personal Memory, Daily Tasks & Morning Briefings; Mode C: Real-Time World, Web Search, URLs, YouTube & Calculation; Mode D: Workspace UUIDv7 File & Image RAG).
     - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt.
     - `subagents/document_analyst.md`: Deep document analysis subagent system prompt (referenced via `prompt_file` in `graph_rag_config.yaml`).
     - `vision_caption.md`: Vision LLM auto-captioning and keyword tagging prompt.
 - **Agent Subsystem (`BE/app/agent/`)**:
-  - `graph.py`: Main LangGraph agent state machine loading instructions from `BE/app/prompts/` and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.
+  - `graph.py`: Main LangGraph agent state machine (`check_prompt_injection` → `inject_daily_context` → `execute_agent`) loading instructions from `BE/app/prompts/`, injecting dynamic runtime context (`<daily_runtime_context>` with current local time, saved user memories, and pending tasks), and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.
   - `context_optimizer.py`: Zero-LLM context optimization engine (Message Sanitization & Normalization to prevent context poisoning from failed turns, Tool Message Pruning, Deterministic History Trimming, XML `<passage id="1" file_id="..." file="..." chunk="0" score="...">` formatting, and Lost-in-the-Middle reordering).
-  - `tools.py`: Exposes **6 UUIDv7-based tools** (each registering both sync `func` and async `coroutine` handlers) enforcing **Out-of-Band Per-Turn File Scoping** via `RunnableConfig["configurable"]["selected_file_ids"]` (active `selected_file_ids` are never injected into the prompt; tools enforce a hard whitelist/intersection per turn):
-    1. `list_indexed_documents(file_type_filter, status_filter)`: Lists only the files accessible in the current turn's scope with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
-    2. `search_documents(query, file_id, file_ids, top_k)`: 5-stage SOTA hybrid retrieval automatically scoped to the current turn's `selected_file_ids` (or intersecting explicit `file_id`/`file_ids` against the turn whitelist).
-    3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) enforcing current turn file access control.
-    4. `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim) scoped to allowed turn files.
-    5. `search_images_by_text(query, file_ids, top_k)`: Cross-modal text-to-image search using CLIP `ViT-L-14` text encoder + `documents` caption/OCR search scoped to allowed turn files.
-    6. `inspect_image(image_id_or_key, question)`: Loads raw image bytes from MinIO (verifying turn access for storage `file_id`s while allowing ephemeral `chat-temp/...` attachments) and invokes the multimodal Vision LLM.
-- **Routers (`BE/app/routers/document_router.py`)**:
+  - `tools.py` & `daily_tools.py`: Exposes **17 tools** (6 UUIDv7-based Multimodal RAG tools enforcing **Out-of-Band Per-Turn File Scoping** via `RunnableConfig["configurable"]["selected_file_ids"]` + 11 Daily Personal Agent tools):
+    - **Workspace UUIDv7 File & Image Tools (`tools.py`)**:
+      1. `list_indexed_documents(file_type_filter, status_filter)`: Lists only the files accessible in the current turn's scope with their `file_id` (UUIDv7), `filename`, `file_type`, `chunk_count`, dimensions, caption, and metadata.
+      2. `search_documents(query, file_id, file_ids, top_k)`: 5-stage SOTA hybrid retrieval automatically scoped to the current turn's `selected_file_ids` (or intersecting explicit `file_id`/`file_ids` against the turn whitelist).
+      3. `get_document_chunks(file_id, limit, offset)`: Sequential passage reader by `file_id` (UUIDv7) enforcing current turn file access control.
+      4. `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Visual image-to-image similarity search in PGVector `images` collection using CLIP `ViT-L-14` (768-dim) scoped to allowed turn files.
+      5. `search_images_by_text(query, file_ids, top_k)`: Cross-modal text-to-image search using CLIP `ViT-L-14` text encoder + `documents` caption/OCR search scoped to allowed turn files.
+      6. `inspect_image(image_id_or_key, question)`: Loads raw image bytes from MinIO (verifying turn access for storage `file_id`s while allowing ephemeral `chat-temp/...` attachments) and invokes the multimodal Vision LLM.
+    - **Daily Personal Agent Tools (`daily_tools.py`)**:
+      7. `get_current_time(timezone_str)`: Current ISO timestamp, date, time, day of week, and week number in any IANA timezone (default `Asia/Ho_Chi_Minh`).
+      8. `get_weather(city)`: Live weather conditions and 3-day forecast (`WeatherAPI.com` with automatic zero-key fallback to `Open-Meteo`).
+      9. `search_web(query, max_results)`: Live web search (`Tavily` with automatic zero-key fallback to `DuckDuckGo` / Wikipedia).
+      10. `read_webpage(url, max_chars)`: Clean Markdown/text extraction from any URL (`Jina Reader` with direct HTTP HTML parser fallback).
+      11. `get_youtube_transcript(video_url_or_id, languages)`: Extracts subtitles/transcript and metadata from YouTube URLs or video IDs.
+      12. `python_calculator(expression_or_code)`: AST-validated sandboxed Python math, statistics, and date calculator.
+      13. `save_memory(content, category, importance)`: Saves persistent long-term user memories to PostgreSQL (`user_memories`) with deduplication.
+      14. `search_memories(query, category, limit)`: Searches or lists saved user memories from PostgreSQL.
+      15. `delete_memory(memory_id)`: Deletes a saved user memory by UUIDv7 `memory_id`.
+      16. `manage_daily_tasks(action, title, description, task_id, status, priority, due_date)`: Personal task & reminder manager (`list`, `add`, `update`, `complete`, `delete`) backed by PostgreSQL (`daily_tasks`).
+      17. `generate_daily_briefing(city, timezone_str)`: Aggregates current time, live weather + 3-day forecast, pending tasks, and user memories into a single Morning/Daily Briefing.
+- **Routers (`BE/app/routers/document_router.py`, `BE/app/routers/memory_router.py`)**:
   - Exposes `/api/files` (and legacy `/api/documents` aliases):
     - `POST /api/files/upload` (50MB limit, 35+ extensions across documents, images, code, spreadsheets, presentations)
     - `GET /api/files?file_type=...&status=...`
@@ -104,6 +119,7 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
     - `GET /api/files/{file_id}/content` & `GET /api/files/{file_id}/thumbnail`
     - `POST /api/files/chat-image` & `GET /api/files/temp/{temp_key:path}` (ephemeral chat image uploads for visual search / Vision inspection)
     - `DELETE /api/files/{file_id}`
+  - Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`) for inspecting and managing persistent user memories and daily tasks.
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/files/*`, `/api/documents/*`, and WebSocket `/ws` traffic to FastAPI).

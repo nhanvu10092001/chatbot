@@ -42,28 +42,28 @@ interface ChatAreaProps {
 
 const STARTER_PROMPTS = [
   {
-    icon: <HardDrive className="w-4 h-4 text-indigo-500" />,
-    label: "Explore Storage",
-    detail: "List all indexed files, images, and code in my storage with their UUIDv7 IDs.",
-    prompt: "List all indexed files in my storage along with their UUIDv7 file IDs, types, and summaries."
-  },
-  {
-    icon: <ImagePlus className="w-4 h-4 text-pink-500" />,
-    label: "Find Images by Description",
-    detail: "Search stored images using CLIP semantic text-to-image search.",
-    prompt: "Search my image storage for diagrams, charts, or screenshots and describe what you find."
-  },
-  {
-    icon: <FileText className="w-4 h-4 text-amber-500" />,
-    label: "Summarize Selected Files",
-    detail: "Analyze and synthesize key takeaways from the files selected in the dropdown.",
-    prompt: "Please summarize the key points and extracted information from my selected storage files."
-  },
-  {
     icon: <Sparkles className="w-4 h-4 text-violet-500" />,
-    label: "Cross-File Analysis",
-    detail: "Compare information across documents, spreadsheets, code, and images.",
-    prompt: "Compare the contents across my uploaded files and highlight any connections or discrepancies."
+    label: "Morning Daily Briefing",
+    detail: "Get current time, live weather forecast, pending tasks, and saved personal memories.",
+    prompt: "Tạo cho tôi bản tin Daily Briefing hôm nay tại TP.HCM (thời gian, thời tiết 3 ngày tới, danh sách công việc đang chờ và các ghi nhớ cá nhân)."
+  },
+  {
+    icon: <Bookmark className="w-4 h-4 text-emerald-500" />,
+    label: "Memory & Task Assistant",
+    detail: "Save long-term preferences to PostgreSQL and manage your daily to-do list.",
+    prompt: "Nhớ giúp tôi là tôi thích lập trình Python/FastAPI và đang xây dựng dự án Daily AI Agent. Đồng thời liệt kê các công việc hiện tại của tôi."
+  },
+  {
+    icon: <Search className="w-4 h-4 text-sky-500" />,
+    label: "Live Web & URL Research",
+    detail: "Search the live web, read full articles by URL, or summarize YouTube videos.",
+    prompt: "Tìm kiếm trên web các xu hướng mới nhất về AI Agent và Model Context Protocol (MCP), sau đó tóm tắt ngắn gọn cho tôi."
+  },
+  {
+    icon: <HardDrive className="w-4 h-4 text-indigo-500" />,
+    label: "Explore UUIDv7 Storage",
+    detail: "List all indexed files, images, and code in storage or search with Multimodal RAG.",
+    prompt: "List all indexed files in my storage along with their UUIDv7 file IDs, types, and summaries."
   }
 ];
 
@@ -242,9 +242,9 @@ export default function ChatArea({
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800">RAG &amp; Multimodal Storage Assistant</h2>
+                  <h2 className="text-sm font-semibold text-slate-800">Daily Personal AI Agent &amp; Multimodal Storage</h2>
                 </div>
-                <p className="text-[10px] text-slate-400 font-medium">Select files from storage or start a conversation</p>
+                <p className="text-[10px] text-slate-400 font-medium">Chat about anything, manage tasks &amp; memories, search the web, or query UUIDv7 files</p>
               </>
             )}
           </div>
@@ -287,12 +287,12 @@ export default function ChatArea({
                 <Bot className="w-10 h-10 text-indigo-600" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-800 mt-2">
-                Unified File Storage &amp; Multimodal RAG
+                Daily Personal AI Agent &amp; Multimodal RAG
               </h1>
               <p className="text-slate-500 text-sm max-w-md leading-relaxed">
-                Upload documents, images, code, spreadsheets, or slides. Select specific files by{' '}
+                Chat naturally about any topic, save persistent memories, manage daily tasks, search the live web &amp; weather, or scope queries to{' '}
                 <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded font-mono text-indigo-600">UUIDv7</code>{' '}
-                in the dropdown below or attach an image to find visually similar images with CLIP ViT-L-14.
+                files and images.
               </p>
             </div>
 

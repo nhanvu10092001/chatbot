@@ -151,14 +151,13 @@ async function startServer() {
     }
   );
 
-  // 5. API: Community Detection Endpoints Proxy
-  app.use("/api/community", async (req, res) => {
+  // 5. API: Daily Agent Memories, Tasks & Community Detection Endpoints Proxy
+  app.use(["/api/memories", "/api/tasks", "/api/community"], async (req, res) => {
     try {
       const queryParams = new URLSearchParams(req.query as any).toString();
-      const targetPath = req.path || "";
       const targetUrl = queryParams
-        ? `${BACKEND_URL}/api/community${targetPath}?${queryParams}`
-        : `${BACKEND_URL}/api/community${targetPath}`;
+        ? `${BACKEND_URL}${req.originalUrl.split("?")[0]}?${queryParams}`
+        : `${BACKEND_URL}${req.originalUrl}`;
 
       const options: RequestInit = {
         method: req.method,
@@ -172,7 +171,7 @@ async function startServer() {
       const data = await response.json();
       res.status(response.status).json(data);
     } catch (e: any) {
-      console.error("Community proxy error:", e);
+      console.error("API proxy error:", e);
       res.status(500).json({ error: e.message });
     }
   });

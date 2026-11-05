@@ -15,6 +15,14 @@ logger = logging.getLogger("app.main")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan context manager for startup and shutdown events."""
+    logger.info("Ensuring database schema tables exist...")
+    try:
+        from app.database import Base, engine
+        import app.models  # noqa: F401
+        Base.metadata.create_all(bind=engine)
+    except Exception as e:
+        logger.warning(f"Database schema auto-initialization skipped or failed: {e}")
+
     logger.info("Initializing file storage bucket...")
     try:
         init_minio()

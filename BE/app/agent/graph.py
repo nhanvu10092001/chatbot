@@ -136,7 +136,8 @@ def _build_graph():
             sa_copy["prompt"] = load_prompt(prompt_file)
         subagents_list.append(sa_copy)
 
-    # Patch deepagents to ensure subagent delegation tool propagates RunnableConfig and Langfuse callbacks
+    # Patch deepagents to ensure subagent delegation tool propagates RunnableConfig and Langfuse callbacks,
+    # and replace the aggressive write_todos base_prompt with a clean subagent delegation note.
     import deepagents.sub_agent
     import deepagents.graph
 
@@ -147,23 +148,53 @@ def _build_graph():
 
     deepagents.sub_agent._create_task_tool = _traced_create_task_tool
     deepagents.graph._create_task_tool = _traced_create_task_tool
+    deepagents.graph.base_prompt = (
+        "\n\n## Subagent Delegation (`task`)\n"
+        "- Use the `task` tool only when delegating deep multi-document synthesis to a specialized subagent."
+    )
 
     logger.info(
-        f"Creating LangGraph Deep Agent with LLM model: {settings.llm_model} "
-        f"(builtin_tools=['write_todos'], subagents: {len(subagents_list)}, context_optimizer=enabled)"
+        f"Creating LangGraph Daily Agent with LLM model: {settings.llm_model} "
+        f"(tools={len(agent_tools)}, subagents={len(subagents_list)}, context_optimizer=enabled)"
     )
     deep_agent = async_create_deep_agent(
         model=services.llm,
         tools=agent_tools,
         instructions=system_prompt,
-        builtin_tools=["write_todos"],
+        builtin_tools=[],
         subagents=subagents_list if subagents_list else None,
         post_model_hook=prune_context_post_hook,
     )
 
+    def inject_daily_context(state: AgentState) -> dict[str, Any]:
+        """Inject dynamic runtime context (current time, saved user memories, pending tasks) after security check."""
+        from langchain_core.messages import HumanMessage
+        from app.routers.chat_router import _build_daily_runtime_context
+
+        messages = list(state.get("messages", []))
+        if not messages:
+            return {}
+
+        runtime_ctx = _build_daily_runtime_context()
+        # Attach runtime context to the latest HumanMessage so it is available to the agent
+        # without creating duplicate SystemMessages or interfering with check_prompt_injection.
+        for idx in range(len(messages) - 1, -1, -1):
+            msg = messages[idx]
+            if isinstance(msg, HumanMessage):
+                raw_text = str(msg.content or "")
+                if "<daily_runtime_context>" not in raw_text:
+                    enriched_msg = HumanMessage(
+                        content=f"{runtime_ctx}\n\n{raw_text}".strip(),
+                        id=msg.id,
+                    )
+                    return {"messages": [enriched_msg]}
+                break
+        return {}
+
     moderation_workflow = StateGraph(AgentState)
 
     moderation_workflow.add_node("check_prompt_injection", check_prompt_injection)
+    moderation_workflow.add_node("inject_daily_context", inject_daily_context)
     moderation_workflow.add_node("execute_agent", deep_agent)
     moderation_workflow.add_node("respond_unsafe", respond_unsafe)
 
@@ -172,9 +203,10 @@ def _build_graph():
     moderation_workflow.add_conditional_edges(
         "check_prompt_injection",
         route_after_check,
-        {"execute_agent": "execute_agent", "respond_unsafe": "respond_unsafe"},
+        {"execute_agent": "inject_daily_context", "respond_unsafe": "respond_unsafe"},
     )
 
+    moderation_workflow.add_edge("inject_daily_context", "execute_agent")
     moderation_workflow.add_edge("execute_agent", END)
     moderation_workflow.add_edge("respond_unsafe", END)
 

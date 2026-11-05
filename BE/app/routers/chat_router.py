@@ -163,6 +163,34 @@ def _build_attachment_context(
     )
 
 
+def _build_daily_runtime_context() -> str:
+    """Build a compact dynamic runtime context block (current time, saved user memories, pending tasks)."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    try:
+        now = dt.datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+        time_str = f"{now.strftime('%Y-%m-%d %H:%M:%S')} ({now.strftime('%A')}, Asia/Ho_Chi_Minh)"
+    except Exception:
+        now = dt.datetime.now(dt.timezone.utc)
+        time_str = f"{now.strftime('%Y-%m-%d %H:%M:%S')} (UTC)"
+
+    parts = [f"- Current Local Time: {time_str}"]
+
+    try:
+        from app.services.memory_service import get_core_memory_prompt_block, get_pending_tasks_summary
+        mem_block = get_core_memory_prompt_block(limit=10)
+        if mem_block and mem_block != "No saved user memories yet.":
+            parts.append(f"- Saved User Memories & Preferences:\n{mem_block}")
+        tasks_block = get_pending_tasks_summary(limit=8)
+        if tasks_block and tasks_block != "No pending tasks.":
+            parts.append(f"- Pending Daily Tasks:\n{tasks_block}")
+    except Exception as e:
+        logger.debug(f"Dynamic memory/task context skipped: {e}")
+
+    return "<daily_runtime_context>\n" + "\n".join(parts) + "\n</daily_runtime_context>"
+
+
 async def _stream_to_ws(
     websocket: WebSocket,
     messages: List[Message],
@@ -197,9 +225,15 @@ async def _stream_to_ws(
         has_scoped_context = bool(
             selected_file_ids or last_attachments or settings.strict_empty_file_scope
         )
+        _dynamic_daily_keywords = (
+            "nhớ", "memory", "memories", "task", "todo", "nhắc", "lịch",
+            "thời tiết", "weather", "mấy giờ", "hôm nay", "briefing",
+            "http://", "https://", "youtube", "youtu.be",
+        )
+        is_dynamic_daily_query = any(kw in last_user_msg.lower() for kw in _dynamic_daily_keywords)
 
-        # 1. Semantic Cache Lookup (only when not scoped to specific files/attachments)
-        if last_user_msg and not has_scoped_context:
+        # 1. Semantic Cache Lookup (only when not scoped to specific files/attachments and not a dynamic daily query)
+        if last_user_msg and not has_scoped_context and not is_dynamic_daily_query:
             try:
                 from app.services.cache_service import get_cache_service
                 cached_result = await get_cache_service().get(last_user_msg)
@@ -224,6 +258,8 @@ async def _stream_to_ws(
         if last_user_msg and not has_scoped_context:
             accumulated_direct = ""
             try:
+                from langchain_core.messages import SystemMessage
+                from app.prompts import load_prompt
                 from app.services.registry import get_services
                 from app.services.router_service import get_router_service
                 from app.agent.context_optimizer import sanitize_and_normalize_messages
@@ -234,6 +270,8 @@ async def _stream_to_ws(
                     direct_msgs = sanitize_and_normalize_messages(messages)
                     if not direct_msgs:
                         direct_msgs = [HumanMessage(content=last_user_msg)]
+                    sys_content = f"{load_prompt('coordinator_system.md')}\n\n{_build_daily_runtime_context()}"
+                    direct_msgs = [SystemMessage(content=sys_content)] + direct_msgs
 
                     direct_cfg = {"callbacks": callbacks} if callbacks else None
                     async for chunk in llm.astream(direct_msgs, config=direct_cfg):
@@ -441,7 +479,7 @@ async def _stream_to_ws(
         await websocket.send_json({"type": "done"})
         logger.info("Agent response stream completed successfully.")
 
-        if last_user_msg and accumulated_agent_text and not has_scoped_context:
+        if last_user_msg and accumulated_agent_text and not has_scoped_context and not is_dynamic_daily_query:
             try:
                 from app.services.cache_service import get_cache_service
                 await get_cache_service().set(

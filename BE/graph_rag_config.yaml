@@ -213,6 +213,18 @@ agent:
   strict_empty_file_scope: false
 
 # -----------------------------------------------------------------------------
+# Daily Personal Agent Configuration (Memory, Tasks, Web & Utility Tools)
+# -----------------------------------------------------------------------------
+daily_agent:
+  default_timezone: "Asia/Ho_Chi_Minh"
+  default_city: "Ho Chi Minh City"
+  enable_memory_injection: true
+  enable_tasks_injection: true
+  max_injected_memories: 10
+  max_injected_tasks: 8
+  mcp_servers: []
+
+# -----------------------------------------------------------------------------
 # Observability & Tracing (Langfuse)
 # -----------------------------------------------------------------------------
 langfuse:

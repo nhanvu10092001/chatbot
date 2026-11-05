@@ -42,19 +42,11 @@ class QueryRouterService:
         if not clean:
             return RouteResult(route="direct", reason="empty_query")
 
-        # Fast Regex Pattern Check
+        # Fast Regex Pattern Check (Strictly for pure greetings/pleasantries)
         for pattern in _COMPILED_PATTERNS:
             if pattern.match(clean):
                 logger.info(f"Router: Fast-routed '{clean}' to direct conversation.")
                 return RouteResult(route="direct", reason="conversational_intent")
-
-        # Very short queries without document keywords
-        doc_keywords = ["file", "tài liệu", "báo cáo", "hợp đồng", "doc", "pdf", "trang", "tìm", "search", "nội dung"]
-        has_doc_kw = any(kw in clean.lower() for kw in doc_keywords)
-
-        if len(clean) < 15 and not has_doc_kw and not clean.endswith("?"):
-            logger.info(f"Router: Routed short query '{clean}' to direct conversation.")
-            return RouteResult(route="direct", reason="short_non_factual")
 
         return RouteResult(route="rag", reason="informational_or_rag_task")
 

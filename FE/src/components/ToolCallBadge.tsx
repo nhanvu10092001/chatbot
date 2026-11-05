@@ -16,6 +16,20 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
     if (name === 'search_documents') return 'Hybrid Search & Rerank';
     if (name === 'list_indexed_documents') return 'Listing Indexed Documents';
     if (name === 'get_document_chunks') return 'Reading Document Chunks';
+    if (name === 'search_similar_images') return 'CLIP Image-to-Image Search';
+    if (name === 'search_images_by_text') return 'CLIP Text-to-Image Search';
+    if (name === 'inspect_image') return 'Vision LLM Image Inspection';
+    if (name === 'search_web') return 'Searching the Web';
+    if (name === 'read_webpage') return 'Reading Webpage Content';
+    if (name === 'get_weather') return 'Checking Live Weather';
+    if (name === 'get_current_time') return 'Checking Date & Time';
+    if (name === 'get_youtube_transcript') return 'Fetching YouTube Transcript';
+    if (name === 'python_calculator') return 'Running Python Calculator';
+    if (name === 'save_memory') return 'Saving Personal Memory';
+    if (name === 'search_memories') return 'Recalling Personal Memories';
+    if (name === 'delete_memory') return 'Deleting Personal Memory';
+    if (name === 'manage_daily_tasks') return 'Managing Daily Tasks';
+    if (name === 'generate_daily_briefing') return 'Compiling Daily Briefing';
     return name;
   };
 
@@ -26,6 +40,15 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
         if (toolCall.input.query) {
           const filter = toolCall.input.filename_filter ? ` [${toolCall.input.filename_filter}]` : '';
           return `${toolCall.input.query}${filter}`;
+        }
+        if (toolCall.input.url) return String(toolCall.input.url);
+        if (toolCall.input.video_url_or_id) return String(toolCall.input.video_url_or_id);
+        if (toolCall.input.city) return String(toolCall.input.city);
+        if (toolCall.input.expression_or_code) return String(toolCall.input.expression_or_code);
+        if (toolCall.input.content) return String(toolCall.input.content);
+        if (toolCall.input.action) {
+          const t = toolCall.input.title ? `: ${toolCall.input.title}` : '';
+          return `${toolCall.input.action}${t}`;
         }
         if (toolCall.input.filename) {
           return `${toolCall.input.filename} (offset=${toolCall.input.offset ?? 0})`;
