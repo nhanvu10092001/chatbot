@@ -36,6 +36,7 @@ def test_agent_tools_registration():
         "read_webpage",
         "get_youtube_transcript",
         "python_calculator",
+        "execute_python",
         "save_memory",
         "search_memories",
         "delete_memory",
@@ -45,7 +46,7 @@ def test_agent_tools_registration():
 
     assert expected_storage_tools.issubset(set(tool_names))
     assert expected_daily_tools.issubset(set(tool_names))
-    assert len(tools) == 17
+    assert len(tools) == 18
 
 
 def test_coordinator_system_prompt_v3_loaded():

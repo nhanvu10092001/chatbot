@@ -25,6 +25,13 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
     if (name === 'get_current_time') return 'Checked current date & time';
     if (name === 'get_youtube_transcript') return 'Fetched YouTube transcript';
     if (name === 'python_calculator') return 'Ran Python calculation';
+    if (name === 'execute_python') return 'Executed Python in sandbox';
+    if (name === 'write_todos') return 'Updated task plan (todos)';
+    if (name === 'ls') return 'Listed sandbox files';
+    if (name === 'read_file') return 'Read sandbox file';
+    if (name === 'write_file') return 'Wrote sandbox file';
+    if (name === 'edit_file') return 'Edited sandbox file';
+    if (name === 'task') return 'Delegated to subagent';
     if (name === 'save_memory') return 'Saved to memory';
     if (name === 'search_memories') return 'Searched personal memories';
     if (name === 'delete_memory') return 'Deleted memory';
@@ -45,6 +52,14 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
         if (toolCall.input.video_url_or_id) return String(toolCall.input.video_url_or_id);
         if (toolCall.input.city) return String(toolCall.input.city);
         if (toolCall.input.expression_or_code) return String(toolCall.input.expression_or_code);
+        if (toolCall.input.file_path) return String(toolCall.input.file_path);
+        if (toolCall.input.code) return String(toolCall.input.code).split('\n')[0];
+        if (Array.isArray(toolCall.input.todos)) {
+          return `${toolCall.input.todos.length} task(s)`;
+        }
+        if (toolCall.input.subagent_type) {
+          return `${toolCall.input.subagent_type}: ${toolCall.input.description || ''}`;
+        }
         if (toolCall.input.content) return String(toolCall.input.content);
         if (toolCall.input.action) {
           const t = toolCall.input.title ? `: ${toolCall.input.title}` : '';

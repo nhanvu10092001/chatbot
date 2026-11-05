@@ -183,9 +183,16 @@ def _build_graph(
         subagents_list.append(sa_copy)
 
     # Patch deepagents to ensure subagent delegation tool propagates RunnableConfig and Langfuse callbacks,
-    # and replace the aggressive write_todos base_prompt with a clean subagent delegation note.
+    # and bind built-in filesystem tools (ls, read_file, write_file, edit_file) to the isolated sandbox environment.
+    import deepagents.tools
     import deepagents.sub_agent
     import deepagents.graph
+    from app.agent.tools.sandbox_tools import (
+        sandbox_edit_file,
+        sandbox_ls,
+        sandbox_read_file,
+        sandbox_write_file,
+    )
 
     def _traced_create_task_tool(tools, instructions, subagents, model, state_schema):
         agents = deepagents.sub_agent._get_agents(tools, instructions, subagents, model, state_schema)
@@ -194,20 +201,27 @@ def _build_graph(
 
     deepagents.sub_agent._create_task_tool = _traced_create_task_tool
     deepagents.graph._create_task_tool = _traced_create_task_tool
-    deepagents.graph.base_prompt = (
-        "\n\n## Subagent Delegation (`task`)\n"
-        "- Use the `task` tool only when delegating deep multi-document synthesis to a specialized subagent."
-    )
 
+    deepagents.tools.ls = sandbox_ls
+    deepagents.tools.read_file = sandbox_read_file
+    deepagents.tools.write_file = sandbox_write_file
+    deepagents.tools.edit_file = sandbox_edit_file
+
+    deepagents.graph.ls = sandbox_ls
+    deepagents.graph.read_file = sandbox_read_file
+    deepagents.graph.write_file = sandbox_write_file
+    deepagents.graph.edit_file = sandbox_edit_file
+
+    builtin_tool_names = ["write_todos", "write_file", "read_file", "ls", "edit_file"]
     logger.info(
         f"Creating LangGraph Daily Agent with LLM model: {model_id or settings.llm_model} "
-        f"(tools={len(agent_tools)}, subagents={len(subagents_list)}, context_optimizer=enabled)"
+        f"(tools={len(agent_tools)}, builtin_tools={builtin_tool_names}, subagents={len(subagents_list)}, context_optimizer=enabled)"
     )
     deep_agent = async_create_deep_agent(
         model=active_llm,
         tools=agent_tools,
         instructions=system_prompt,
-        builtin_tools=[],
+        builtin_tools=builtin_tool_names,
         subagents=subagents_list if subagents_list else None,
         post_model_hook=prune_context_post_hook,
     )

@@ -95,7 +95,7 @@ def test_capabilities_skills_and_projects_crud(client: TestClient) -> None:
     cap_res = client.get("/api/capabilities", headers=headers)
     assert cap_res.status_code == 200
     cap = cap_res.json()
-    assert len(cap["tools"]) == 17
+    assert len(cap["tools"]) == 18
     assert len(cap["skills"]) >= 6
     assert len(cap["styles"]) == 4
 
@@ -157,7 +157,7 @@ def test_builtin_skills_and_dynamic_tool_filtering() -> None:
     assert "Deep Research" in skill_obj["name"]
 
     all_tools = get_agent_tools(None)
-    assert len(all_tools) == len(TOOLS_CATALOG) == 17
+    assert len(all_tools) == len(TOOLS_CATALOG) == 18
 
     subset = get_agent_tools(["search_web", "get_current_time"])
     assert len(subset) == 2

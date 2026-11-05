@@ -8,7 +8,7 @@ from app.agent.tools import get_agent_tools, inspect_image_async
 
 def test_all_agent_tools_define_both_sync_func_and_async_coroutine():
     tools = get_agent_tools()
-    assert len(tools) == 17
+    assert len(tools) == 18
     for t in tools:
         assert t.func is not None, f"Tool {t.name} is missing sync func"
         assert t.coroutine is not None, f"Tool {t.name} is missing async coroutine"

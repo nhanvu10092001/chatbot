@@ -13,6 +13,7 @@ from tools.calculator_tool import (
     python_calculator,
     python_calculator_async,
 )
+from app.agent.tools.sandbox_tools import get_execute_python_tool
 from tools.web_tools import (
     GetCurrentTimeInput,
     GetWeatherInput,
@@ -345,6 +346,7 @@ def get_daily_agent_tools() -> List[StructuredTool]:
             ),
             args_schema=PythonCalculatorInput,
         ),
+        get_execute_python_tool(),
         StructuredTool.from_function(
             func=save_memory_tool_fn,
             coroutine=save_memory_tool_async,

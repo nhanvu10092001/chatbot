@@ -143,7 +143,12 @@ def get_agent_tools(
         logger.debug(
             f"Wrapping {len(local_tools)} agent tools as async MCP Server proxies ({settings.mcp_server_url})"
         )
-        return [wrap_tool_as_mcp_proxy(t) for t in local_tools]
+        # Keep `execute_python` bound to the local sandbox workspace so it shares the same
+        # directory as the sandboxed built-in tools (`ls`, `read_file`, `write_file`, `edit_file`).
+        return [
+            t if t.name == "execute_python" else wrap_tool_as_mcp_proxy(t)
+            for t in local_tools
+        ]
 
     return local_tools
 
@@ -271,6 +276,14 @@ TOOLS_CATALOG = [
         "category": "utilities",
         "category_label": "Analysis & Utilities",
         "description": "Execute AST-validated Python math, statistics, and date logic.",
+        "default_enabled": True,
+    },
+    {
+        "name": "execute_python",
+        "label": "Python Code Execution Sandbox",
+        "category": "utilities",
+        "category_label": "Analysis & Utilities",
+        "description": "Run Python scripts and code inside the isolated sandbox workspace.",
         "default_enabled": True,
     },
     {
