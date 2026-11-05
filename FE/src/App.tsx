@@ -47,7 +47,26 @@ export default function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('claude_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isStreaming, setIsStreaming] = useState(false);
+
+  const handleToggleSidebarCollapse = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('claude_sidebar_collapsed', String(next));
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
 
   const [documents, setDocuments] = useState<StorageFileItem[]>([]);
   const [isUploading, setIsUploading] = useState(false);
@@ -760,6 +779,27 @@ export default function App() {
     saveSessionsToLocal(updatedSessions);
   };
 
+  const handleEditMessage = (messageId: string, newContent: string) => {
+    if (isStreaming || !newContent.trim()) return;
+    const currentSession = sessions.find((s) => s.id === activeSessionId);
+    if (!currentSession) return;
+
+    const msgIndex = currentSession.messages.findIndex((m) => m.id === messageId);
+    if (msgIndex === -1) return;
+
+    const targetMsg = currentSession.messages[msgIndex];
+    const truncatedMessages = currentSession.messages.slice(0, msgIndex);
+
+    const updatedSessions = sessions.map((s) =>
+      s.id === currentSession.id ? { ...s, messages: truncatedMessages } : s
+    );
+    saveSessionsToLocal(updatedSessions);
+
+    setTimeout(() => {
+      handleSendMessage(newContent.trim(), targetMsg.attachments, targetMsg.selectedFileIds);
+    }, 50);
+  };
+
   const handleStopGeneration = () => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'cancel' }));
@@ -787,7 +827,7 @@ export default function App() {
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
 
   return (
-    <main className="flex w-screen h-screen overflow-hidden bg-white font-sans antialiased text-slate-900" id="main-layout">
+    <main className="flex w-screen h-screen overflow-hidden bg-[#F5F4ED] font-sans antialiased text-[#1a1a18]" id="main-layout">
       <Sidebar
         sessions={sessions}
         activeSessionId={activeSessionId}
@@ -798,6 +838,8 @@ export default function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         isMobileOpen={isMobileSidebarOpen}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapse}
         documents={documents}
         isUploading={isUploading}
         onUploadFile={handleUploadFile}
@@ -814,8 +856,12 @@ export default function App() {
         onSendMessage={handleSendMessage}
         onRetryMessage={handleRetryMessage}
         onDeleteMessage={handleDeleteMessage}
+        onEditMessage={handleEditMessage}
         isStreaming={isStreaming}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
+        isSidebarCollapsed={isSidebarCollapsed}
+        onToggleSidebarCollapse={handleToggleSidebarCollapse}
+        onNewSession={handleNewSession}
         onStopGeneration={handleStopGeneration}
         files={documents}
         selectedFileIds={selectedFileIds}

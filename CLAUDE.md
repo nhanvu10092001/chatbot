@@ -123,11 +123,14 @@ The system uses an **event-driven microservice architecture** for heavy backgrou
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/files/*`, `/api/documents/*`, and WebSocket `/ws` traffic to FastAPI).
+- **Design System (Claude Web `claude.ai` Replica)**:
+  - Warm Parchment canvas (`#F5F4ED`), Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
 - **Core Components**:
-  - `FileStorageModal.tsx`: Unified File Storage Manager modal with category tabs (`All`, `Documents`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel (image preview, AI Vision caption, OCR text, code/sheet/slide metadata, content preview).
-  - `ChatArea.tsx`: Includes a **Dropdown File Selector** in the chat input bar to scope chat queries by UUIDv7 (`selected_file_ids`), removable file pills, direct chat image attachment/paste (`POST /api/files/chat-image`) with quick Vision/CLIP search chips, inline image rendering, and **Chat Resilience & Error Recovery** (inline error cards with Retry and Delete actions, WebSocket disconnect auto-recovery, and sanitized prompt context).
-  - `Sidebar.tsx`: Quick file storage list with UUIDv7 badges, checkboxes to toggle chat file scope, multi-file upload, and button to launch `FileStorageModal`.
-  - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders inline storage images (`/api/files/{file_id}/content`) with click-to-open preview and displays `file_id` (UUIDv7) in citation badges and source inspector modals.
+  - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel (image preview, AI Vision caption, OCR text, code/sheet/slide metadata, content preview).
+  - `ChatArea.tsx`: Two-mode Claude Web layout (**Centered Empty State** with Terracotta `Sparkle` greeting, centered Composer, and horizontal capability pills; **Active Thread State** with unboxed serif assistant prose, warm-sand user bubbles, inline message editing, hover action bars, sticky bottom Composer, UUIDv7 file scope picker, and CLIP/Vision image attachments).
+  - `Sidebar.tsx`: Collapsible Claude Web navigation rail (`w-64` expanded ↔ `w-13` icon rail on desktop), Terracotta `+ New chat` action, `Files & Knowledge` quick access, clean `Recents` thread list, and `Settings & Model` footer.
+  - `ThinkingPanel.tsx`, `ToolCallGroup.tsx` & `ToolCallBadge.tsx`: Minimalist inline collapsible accordions with warm left-border indents (`border-l-2 border-[#DCD4C2]`) for reasoning and tool executions.
+  - `MarkdownRenderer.tsx` & `CitationInspectorModal.tsx`: Renders editorial serif prose, dark warm code blocks (`#191918`), inline storage images (`/api/files/{file_id}/content`), and interactive citation pills with source inspector modal.
 
 ---
 

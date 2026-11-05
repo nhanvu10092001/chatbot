@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Database, ChevronDown, ChevronRight, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Check, AlertCircle } from 'lucide-react';
 import { ToolCallState } from '../types';
 
 interface ToolCallBadgeProps {
@@ -12,24 +12,24 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
   if (!toolCall) return null;
 
   const formatToolName = (name?: string) => {
-    if (!name) return 'Launching tool...';
-    if (name === 'search_documents') return 'Hybrid Search & Rerank';
-    if (name === 'list_indexed_documents') return 'Listing Indexed Documents';
-    if (name === 'get_document_chunks') return 'Reading Document Chunks';
-    if (name === 'search_similar_images') return 'CLIP Image-to-Image Search';
-    if (name === 'search_images_by_text') return 'CLIP Text-to-Image Search';
-    if (name === 'inspect_image') return 'Vision LLM Image Inspection';
-    if (name === 'search_web') return 'Searching the Web';
-    if (name === 'read_webpage') return 'Reading Webpage Content';
-    if (name === 'get_weather') return 'Checking Live Weather';
-    if (name === 'get_current_time') return 'Checking Date & Time';
-    if (name === 'get_youtube_transcript') return 'Fetching YouTube Transcript';
-    if (name === 'python_calculator') return 'Running Python Calculator';
-    if (name === 'save_memory') return 'Saving Personal Memory';
-    if (name === 'search_memories') return 'Recalling Personal Memories';
-    if (name === 'delete_memory') return 'Deleting Personal Memory';
-    if (name === 'manage_daily_tasks') return 'Managing Daily Tasks';
-    if (name === 'generate_daily_briefing') return 'Compiling Daily Briefing';
+    if (!name) return 'Running tool…';
+    if (name === 'search_documents') return 'Searched documents';
+    if (name === 'list_indexed_documents') return 'Listed indexed files';
+    if (name === 'get_document_chunks') return 'Read document passages';
+    if (name === 'search_similar_images') return 'Searched visually similar images';
+    if (name === 'search_images_by_text') return 'Searched images by text';
+    if (name === 'inspect_image') return 'Inspected image with Vision';
+    if (name === 'search_web') return 'Searched the web';
+    if (name === 'read_webpage') return 'Read webpage content';
+    if (name === 'get_weather') return 'Checked live weather';
+    if (name === 'get_current_time') return 'Checked current date & time';
+    if (name === 'get_youtube_transcript') return 'Fetched YouTube transcript';
+    if (name === 'python_calculator') return 'Ran Python calculation';
+    if (name === 'save_memory') return 'Saved to memory';
+    if (name === 'search_memories') return 'Searched personal memories';
+    if (name === 'delete_memory') return 'Deleted memory';
+    if (name === 'manage_daily_tasks') return 'Updated daily tasks';
+    if (name === 'generate_daily_briefing') return 'Compiled daily briefing';
     return name;
   };
 
@@ -77,69 +77,55 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
 
   const queryPreview = getQueryPreview();
 
-  const statusConfig = {
-    completed: { label: 'Completed', color: 'text-emerald-600 bg-emerald-50 border-emerald-100' },
-    error: { label: 'Failed', color: 'text-rose-600 bg-rose-50 border-rose-100' },
-    calling: { label: 'Calling', color: 'text-indigo-600 bg-indigo-50 border-indigo-100' },
-    executing: { label: 'Executing', color: 'text-amber-600 bg-amber-50 border-amber-100' },
-  };
-
-  const status = statusConfig[toolCall.status] || statusConfig.calling;
-
   return (
-    <div className="my-2 border border-slate-200 rounded-xl bg-white overflow-hidden text-xs transition-all duration-200 shadow-sm max-w-full">
+    <div className="rounded-lg border border-[#E5E0D6] bg-white/75 overflow-hidden text-xs max-w-full font-sans">
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between px-3 py-2.5 text-left text-slate-700 hover:bg-slate-50 transition-colors focus:outline-none cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[#3d3a35] hover:bg-[#FAF9F5] transition-colors focus:outline-none cursor-pointer"
       >
         <div className="flex items-center gap-2 min-w-0 pr-2">
           {toolCall.status === 'completed' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+            <Check className="w-3.5 h-3.5 text-[#8a8780] shrink-0" />
           ) : toolCall.status === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+            <AlertCircle className="w-3.5 h-3.5 text-[#b53333] shrink-0" />
           ) : (
-            <Loader2 className="w-4 h-4 text-indigo-600 animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 text-[#c96442] animate-spin shrink-0" />
           )}
 
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Database className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-            <span className="font-semibold text-slate-800 truncate">
-              {formatToolName(toolCall.name)}
-            </span>
-          </div>
+          <span className="font-medium text-[#141413] truncate">
+            {formatToolName(toolCall.name)}
+          </span>
 
           {queryPreview && (
-            <span className="text-slate-400 font-mono truncate text-[10px] max-w-[180px] sm:max-w-[300px]">
-              &quot;{queryPreview}&quot;
+            <span className="text-[#8a8780] font-mono truncate text-[11px] max-w-[180px] sm:max-w-[320px]">
+              {queryPreview}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider font-mono border ${status.color}`}>
-            {status.label.toUpperCase()}
-          </span>
-          {isOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
+        <div className="flex items-center gap-1.5 shrink-0 text-[#8a8780]">
+          {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
         </div>
       </button>
 
       {isOpen && (
-        <div className="px-3 py-2.5 border-t border-slate-100 bg-slate-50/50 font-mono text-[11px] text-slate-600 space-y-1.5">
-          <div className="flex justify-between items-center text-slate-400 text-[10px] uppercase font-sans font-bold tracking-wider">
-            <span>Input Parameters</span>
-            <span className="font-mono normal-case">{toolCall.id || toolCall.name || 'N/A'}</span>
+        <div className="px-3 py-2 border-t border-[#E5E0D6] bg-[#FAF9F5] font-mono text-[11px] text-[#3d3a35] space-y-1.5">
+          <div className="flex justify-between items-center text-[#8a8780] text-[10px] font-sans font-medium">
+            <span>Request</span>
+            <span className="font-mono">{toolCall.name || 'tool'}</span>
           </div>
-          <pre className="p-2.5 bg-slate-900 text-slate-200 rounded-lg overflow-x-auto whitespace-pre-wrap break-all leading-relaxed text-[10px]">
+          <pre className="p-2.5 bg-[#1e1e1c] text-[#ecebe4] rounded-lg overflow-x-auto whitespace-pre-wrap break-all leading-relaxed text-[10.5px]">
             {toolCall.input
               ? JSON.stringify(toolCall.input, null, 2)
               : toolCall.args || '(Streaming arguments...)'}
           </pre>
           {toolCall.output && (
             <>
-              <div className="flex justify-between items-center text-slate-400 text-[10px] uppercase font-sans font-bold tracking-wider mt-2">
-                <span>Output</span>
+              <div className="flex justify-between items-center text-[#8a8780] text-[10px] font-sans font-medium mt-1.5">
+                <span>Response</span>
               </div>
-              <pre className="p-2.5 bg-slate-900 text-emerald-300 rounded-lg overflow-x-auto whitespace-pre-wrap break-all leading-relaxed text-[10px] max-h-64 overflow-y-auto">
+              <pre className="p-2.5 bg-[#1e1e1c] text-[#d5cfc0] rounded-lg overflow-x-auto whitespace-pre-wrap break-all leading-relaxed text-[10.5px] max-h-56 overflow-y-auto">
                 {toolCall.output}
               </pre>
             </>

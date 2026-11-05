@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Brain, ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import MarkdownRenderer from './MarkdownRenderer';
 
 interface ThinkingPanelProps {
@@ -12,24 +12,22 @@ export default function ThinkingPanel({ thinking }: ThinkingPanelProps) {
   if (!thinking) return null;
 
   return (
-    <div className="mb-3 border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50">
+    <div className="mb-2.5 font-sans">
       <button
+        type="button"
         onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full flex items-center justify-between p-3 text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+        className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-[#5b5950] hover:text-[#141413] transition-colors cursor-pointer"
       >
-        <div className="flex items-center gap-2">
-          <Brain className="w-4 h-4 text-slate-500" />
-          <span>Thinking Process</span>
-        </div>
+        <span>Thought process</span>
         {isExpanded ? (
-          <ChevronDown className="w-4 h-4 text-slate-400" />
+          <ChevronDown className="w-3.5 h-3.5 text-[#8a8780]" />
         ) : (
-          <ChevronRight className="w-4 h-4 text-slate-400" />
+          <ChevronRight className="w-3.5 h-3.5 text-[#8a8780]" />
         )}
       </button>
 
       {isExpanded && (
-        <div className="p-4 border-t border-slate-200 bg-white text-sm text-slate-600">
+        <div className="mt-1 pl-3.5 border-l-2 border-[#DCD4C2] text-[13.5px] text-[#5b5950] leading-relaxed">
           <MarkdownRenderer content={thinking} />
         </div>
       )}

@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { X, Sliders, ShieldAlert, HelpCircle } from 'lucide-react';
+import { X, Sliders, HelpCircle } from 'lucide-react';
 import { ModelConfig } from '../types';
 
 interface SettingsModalProps {
@@ -47,20 +47,23 @@ export default function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-sm transition-opacity duration-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141413]/35 backdrop-blur-[2px] transition-opacity duration-200 font-sans">
       <div
-        className="relative w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-200 text-slate-800"
+        className="relative w-full max-w-xl bg-[#FAF9F5] border border-[#DCD4C2] rounded-2xl shadow-[0_16px_48px_rgba(20,20,19,0.16)] overflow-hidden flex flex-col max-h-[90vh] text-[#141413]"
         id="settings-modal"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 bg-slate-50 border-b border-slate-200">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-5 h-5 text-indigo-600" />
-            <h2 className="text-lg font-semibold text-slate-900">System Settings</h2>
+        <div className="flex items-center justify-between px-6 py-4 bg-[#F5F4ED] border-b border-[#E5E0D6]">
+          <div className="flex items-center gap-2.5">
+            <Sliders className="w-4 h-4 text-[#c96442]" />
+            <h2 className="font-serif text-lg font-medium text-[#141413]">
+              Settings &amp; Model Preferences
+            </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg transition"
+            className="text-[#5b5950] hover:text-[#141413] hover:bg-[#EAE4D3] p-1.5 rounded-lg transition cursor-pointer"
             id="close-settings-btn"
           >
             <X className="w-5 h-5" />
@@ -68,44 +71,40 @@ export default function SettingsModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-white">
+        <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-[#FAF9F5]">
           {/* Section 1: System Instruction */}
-          <div className="space-y-3 pb-6 border-b border-slate-200">
-            <div className="flex items-center justify-between text-slate-800 font-semibold">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-indigo-600" />
-                <h3>System Instruction</h3>
-              </div>
-              <span title="Defines the role, response style, and answer format for the AI model.">
-                <HelpCircle className="w-4 h-4 text-slate-400 hover:text-slate-600 transition cursor-help" />
+          <div className="space-y-2.5 pb-6 border-b border-[#E5E0D6]">
+            <div className="flex items-center justify-between text-[#141413] font-medium text-sm">
+              <h3>Custom System Instructions</h3>
+              <span title="Defines the role, response style, and answer format for Claude.">
+                <HelpCircle className="w-4 h-4 text-[#8a8780] hover:text-[#141413] transition cursor-help" />
               </span>
             </div>
 
-            <p className="text-xs text-slate-500">
-              Configure instructions to define the AI assistant's persona and response behavior before starting a conversation.
+            <p className="text-xs text-[#5b5950]">
+              What would you like Claude to know about you or how it should format its responses?
             </p>
 
             <textarea
-              placeholder="Example: You are a professional software engineering assistant who writes clean code, provides concise explanations..."
+              placeholder="Example: Write concise, well-structured answers with clear examples..."
               value={systemInstruction}
               onChange={(e) => setSystemInstruction(e.target.value)}
-              className="w-full h-24 bg-slate-50 border border-slate-200 focus:border-indigo-500 rounded-xl px-4 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none transition resize-none leading-relaxed"
+              className="w-full h-28 bg-white border border-[#E5E0D6] focus:border-[#c96442] rounded-xl px-3.5 py-2.5 text-sm text-[#141413] placeholder:text-[#8a8780] focus:outline-none transition resize-none leading-relaxed"
               id="system-instruction-textarea"
             />
           </div>
 
           {/* Section 2: Hyperparameters */}
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-slate-800 font-semibold">
-              <Sliders className="w-4 h-4 text-indigo-600" />
-              <h3>Hyperparameters</h3>
-            </div>
+            <h3 className="text-sm font-medium text-[#141413]">Sampling Parameters</h3>
 
             {/* Temperature */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-750 font-medium">Temperature: {temperature.toFixed(1)}</span>
-                <span className="text-slate-400">Low = Precise | High = Creative</span>
+                <span className="text-[#3d3a35] font-medium">
+                  Temperature: {temperature.toFixed(1)}
+                </span>
+                <span className="text-[#8a8780]">Precise (0.0) — Creative (2.0)</span>
               </div>
               <input
                 type="range"
@@ -114,7 +113,7 @@ export default function SettingsModal({
                 step="0.1"
                 value={temperature}
                 onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                className="w-full h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600 border border-slate-200/50"
+                className="w-full cursor-pointer"
                 id="temperature-slider"
               />
             </div>
@@ -123,7 +122,7 @@ export default function SettingsModal({
             <div className="grid grid-cols-2 gap-4 pt-2">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-750 font-medium">Top P: {topP.toFixed(2)}</span>
+                  <span className="text-[#3d3a35] font-medium">Top P: {topP.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
@@ -132,14 +131,14 @@ export default function SettingsModal({
                   step="0.05"
                   value={topP}
                   onChange={(e) => setTopP(parseFloat(e.target.value))}
-                  className="w-full h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600 border border-slate-200/50"
+                  className="w-full cursor-pointer"
                   id="topp-slider"
                 />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-750 font-medium">Top K: {topK}</span>
+                  <span className="text-[#3d3a35] font-medium">Top K: {topK}</span>
                 </div>
                 <input
                   type="range"
@@ -148,7 +147,7 @@ export default function SettingsModal({
                   step="1"
                   value={topK}
                   onChange={(e) => setTopK(parseInt(e.target.value))}
-                  className="w-full h-1.5 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600 border border-slate-200/50"
+                  className="w-full cursor-pointer"
                   id="topk-slider"
                 />
               </div>
@@ -157,20 +156,22 @@ export default function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-3 px-6 py-4 bg-slate-50 border-t border-slate-200">
+        <div className="flex justify-end gap-2.5 px-6 py-4 bg-[#F5F4ED] border-t border-[#E5E0D6]">
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-800 text-sm font-medium rounded-xl transition cursor-pointer shadow-sm"
+            className="px-4 py-2 bg-white hover:bg-[#EAE4D3]/60 border border-[#DCD4C2] text-[#3d3a35] text-xs font-medium rounded-xl transition cursor-pointer"
             id="cancel-settings-btn"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSave}
-            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl shadow-sm hover:shadow-md transition cursor-pointer"
+            className="px-4 py-2 bg-[#c96442] hover:bg-[#b1573a] text-white text-xs font-medium rounded-xl transition cursor-pointer"
             id="save-settings-btn"
           >
-            Save Settings
+            Save changes
           </button>
         </div>
       </div>

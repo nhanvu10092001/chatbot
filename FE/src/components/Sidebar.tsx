@@ -5,11 +5,18 @@
 
 import React, { useState } from 'react';
 import {
-  Plus, MessageSquare, Trash2, Edit3, Settings, Check, X,
-  Bot, ChevronRight, Upload, HardDrive, CheckSquare, Square, Eye
+  Plus,
+  Trash2,
+  Edit3,
+  Settings,
+  Check,
+  X,
+  Upload,
+  FolderOpen,
+  PanelLeft,
 } from 'lucide-react';
 import { ChatSession, StorageFileItem } from '../types';
-import { ALLOWED_UPLOAD_ACCEPT, getFileTypeIcon } from './FileStorageModal';
+import { ALLOWED_UPLOAD_ACCEPT } from './FileStorageModal';
 
 interface SidebarProps {
   sessions: ChatSession[];
@@ -21,6 +28,8 @@ interface SidebarProps {
   onOpenSettings: () => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
   documents: StorageFileItem[];
   isUploading: boolean;
   onUploadFile: (files: FileList | File[]) => void;
@@ -42,19 +51,16 @@ export default function Sidebar({
   onOpenSettings,
   isMobileOpen,
   onToggleMobile,
+  isCollapsed = false,
+  onToggleCollapse,
   documents,
   isUploading,
   onUploadFile,
-  onDeleteDocument,
-  onRefreshDocuments,
   onOpenStorageModal,
   selectedFileIds,
-  onToggleSelectFile,
-  apiBase,
 }: SidebarProps) {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const [confirmDeletingDoc, setConfirmDeletingDoc] = useState<StorageFileItem | null>(null);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -89,65 +95,156 @@ export default function Sidebar({
       {isMobileOpen && (
         <div
           onClick={onToggleMobile}
-          className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-[#141413]/25 backdrop-blur-[1px] lg:hidden"
         />
       )}
 
-      {/* Sidebar */}
+      {/* Claude Web Sidebar Rail */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex flex-col w-72 bg-slate-50 border-r border-slate-200 text-slate-700 transition-transform duration-300 transform
-          lg:translate-x-0 lg:static lg:h-full lg:flex-shrink-0
-          ${isMobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[#EAE4D3] border-r border-[#DCD4C2] text-[#1a1a18] transition-all duration-200 ease-out
+          lg:translate-x-0 lg:static lg:h-full lg:shrink-0
+          ${isMobileOpen ? 'translate-x-0 w-68' : '-translate-x-full'}
+          ${isCollapsed ? 'lg:w-13' : 'lg:w-64'}`}
         id="app-sidebar"
       >
-        {/* Brand Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-white">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-xl shadow-sm">
-              <Bot className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-sm font-bold text-slate-800 tracking-tight">RAG Assistant</h1>
-              <p className="text-[10px] text-slate-400 font-medium">Multimodal Storage &amp; RAG</p>
-            </div>
+        {/* Top Header: Sidebar Toggle + Claude Wordmark */}
+        <div
+          className={`flex h-13 shrink-0 items-center ${
+            isCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'
+          }`}
+        >
+          {!isCollapsed && (
+            <button
+              type="button"
+              onClick={() => onNewSession()}
+              className="flex items-center gap-2 text-left focus:outline-none cursor-pointer group"
+            >
+              <span className="font-serif text-[21px] font-medium tracking-[-0.02em] text-[#141413]">
+                Claude
+              </span>
+            </button>
+          )}
+
+          <div className="flex items-center gap-1">
+            {onToggleCollapse && (
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:flex size-8 items-center justify-center rounded-lg text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer"
+                id="sidebar-collapse-btn"
+              >
+                <PanelLeft className="size-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleMobile}
+              className="flex lg:hidden size-8 items-center justify-center rounded-lg text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer"
+            >
+              <X className="size-4" />
+            </button>
           </div>
-          <button
-            onClick={onToggleMobile}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg lg:hidden transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
-        {/* New Chat Button */}
-        <div className="p-4 bg-white border-b border-slate-100">
+        {/* Primary Action: New Chat (Claude Terracotta Circle Icon + Label) */}
+        <div className={`px-2.5 pb-2 ${isCollapsed ? 'flex justify-center' : ''}`}>
           <button
+            type="button"
             onClick={() => {
               onNewSession();
               if (isMobileOpen) onToggleMobile();
             }}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold rounded-xl text-xs shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer"
+            title="Start new chat"
+            className={`group flex items-center gap-2.5 rounded-xl text-sm font-medium text-[#c96442] hover:bg-[#c96442]/10 transition-colors cursor-pointer ${
+              isCollapsed ? 'size-9 justify-center p-0' : 'w-full px-2.5 py-2'
+            }`}
             id="new-chat-btn"
           >
-            <Plus className="w-4 h-4" />
-            New Chat
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#c96442] text-white shadow-2xs group-hover:bg-[#b1573a] transition-colors">
+              <Plus className="size-3.5 stroke-[2.5]" />
+            </span>
+            {!isCollapsed && (
+              <span className="truncate text-[13.5px] font-medium text-[#c96442]">
+                New chat
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Sessions List */}
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          <div className="flex items-center justify-between px-3 pb-2 text-[10px] font-bold text-slate-400 tracking-wider font-mono">
-            <span>CHAT HISTORY</span>
-            <span>{sessions.length}</span>
+        {/* Navigation Item: Files / Projects Knowledge Base */}
+        <div className={`px-2.5 pb-3 ${isCollapsed ? 'flex flex-col items-center gap-1' : 'space-y-0.5'}`}>
+          <button
+            type="button"
+            onClick={() => onOpenStorageModal()}
+            title="Files & Knowledge Storage (UUIDv7)"
+            className={`flex items-center justify-between rounded-lg text-[13px] text-[#3d3a35] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer ${
+              isCollapsed ? 'size-9 justify-center p-0 relative' : 'w-full px-2.5 py-1.5'
+            }`}
+            id="open-storage-modal-btn"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <FolderOpen className="size-4 shrink-0 text-[#5b5950]" />
+              {!isCollapsed && <span className="truncate">Files &amp; Knowledge</span>}
+            </span>
+            {!isCollapsed && (
+              <span className="flex items-center gap-1 text-[11px] text-[#8a8780]">
+                {selectedFileIds.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#c96442]/15 text-[#c96442] font-medium">
+                    {selectedFileIds.length} active
+                  </span>
+                )}
+                <span>{documents.length}</span>
+              </span>
+            )}
+            {isCollapsed && selectedFileIds.length > 0 && (
+              <span className="absolute top-1 right-1 size-2 rounded-full bg-[#c96442]" />
+            )}
+          </button>
+
+          {!isCollapsed && (
+            <div className="px-1">
+              <input
+                type="file"
+                multiple
+                accept={ALLOWED_UPLOAD_ACCEPT}
+                onChange={handleFileUpload}
+                className="hidden"
+                id="rag-file-upload"
+                disabled={isUploading}
+              />
+              <label
+                htmlFor="rag-file-upload"
+                className={`flex items-center gap-2.5 px-1.5 py-1.5 rounded-lg text-[12.5px] transition-colors cursor-pointer ${
+                  isUploading
+                    ? 'text-[#8a8780] cursor-not-allowed'
+                    : 'text-[#5b5950] hover:bg-[#1a1a18]/6 hover:text-[#141413]'
+                }`}
+              >
+                <Upload className="size-3.5 shrink-0 text-[#8a8780]" />
+                <span>{isUploading ? 'Uploading files...' : 'Upload to storage'}</span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Recents List (Hidden when collapsed) */}
+        <div
+          className={`flex-1 overflow-y-auto px-2.5 py-1 transition-opacity duration-150 ${
+            isCollapsed ? 'opacity-0 pointer-events-none overflow-hidden' : 'opacity-100'
+          }`}
+        >
+          <div className="px-2 pb-1.5 pt-1 text-[11px] font-medium text-[#8a8780]">
+            Recents
           </div>
 
           {sessions.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-center text-slate-400 space-y-2">
-              <MessageSquare className="w-6 h-6 stroke-[1.5]" />
-              <p className="text-xs">No conversations yet</p>
-            </div>
+            <p className="px-2 py-4 text-xs text-[#8a8780]">
+              No recent chats
+            </p>
           ) : (
-            <div className="space-y-1" id="chat-sessions-list">
+            <div className="space-y-0.5" id="chat-sessions-list">
               {sessions.map((session) => {
                 const isActive = session.id === activeSessionId;
                 const isEditing = session.id === editingSessionId;
@@ -159,18 +256,13 @@ export default function Sidebar({
                       onSelectSession(session.id);
                       if (isMobileOpen) onToggleMobile();
                     }}
-                    className={`group relative flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition cursor-pointer ${
+                    className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-white border border-indigo-100 text-slate-900 font-semibold shadow-sm'
-                        : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
+                        ? 'bg-[#DCD4C2]/80 text-[#141413] font-medium'
+                        : 'text-[#3d3a35] hover:bg-[#DCD4C2]/45 hover:text-[#141413]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      {isActive && (
-                        <div className="w-0.5 h-5 bg-indigo-500 rounded-full shrink-0" />
-                      )}
-                      <MessageSquare className={`w-4 h-4 shrink-0 ${isActive ? 'text-indigo-600' : 'text-slate-400'}`} />
-
+                    <div className="flex items-center min-w-0 flex-1">
                       {isEditing ? (
                         <form
                           onSubmit={(e) => submitRename(session.id, e)}
@@ -181,46 +273,52 @@ export default function Sidebar({
                             type="text"
                             value={editTitle}
                             onChange={(e) => setEditTitle(e.target.value)}
-                            className="bg-white border border-indigo-500 rounded px-1.5 py-0.5 text-xs text-slate-900 focus:outline-none w-full"
+                            className="bg-white border border-[#c96442] rounded px-1.5 py-0.5 text-xs text-[#141413] focus:outline-none w-full"
                             autoFocus
                             id={`rename-input-${session.id}`}
                           />
                           <button
                             type="button"
                             onClick={(e) => submitRename(session.id, e)}
-                            className="text-indigo-600 hover:text-indigo-500 p-0.5"
+                            className="text-[#c96442] hover:text-[#b1573a] p-0.5 cursor-pointer"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={cancelRename}
-                            className="text-slate-400 hover:text-slate-700 p-0.5"
+                            className="text-[#8a8780] hover:text-[#141413] p-0.5 cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </form>
                       ) : (
-                        <span className="truncate pr-4">{session.title}</span>
+                        <span className="truncate pr-10">{session.title}</span>
                       )}
                     </div>
 
                     {!isEditing && (
-                      <div className="absolute right-2 hidden group-hover:flex items-center gap-1 bg-slate-50 pl-2 py-0.5 rounded-l border-l border-slate-100">
+                      <div
+                        className={`absolute right-1.5 hidden group-hover:flex items-center gap-0.5 pl-2 py-0.5 rounded-md ${
+                          isActive ? 'bg-[#DCD4C2]' : 'bg-[#E3DDD0]'
+                        }`}
+                      >
                         <button
+                          type="button"
                           onClick={(e) => startRename(session, e)}
-                          className="text-slate-500 hover:text-indigo-600 p-1 rounded hover:bg-slate-200 transition"
+                          className="text-[#5b5950] hover:text-[#141413] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
                           title="Rename"
                           id={`rename-btn-${session.id}`}
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteSession(session.id);
                           }}
-                          className="text-slate-500 hover:text-rose-600 p-1 rounded hover:bg-slate-200 transition"
+                          className="text-[#5b5950] hover:text-[#b53333] p-1 rounded hover:bg-[#1a1a18]/8 transition cursor-pointer"
                           title="Delete"
                           id={`delete-btn-${session.id}`}
                         >
@@ -235,227 +333,33 @@ export default function Sidebar({
           )}
         </div>
 
-        {/* File Storage Manager */}
-        <div className="border-t border-slate-200 bg-white p-4 space-y-2.5 shrink-0">
-          <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 tracking-wider font-mono">
-            <span className="flex items-center gap-1.5">
-              <span>FILE STORAGE ({documents.length})</span>
-              {selectedFileIds.length > 0 && (
-                <span className="px-1.5 py-0.2 bg-indigo-100 text-indigo-700 rounded-full text-[9px]">
-                  {selectedFileIds.length} active
-                </span>
-              )}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => onOpenStorageModal()}
-                className="text-indigo-600 hover:text-indigo-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0 flex items-center gap-1"
-                title="Open full File Storage Manager"
-              >
-                <HardDrive className="w-3 h-3" />
-                Manage
-              </button>
-              <button
-                onClick={onRefreshDocuments}
-                className="text-slate-500 hover:text-slate-700 font-semibold cursor-pointer hover:underline text-[9px] bg-transparent border-0 p-0"
-              >
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          {/* Open Storage Modal + Quick Upload */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenStorageModal()}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 rounded-xl text-[11px] font-semibold cursor-pointer transition"
-              id="open-storage-modal-btn"
-            >
-              <HardDrive className="w-3.5 h-3.5 text-indigo-600" />
-              Storage UI
-            </button>
-
-            <div className="relative">
-              <input
-                type="file"
-                multiple
-                accept={ALLOWED_UPLOAD_ACCEPT}
-                onChange={handleFileUpload}
-                className="hidden"
-                id="rag-file-upload"
-                disabled={isUploading}
-              />
-              <label
-                htmlFor="rag-file-upload"
-                className={`w-full flex items-center justify-center gap-1.5 px-2.5 py-2 border border-dashed rounded-xl text-[11px] font-semibold cursor-pointer transition-all ${
-                  isUploading
-                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                    : 'border-indigo-200 hover:border-indigo-400 bg-indigo-50/30 hover:bg-indigo-50/60 text-indigo-600'
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                {isUploading ? 'Uploading...' : 'Upload Files'}
-              </label>
-            </div>
-          </div>
-
-          {/* File List */}
-          <div className="max-h-[165px] overflow-y-auto space-y-1.5 pr-1">
-            {documents.length === 0 ? (
-              <p className="text-[10px] text-slate-400 text-center py-2 font-medium">
-                No files uploaded yet (docs, images, code, sheets)
-              </p>
-            ) : (
-              documents.map((doc) => {
-                const isSelected = selectedFileIds.includes(doc.id);
-                const isImage = doc.file_type === 'image';
-                const thumbSrc = doc.thumbnail_url
-                  ? `${apiBase}${doc.thumbnail_url}`
-                  : isImage && doc.content_url
-                    ? `${apiBase}${doc.content_url}`
-                    : null;
-
-                return (
-                  <div
-                    key={doc.id}
-                    onClick={() => onOpenStorageModal(doc.id)}
-                    className={`flex flex-col p-2 rounded-lg text-[10px] space-y-1 shadow-2xs transition cursor-pointer border ${
-                      isSelected
-                        ? 'bg-indigo-50/50 border-indigo-200'
-                        : 'bg-slate-50 hover:bg-slate-100/70 border-slate-100'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-medium gap-1.5">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleSelectFile(doc.id);
-                          }}
-                          className="text-slate-400 hover:text-indigo-600 p-0 bg-transparent border-0 cursor-pointer shrink-0"
-                          title={isSelected ? 'Deselect from chat scope' : 'Select file (UUIDv7) for chat scope'}
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
-                          ) : (
-                            <Square className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-
-                        {isImage && thumbSrc ? (
-                          <img
-                            src={thumbSrc}
-                            alt={doc.filename}
-                            className="w-5 h-5 rounded object-cover shrink-0 border border-slate-200"
-                          />
-                        ) : (
-                          <span className="shrink-0">{getFileTypeIcon(doc.file_type, 'w-3.5 h-3.5')}</span>
-                        )}
-
-                        <span className="truncate text-slate-700 font-semibold" title={doc.filename}>
-                          {doc.filename}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[8px] font-semibold tracking-wider font-mono ${
-                            doc.status === 'indexed'
-                              ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
-                              : doc.status === 'processing'
-                                ? 'bg-indigo-50 text-indigo-600 border border-indigo-100 animate-pulse'
-                                : doc.status === 'failed'
-                                  ? 'bg-rose-50 text-rose-600 border border-rose-100'
-                                  : 'bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          {doc.status.toUpperCase()}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeletingDoc(doc);
-                          }}
-                          className="text-slate-400 hover:text-rose-600 p-0.5 rounded hover:bg-slate-200/50 transition cursor-pointer flex items-center justify-center border-0 bg-transparent"
-                          title="Delete file"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono pl-5">
-                      <span title={`UUIDv7: ${doc.id}`}>ID: {String(doc.id).slice(0, 8)}…</span>
-                      <span className="flex items-center gap-1.5">
-                        {doc.chunk_count > 0 && <span>Chunks: {doc.chunk_count}</span>}
-                        <Eye className="w-2.5 h-2.5 text-slate-400" />
-                      </span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Footer Actions */}
-        <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-2">
+        {/* Footer User / Settings Pill */}
+        <div className="p-2.5 border-t border-[#DCD4C2]/80 shrink-0">
           <button
+            type="button"
             onClick={onOpenSettings}
-            className="w-full flex items-center justify-between px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-800 border border-slate-200 rounded-xl text-xs font-medium transition cursor-pointer shadow-sm"
+            title="System Settings"
+            className={`flex items-center gap-2.5 rounded-xl text-[13px] text-[#3d3a35] hover:bg-[#1a1a18]/6 hover:text-[#141413] transition-colors cursor-pointer ${
+              isCollapsed ? 'size-9 justify-center mx-auto p-0' : 'w-full px-2.5 py-2'
+            }`}
             id="open-settings-btn"
           >
-            <span className="flex items-center gap-2">
-              <Settings className="w-4 h-4 text-indigo-600" />
-              System Settings
-            </span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+            <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#141413] text-[#F5F4ED] text-[11px] font-medium">
+              <Settings className="size-3.5" />
+            </div>
+            {!isCollapsed && (
+              <div className="flex flex-col items-start min-w-0 flex-1">
+                <span className="truncate font-medium text-[#141413] leading-tight">
+                  Settings &amp; Model
+                </span>
+                <span className="truncate text-[11px] text-[#8a8780] leading-tight">
+                  System prompt &amp; parameters
+                </span>
+              </div>
+            )}
           </button>
         </div>
       </aside>
-
-      {/* Modal: Delete File */}
-      {confirmDeletingDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-sm transition-opacity duration-200">
-          <div className="relative w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden flex flex-col p-6 animate-in fade-in zoom-in-95 duration-200 text-slate-800 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-rose-600 tracking-wider uppercase font-mono">Delete File</h3>
-              <button
-                type="button"
-                onClick={() => setConfirmDeletingDoc(null)}
-                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-lg transition border-0 cursor-pointer bg-transparent"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed font-medium">
-              Are you sure you want to delete <strong>"{confirmDeletingDoc.filename}"</strong> (UUIDv7: <code className="text-[10px] bg-slate-100 px-1 py-0.5 rounded">{String(confirmDeletingDoc.id).slice(0, 13)}…</code>)? This action will remove the file from MinIO and delete all associated text/CLIP vectors.
-            </p>
-            <div className="flex justify-end gap-2 text-xs pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmDeletingDoc(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl border-0 cursor-pointer transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteDocument(confirmDeletingDoc.id);
-                  setConfirmDeletingDoc(null);
-                }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl border-0 cursor-pointer transition shadow-sm"
-              >
-                Confirm Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

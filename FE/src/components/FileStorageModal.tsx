@@ -5,9 +5,24 @@
 
 import React, { useState, useMemo } from 'react';
 import {
-  X, Upload, Trash2, Search, FileText, Image as ImageIcon,
-  FileCode, FileSpreadsheet, Presentation, CheckSquare, Square,
-  Copy, Check, ExternalLink, Sparkles, RefreshCw, HardDrive, Eye
+  X,
+  Upload,
+  Trash2,
+  Search,
+  FileText,
+  Image as ImageIcon,
+  FileCode,
+  FileSpreadsheet,
+  Presentation,
+  CheckSquare,
+  Square,
+  Copy,
+  Check,
+  ExternalLink,
+  Sparkle,
+  RefreshCw,
+  FolderOpen,
+  Eye,
 } from 'lucide-react';
 import { StorageFileItem } from '../types';
 
@@ -44,15 +59,15 @@ function formatBytes(bytes: number): string {
 export function getFileTypeIcon(fileType: string, className = 'w-4 h-4') {
   switch (fileType) {
     case 'image':
-      return <ImageIcon className={`${className} text-pink-500`} />;
+      return <ImageIcon className={`${className} text-[#c96442]`} />;
     case 'code':
-      return <FileCode className={`${className} text-emerald-600`} />;
+      return <FileCode className={`${className} text-[#2c6e49]`} />;
     case 'spreadsheet':
-      return <FileSpreadsheet className={`${className} text-teal-600`} />;
+      return <FileSpreadsheet className={`${className} text-[#2c6e49]`} />;
     case 'presentation':
-      return <Presentation className={`${className} text-amber-500`} />;
+      return <Presentation className={`${className} text-[#d97757]`} />;
     default:
-      return <FileText className={`${className} text-indigo-600`} />;
+      return <FileText className={`${className} text-[#5b5950]`} />;
   }
 }
 
@@ -72,7 +87,9 @@ export default function FileStorageModal({
 }: FileStorageModalProps) {
   const [activeTab, setActiveTab] = useState<CategoryTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [inspectedFileId, setInspectedFileId] = useState<string | null>(initialInspectFileId || null);
+  const [inspectedFileId, setInspectedFileId] = useState<string | null>(
+    initialInspectFileId || null
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -87,7 +104,12 @@ export default function FileStorageModal({
       if (activeTab === 'document' && f.file_type !== 'document') return false;
       if (activeTab === 'image' && f.file_type !== 'image') return false;
       if (activeTab === 'code' && f.file_type !== 'code') return false;
-      if (activeTab === 'data' && f.file_type !== 'spreadsheet' && f.file_type !== 'presentation') return false;
+      if (
+        activeTab === 'data' &&
+        f.file_type !== 'spreadsheet' &&
+        f.file_type !== 'presentation'
+      )
+        return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -125,29 +147,29 @@ export default function FileStorageModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141413]/35 backdrop-blur-[2px] animate-in fade-in duration-150 font-sans"
       onClick={onClose}
       id="file-storage-modal"
     >
       <div
-        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-6xl h-[86vh] flex flex-col overflow-hidden"
+        className="bg-[#FAF9F5] border border-[#DCD4C2] rounded-2xl shadow-[0_16px_48px_rgba(20,20,19,0.16)] w-full max-w-6xl h-[86vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/80">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5E0D6] bg-[#F5F4ED]">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-600 text-white rounded-xl shadow-xs">
-              <HardDrive className="w-5 h-5" />
+            <div className="p-2 bg-[#EAE4D3] border border-[#DCD4C2] text-[#141413] rounded-xl">
+              <FolderOpen className="w-5 h-5 text-[#c96442]" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                Unified File &amp; Multimodal Storage
-                <span className="text-[11px] font-mono px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full">
-                  UUIDv7 Powered
+              <h2 className="font-serif text-lg font-medium text-[#141413] flex items-center gap-2">
+                Project Knowledge &amp; Storage
+                <span className="font-sans text-[11px] font-mono px-2 py-0.5 bg-[#EAE4D3] text-[#5b5950] border border-[#DCD4C2] rounded-full">
+                  UUIDv7
                 </span>
               </h2>
-              <p className="text-xs text-slate-500">
-                Upload any file (up to 50MB) • Automatic Text, OCR, Vision Auto-Captioning &amp; CLIP ViT-L-14 Indexing
+              <p className="text-xs text-[#5b5950]">
+                Upload documents, images, code, or spreadsheets • Automatic OCR, Vision Captioning &amp; CLIP Indexing
               </p>
             </div>
           </div>
@@ -157,16 +179,16 @@ export default function FileStorageModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-xs transition cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-[#c96442] hover:bg-[#b1573a] text-white text-xs font-medium rounded-xl transition cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                Chat with {selectedFileIds.length} Selected File{selectedFileIds.length > 1 ? 's' : ''}
+                <Sparkle className="w-3.5 h-3.5 fill-current" />
+                Use {selectedFileIds.length} selected file{selectedFileIds.length > 1 ? 's' : ''} in chat
               </button>
             )}
             <button
               type="button"
               onClick={onRefreshFiles}
-              className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+              className="p-2 text-[#5b5950] hover:text-[#141413] hover:bg-[#EAE4D3] rounded-xl transition cursor-pointer"
               title="Refresh storage"
             >
               <RefreshCw className="w-4 h-4" />
@@ -174,7 +196,7 @@ export default function FileStorageModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+              className="p-2 text-[#5b5950] hover:text-[#141413] hover:bg-[#EAE4D3] rounded-xl transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -182,17 +204,30 @@ export default function FileStorageModal({
         </div>
 
         {/* Toolbar: Tabs + Search + Upload */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-slate-200 bg-white">
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-[#E5E0D6] bg-[#FAF9F5]">
+          <div className="flex items-center gap-1 bg-[#EAE4D3]/70 p-1 rounded-xl border border-[#E5E0D6]">
             {(
               [
                 { id: 'all', label: `All (${files.length})` },
-                { id: 'document', label: `Docs (${files.filter((f) => f.file_type === 'document').length})` },
-                { id: 'image', label: `Images (${files.filter((f) => f.file_type === 'image').length})` },
-                { id: 'code', label: `Code (${files.filter((f) => f.file_type === 'code').length})` },
+                {
+                  id: 'document',
+                  label: `Docs (${files.filter((f) => f.file_type === 'document').length})`,
+                },
+                {
+                  id: 'image',
+                  label: `Images (${files.filter((f) => f.file_type === 'image').length})`,
+                },
+                {
+                  id: 'code',
+                  label: `Code (${files.filter((f) => f.file_type === 'code').length})`,
+                },
                 {
                   id: 'data',
-                  label: `Sheets & Slides (${files.filter((f) => f.file_type === 'spreadsheet' || f.file_type === 'presentation').length})`,
+                  label: `Sheets & Slides (${
+                    files.filter(
+                      (f) => f.file_type === 'spreadsheet' || f.file_type === 'presentation'
+                    ).length
+                  })`,
                 },
               ] as { id: CategoryTab; label: string }[]
             ).map((tab) => (
@@ -200,10 +235,10 @@ export default function FileStorageModal({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
                   activeTab === tab.id
-                    ? 'bg-white text-indigo-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-[#141413] shadow-2xs'
+                    : 'text-[#5b5950] hover:text-[#141413]'
                 }`}
               >
                 {tab.label}
@@ -213,25 +248,25 @@ export default function FileStorageModal({
 
           <div className="flex items-center gap-2.5 flex-1 max-w-md">
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-[#8a8780] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by filename, UUIDv7, caption, or OCR text..."
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-indigo-500"
+                className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#E5E0D6] rounded-xl text-xs text-[#141413] placeholder:text-[#8a8780] focus:outline-none focus:border-[#c96442]"
               />
             </div>
 
             <label
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition shadow-2xs ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition ${
                 isUploading
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  ? 'bg-[#EAE4D3] text-[#8a8780] cursor-not-allowed'
+                  : 'bg-[#c96442] hover:bg-[#b1573a] text-white'
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>{isUploading ? 'Uploading...' : 'Upload Files'}</span>
+              <span>{isUploading ? 'Uploading...' : 'Add files'}</span>
               <input
                 type="file"
                 multiple
@@ -260,15 +295,15 @@ export default function FileStorageModal({
           onDrop={handleDrop}
         >
           {/* Left Column: Files List */}
-          <div className="w-full lg:w-7/12 border-r border-slate-200 overflow-y-auto p-4 space-y-2 bg-slate-50/40 relative">
+          <div className="w-full lg:w-7/12 border-r border-[#E5E0D6] overflow-y-auto p-4 space-y-2 bg-[#F5F4ED] relative">
             {isDragging && (
-              <div className="absolute inset-3 z-20 bg-indigo-50/90 border-2 border-dashed border-indigo-500 rounded-2xl flex flex-col items-center justify-center text-indigo-700 font-semibold text-sm">
+              <div className="absolute inset-3 z-20 bg-[#FAF9F5]/95 border-2 border-dashed border-[#c96442] rounded-2xl flex flex-col items-center justify-center text-[#c96442] font-medium text-sm">
                 <Upload className="w-8 h-8 mb-2 animate-bounce" />
-                Drop any files here to upload &amp; extract (max 50MB)
+                Drop files here to add to Project Knowledge (max 50MB)
               </div>
             )}
 
-            <div className="flex items-center justify-between px-2 pb-1 text-[11px] text-slate-500">
+            <div className="flex items-center justify-between px-2 pb-1 text-[11px] text-[#5b5950]">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -276,32 +311,38 @@ export default function FileStorageModal({
                     const allIds = filteredFiles.map((f) => f.id);
                     const allSelected = allIds.every((id) => selectedFileIds.includes(id));
                     if (allSelected) {
-                      onSetSelectedFileIds(selectedFileIds.filter((id) => !allIds.includes(id)));
+                      onSetSelectedFileIds(
+                        selectedFileIds.filter((id) => !allIds.includes(id))
+                      );
                     } else {
-                      onSetSelectedFileIds(Array.from(new Set([...selectedFileIds, ...allIds])));
+                      onSetSelectedFileIds(
+                        Array.from(new Set([...selectedFileIds, ...allIds]))
+                      );
                     }
                   }}
-                  className="text-indigo-600 hover:underline font-medium cursor-pointer"
+                  className="text-[#c96442] hover:underline font-medium cursor-pointer"
                 >
-                  Select / Deselect Visible
+                  Select / deselect visible
                 </button>
                 {selectedFileIds.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onSetSelectedFileIds([])}
-                    className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                    className="text-[#8a8780] hover:text-[#141413] cursor-pointer"
                   >
                     • Clear ({selectedFileIds.length})
                   </button>
                 )}
               </div>
-              <span className="font-mono text-[10px]">Showing {filteredFiles.length} file(s)</span>
+              <span className="font-mono text-[10px]">
+                Showing {filteredFiles.length} file(s)
+              </span>
             </div>
 
             {filteredFiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center text-slate-400 space-y-2">
-                <HardDrive className="w-10 h-10 stroke-[1.2] text-slate-300" />
-                <p className="text-sm font-medium text-slate-600">No files in this view</p>
+              <div className="flex flex-col items-center justify-center py-16 text-center text-[#8a8780] space-y-2">
+                <FolderOpen className="w-10 h-10 stroke-[1.2] text-[#c2c0b6]" />
+                <p className="font-serif text-base text-[#141413]">No files in this view</p>
                 <p className="text-xs max-w-xs">
                   Drag &amp; drop PDFs, Word, Excel, CSV, PowerPoint, Code, or Images here to extract and index them.
                 </p>
@@ -319,33 +360,31 @@ export default function FileStorageModal({
                       onClick={() => setInspectedFileId(file.id)}
                       className={`group flex flex-col justify-between p-3 rounded-xl border transition cursor-pointer ${
                         isInspected
-                          ? 'bg-white border-indigo-500 ring-2 ring-indigo-500/15 shadow-sm'
+                          ? 'bg-white border-[#c96442] ring-1 ring-[#c96442]/30 shadow-2xs'
                           : isSelected
-                            ? 'bg-indigo-50/40 border-indigo-200'
-                            : 'bg-white border-slate-200/80 hover:border-indigo-200 hover:shadow-xs'
+                            ? 'bg-white border-[#c2c0b6]'
+                            : 'bg-white/80 border-[#E5E0D6] hover:bg-white hover:border-[#c2c0b6]'
                       }`}
                     >
                       <div className="flex items-start gap-3">
-                        {/* Checkbox for chat scoping */}
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onToggleSelectFile(file.id);
                           }}
-                          className="mt-0.5 text-slate-400 hover:text-indigo-600 cursor-pointer"
-                          title="Select file for Chat interaction (by UUIDv7)"
+                          className="mt-0.5 text-[#8a8780] hover:text-[#c96442] cursor-pointer"
+                          title="Select file for Chat scope (by UUIDv7)"
                         >
                           {isSelected ? (
-                            <CheckSquare className="w-4 h-4 text-indigo-600" />
+                            <CheckSquare className="w-4 h-4 text-[#c96442]" />
                           ) : (
                             <Square className="w-4 h-4" />
                           )}
                         </button>
 
-                        {/* Thumbnail or File Type Icon */}
                         {isImage ? (
-                          <div className="w-12 h-12 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                          <div className="w-12 h-12 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] overflow-hidden shrink-0 flex items-center justify-center">
                             <img
                               src={`${apiBase}/api/files/${file.id}/thumbnail`}
                               alt={file.filename}
@@ -356,32 +395,35 @@ export default function FileStorageModal({
                             />
                           </div>
                         ) : (
-                          <div className="w-10 h-10 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6] flex items-center justify-center shrink-0">
                             {getFileTypeIcon(file.file_type, 'w-5 h-5')}
                           </div>
                         )}
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1">
-                            <p className="text-xs font-semibold text-slate-800 truncate" title={file.filename}>
+                            <p
+                              className="text-xs font-medium text-[#141413] truncate"
+                              title={file.filename}
+                            >
                               {file.filename}
                             </p>
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold shrink-0 ${
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono shrink-0 ${
                                 file.status === 'indexed'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  ? 'bg-[#e8f2ec] text-[#2c6e49]'
                                   : file.status === 'processing' || file.status === 'pending'
-                                    ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 animate-pulse'
-                                    : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    ? 'bg-[#c96442]/15 text-[#c96442] animate-pulse'
+                                    : 'bg-[#b53333]/10 text-[#b53333]'
                               }`}
                             >
-                              {file.status.toUpperCase()}
+                              {file.status}
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5 mt-1 text-[10px] text-slate-400 font-mono">
+                          <div className="flex items-center gap-1.5 mt-1 text-[10px] text-[#8a8780] font-mono">
                             <span className="truncate max-w-[115px]" title={`UUIDv7: ${file.id}`}>
-                              ID: {file.id.slice(0, 8)}…{file.id.slice(-4)}
+                              {file.id.slice(0, 8)}…{file.id.slice(-4)}
                             </span>
                             <span>•</span>
                             <span>{formatBytes(file.file_size)}</span>
@@ -403,8 +445,8 @@ export default function FileStorageModal({
                           </div>
 
                           {file.caption && (
-                            <p className="text-[11px] text-slate-500 line-clamp-1 mt-1 italic">
-                              "{file.caption}"
+                            <p className="text-[11px] text-[#5b5950] line-clamp-1 mt-1 italic font-serif">
+                              &ldquo;{file.caption}&rdquo;
                             </p>
                           )}
                         </div>
@@ -417,42 +459,44 @@ export default function FileStorageModal({
           </div>
 
           {/* Right Column: File Extracted Data Inspector */}
-          <div className="hidden lg:flex lg:w-5/12 flex-col bg-white overflow-y-auto p-6 space-y-5">
+          <div className="hidden lg:flex lg:w-5/12 flex-col bg-[#FAF9F5] overflow-y-auto p-6 space-y-5">
             {!inspectedFile ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-400 space-y-2">
+              <div className="flex-1 flex flex-col items-center justify-center text-center text-[#8a8780] space-y-2">
                 <Eye className="w-8 h-8 stroke-[1.5]" />
-                <p className="text-xs">Select a file on the left to inspect all extracted data &amp; metadata</p>
+                <p className="text-xs">
+                  Select a file on the left to inspect extracted content &amp; metadata
+                </p>
               </div>
             ) : (
               <>
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-start justify-between gap-3 border-b border-[#E5E0D6] pb-4">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       {getFileTypeIcon(inspectedFile.file_type, 'w-4 h-4')}
-                      <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#EAE4D3] text-[#3d3a35] font-medium">
                         {inspectedFile.file_type}
                       </span>
-                      <span className="text-[10px] font-mono text-slate-400">
+                      <span className="text-[10px] font-mono text-[#8a8780]">
                         {formatBytes(inspectedFile.file_size)}
                       </span>
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900 mt-1.5 break-all">
+                    <h3 className="font-serif text-base font-medium text-[#141413] mt-1.5 break-all">
                       {inspectedFile.filename}
                     </h3>
 
                     {/* UUIDv7 Badge with Copy */}
                     <div className="flex items-center gap-1.5 mt-2">
-                      <code className="text-[11px] font-mono bg-slate-100 text-indigo-700 px-2 py-0.5 rounded border border-slate-200">
+                      <code className="text-[11px] font-mono bg-[#F5F4ED] text-[#3d3a35] px-2 py-0.5 rounded border border-[#E5E0D6]">
                         file_id: {inspectedFile.id}
                       </code>
                       <button
                         type="button"
                         onClick={(e) => handleCopyUuid(inspectedFile.id, e)}
-                        className="p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-slate-100 cursor-pointer"
+                        className="p-1 text-[#8a8780] hover:text-[#141413] rounded hover:bg-[#EAE4D3] cursor-pointer"
                         title="Copy UUIDv7 file_id"
                       >
                         {copiedId === inspectedFile.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <Check className="w-3.5 h-3.5 text-[#2c6e49]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -465,7 +509,7 @@ export default function FileStorageModal({
                       href={`${apiBase}/api/files/${inspectedFile.id}/content`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition"
+                      className="p-2 text-[#5b5950] hover:text-[#141413] hover:bg-[#EAE4D3] rounded-xl transition"
                       title="Open raw file"
                     >
                       <ExternalLink className="w-4 h-4" />
@@ -473,7 +517,7 @@ export default function FileStorageModal({
                     <button
                       type="button"
                       onClick={() => onDeleteFile(inspectedFile.id)}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                      className="p-2 text-[#8a8780] hover:text-[#b53333] hover:bg-[#b53333]/10 rounded-xl transition cursor-pointer"
                       title="Delete file"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -486,26 +530,26 @@ export default function FileStorageModal({
                   <button
                     type="button"
                     onClick={() => onToggleSelectFile(inspectedFile.id)}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
                       selectedFileIds.includes(inspectedFile.id)
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-indigo-50/60 hover:bg-indigo-100/70 text-indigo-700 border-indigo-200'
+                        ? 'bg-[#c96442] text-white border-[#c96442]'
+                        : 'bg-white hover:bg-[#F5F4ED] text-[#141413] border-[#E5E0D6]'
                     }`}
                   >
                     <CheckSquare className="w-3.5 h-3.5" />
                     {selectedFileIds.includes(inspectedFile.id)
-                      ? 'Selected for Chat Interaction (UUIDv7)'
-                      : 'Select File for Chat Interaction'}
+                      ? 'Scoped for Chat Interaction (UUIDv7)'
+                      : 'Scope file for Chat Interaction'}
                   </button>
                 </div>
 
                 {/* Image Preview if Image */}
                 {inspectedFile.file_type === 'image' && (
                   <div className="space-y-2">
-                    <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono">
+                    <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono">
                       Image Preview ({inspectedFile.width || '?'}×{inspectedFile.height || '?'} px)
                     </h4>
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex items-center justify-center max-h-64 overflow-hidden">
+                    <div className="rounded-xl border border-[#E5E0D6] bg-white p-2 flex items-center justify-center max-h-64 overflow-hidden">
                       <img
                         src={`${apiBase}/api/files/${inspectedFile.id}/content`}
                         alt={inspectedFile.filename}
@@ -518,10 +562,10 @@ export default function FileStorageModal({
                 {/* AI Vision Auto-Caption */}
                 {inspectedFile.caption && (
                   <div className="space-y-1.5">
-                    <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono">
-                      AI Vision Auto-Caption
+                    <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono">
+                      AI Vision Caption
                     </h4>
-                    <div className="p-3 rounded-xl bg-indigo-50/40 border border-indigo-100 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                    <div className="p-3 rounded-xl bg-white border border-[#E5E0D6] text-xs text-[#1a1a18] font-serif leading-relaxed whitespace-pre-wrap">
                       {inspectedFile.caption}
                     </div>
                   </div>
@@ -530,10 +574,10 @@ export default function FileStorageModal({
                 {/* Extracted OCR Text */}
                 {inspectedFile.ocr_text && (
                   <div className="space-y-1.5">
-                    <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono">
+                    <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono">
                       Extracted OCR Text
                     </h4>
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 font-mono leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
+                    <div className="p-3 rounded-xl bg-white border border-[#E5E0D6] text-xs text-[#3d3a35] font-mono leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
                       {inspectedFile.ocr_text}
                     </div>
                   </div>
@@ -545,19 +589,19 @@ export default function FileStorageModal({
                     <div className="space-y-2">
                       {inspectedFile.extracted_metadata.content_preview && (
                         <div className="space-y-1.5">
-                          <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono">
+                          <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono">
                             Extracted Content Preview
                           </h4>
-                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 font-mono leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
+                          <div className="p-3 rounded-xl bg-white border border-[#E5E0D6] text-xs text-[#3d3a35] font-mono leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
                             {inspectedFile.extracted_metadata.content_preview}
                           </div>
                         </div>
                       )}
 
-                      <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider font-mono pt-1">
-                        Extracted File Metadata
+                      <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono pt-1">
+                        Extracted Metadata
                       </h4>
-                      <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono overflow-x-auto max-h-56">
+                      <pre className="p-3 rounded-xl bg-[#191918] text-[#ecebe4] text-[11px] font-mono overflow-x-auto max-h-56">
                         {JSON.stringify(inspectedFile.extracted_metadata, null, 2)}
                       </pre>
                     </div>
