@@ -12,12 +12,13 @@ from fastapi import WebSocket
 from app.agent.graph import get_compiled_graph
 from app.config import settings
 from app.schemas.chat import Message
+from app.const import (
+    INTERNAL_KEYS as _INTERNAL_KEYS,
+    MAX_TOOL_OUTPUT_LEN as _MAX_TOOL_OUTPUT_LEN,
+)
 from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler
 
 logger = logging.getLogger("BE.services.chat_stream_service")
-
-_INTERNAL_KEYS = frozenset(("state", "config", "store", "callbacks", "run_manager", "runtime", "messages"))
-_MAX_TOOL_OUTPUT_LEN = 10000
 
 
 def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:

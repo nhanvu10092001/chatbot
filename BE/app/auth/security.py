@@ -12,12 +12,14 @@ import re
 import secrets
 from typing import Any, Dict, Optional, Tuple
 
-ACCESS_TOKEN_TTL_SECONDS = int(os.getenv("AUTH_ACCESS_TOKEN_TTL", "900"))  # 15 minutes
-REFRESH_TOKEN_TTL_DAYS = int(os.getenv("AUTH_REFRESH_TOKEN_TTL_DAYS", "14"))  # 14 days
-REFRESH_COOKIE_NAME = "claude_refresh_token"
-JWT_ISSUER = "claude-workspace"
-MAX_FAILED_LOGIN_ATTEMPTS = 5
-ACCOUNT_LOCKOUT_MINUTES = 15
+from app.const import (
+    ACCESS_TOKEN_TTL_SECONDS,
+    ACCOUNT_LOCKOUT_MINUTES,
+    JWT_ISSUER,
+    MAX_FAILED_LOGIN_ATTEMPTS,
+    REFRESH_COOKIE_NAME,
+    REFRESH_TOKEN_TTL_DAYS,
+)
 
 # Resolve signing secret
 _JWT_SECRET: str = (

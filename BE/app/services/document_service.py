@@ -8,29 +8,19 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
+from app.const import (
+    ALL_ALLOWED_EXTENSIONS,
+    CODE_EXTENSIONS,
+    DOCUMENT_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    PRESENTATION_EXTENSIONS,
+    SPREADSHEET_EXTENSIONS,
+)
 from app.database import SessionLocal
 from app.models import StorageFile
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.services.document_service")
-
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif"}
-SPREADSHEET_EXTENSIONS = {".csv", ".xlsx", ".xls"}
-PRESENTATION_EXTENSIONS = {".pptx", ".ppt"}
-CODE_EXTENSIONS = {
-    ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rs",
-    ".cpp", ".c", ".h", ".hpp", ".cs", ".rb", ".php", ".sql",
-    ".sh", ".yaml", ".yml", ".json", ".toml",
-}
-DOCUMENT_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".doc"}
-
-ALL_ALLOWED_EXTENSIONS = (
-    DOCUMENT_EXTENSIONS
-    | IMAGE_EXTENSIONS
-    | CODE_EXTENSIONS
-    | SPREADSHEET_EXTENSIONS
-    | PRESENTATION_EXTENSIONS
-)
 
 _FALLBACK_FILES: Dict[str, Dict[str, Any]] = {}
 

@@ -36,139 +36,17 @@ from pydantic import BaseModel, Field
 from deepagents.prompts import EDIT_DESCRIPTION, TOOL_DESCRIPTION
 from deepagents.state import DeepAgentState
 
+from app.const import (
+    BLOCKED_OS_ATTRS as _BLOCKED_OS_ATTRS,
+    BLOCKED_PYTHON_MODULES as _BLOCKED_PYTHON_MODULES,
+    DEFAULT_TIMEOUT_SECONDS,
+    FORBIDDEN_HOST_PREFIXES as _FORBIDDEN_HOST_PREFIXES,
+    MAX_SANDBOX_FILE_BYTES,
+    MAX_SANDBOX_OUTPUT_CHARS,
+    MAX_TIMEOUT_SECONDS,
+)
+
 logger = logging.getLogger("BE.agent.tools.sandbox")
-
-MAX_SANDBOX_FILE_BYTES = 2 * 1024 * 1024  # 2 MB per file
-MAX_SANDBOX_OUTPUT_CHARS = 16000
-DEFAULT_TIMEOUT_SECONDS = 15
-MAX_TIMEOUT_SECONDS = 30
-
-# Host system directories that must never be accessed even if passed as an absolute path
-_FORBIDDEN_HOST_PREFIXES = (
-    "/etc",
-    "/var",
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/lib",
-    "/lib64",
-    "/root",
-    "/home",
-    "/Users",
-    "/proc",
-    "/sys",
-    "/dev",
-    "/opt",
-    "/private",
-    "/Library",
-    "/System",
-    "/Applications",
-    "/Volumes",
-    "/boot",
-    "/run",
-    "/srv",
-    "/mnt",
-)
-
-# Blocked modules in sandbox Python execution to prevent host/network/process escape
-_BLOCKED_PYTHON_MODULES = frozenset(
-    {
-        "subprocess",
-        "pty",
-        "tty",
-        "termios",
-        "fcntl",
-        "resource",
-        "grp",
-        "pwd",
-        "spwd",
-        "crypt",
-        "ctypes",
-        "_ctypes",
-        "multiprocessing",
-        "concurrent",
-        "socket",
-        "ssl",
-        "http",
-        "urllib",
-        " urllib3",
-        "requests",
-        "httpx",
-        "aiohttp",
-        "websockets",
-        "ftplib",
-        "poplib",
-        "imaplib",
-        "smtplib",
-        "telnetlib",
-        "xmlrpc",
-        "webbrowser",
-        "tkinter",
-        "turtle",
-        " importlib",
-        "inspect",
-        "gc",
-        "builtins",
-        "__builtin__",
-    }
-)
-
-_BLOCKED_OS_ATTRS = frozenset(
-    {
-        "system",
-        "popen",
-        "spawnl",
-        "spawnle",
-        "spawnlp",
-        "spawnlpe",
-        "spawnv",
-        "spawnve",
-        "spawnvp",
-        "spawnvpe",
-        "posix_spawn",
-        "posix_spawnp",
-        "execl",
-        "execle",
-        "execlp",
-        "execlpe",
-        "execv",
-        "execve",
-        "execvp",
-        "execvpe",
-        "fork",
-        "forkpty",
-        "kill",
-        "killpg",
-        "plock",
-        "putenv",
-        "unsetenv",
-        "chdir",
-        "fchdir",
-        "chroot",
-        "chown",
-        "fchown",
-        "lchown",
-        "chmod",
-        "fchmod",
-        "setuid",
-        "seteuid",
-        "setreuid",
-        "setgid",
-        "setegid",
-        "setregid",
-        "setgroups",
-        "setsid",
-        "setpgid",
-        "setpgrp",
-        "open",
-        "openpty",
-        "pipe",
-        "dup",
-        "dup2",
-        "link",
-        "symlink",
-    }
-)
 
 
 def get_sandbox_base_dir() -> Path:

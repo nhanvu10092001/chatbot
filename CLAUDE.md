@@ -101,7 +101,7 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `BE/app/models/memory.py`: `UserMemory` (`user_memories`), `DailyTask` (`daily_tasks`), `MemoryCategory`, `TaskStatus`, `TaskPriority`.
     - `BE/app/models/__init__.py`: Barrel export of all ORM models and enums.
   - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ChatThread` (`chat_threads`), `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
-  - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `is_active`, `failed_login_attempts`, `locked_until`, and `last_login_at`. Pre-seeded on startup (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
+  - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `is_active`, `failed_login_attempts`, `locked_until`, and `last_login_at`. Seeded via Alembic migrations (`b2c3d4e5f6a7`) and centralized in `const.py` (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
   - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
   - `ChatThread` (`__tablename__ = "chat_threads"`): Stores server-persisted multi-tenant chat conversations (`id`, `user_id`, `title`, `starred`, `project_id`, `model_id`, `system_instruction`, `temperature`, `messages_json`).
   - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `user_id` (multi-tenant owner), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
@@ -214,9 +214,11 @@ chatbot/
 │   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, config, webhook)
 │   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, config, task_messages)
 │   │   ├── utils/                 # Utility modules (uuid7.py, hmac_signing.py)
+│   │   ├── const.py               # Centralized global constants (auth, seed accounts/keys, models, limits, styles)
 │   │   ├── config.py              # Configuration manager & YAML parser
 │   │   └── database.py            # SQLAlchemy database sessions
-│   ├── alembic/                   # PostgreSQL schema migration scripts (incl. UUIDv7 files migration)
+│   ├── alembic/                   # PostgreSQL schema migration scripts (incl. UUIDv7 files & auth/seed data migration)
+│   ├── const.py                   # Root-level const module alias (re-exports app.const)
 │   ├── graph_rag_config.yaml      # Unified system configuration file
 │   ├── main.py                    # FastAPI server entry point
 │   └── requirements.txt           # Python dependencies for BE

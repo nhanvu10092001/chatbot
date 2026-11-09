@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.config import settings
+from app.const import BINARY_CONTAINER_EXTENSIONS
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.services.file_storage")
@@ -271,10 +272,6 @@ def extract_file_text_preview_sync(
                 extracted_text = "\n\n".join(slide_blocks)
             except Exception as pptx_err:
                 logger.debug(f"python-pptx sync preview fallback for {filename}: {pptx_err}")
-
-        BINARY_CONTAINER_EXTENSIONS = {
-            ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt"
-        }
 
         if not extracted_text and ext not in BINARY_CONTAINER_EXTENSIONS:
             # Plaintext / Markdown / CSV / JSON / YAML / Code decode

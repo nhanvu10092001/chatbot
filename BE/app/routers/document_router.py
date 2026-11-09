@@ -34,14 +34,13 @@ from app.services.file_storage import (
     upload_chat_temp_image,
     upload_file_to_minio,
 )
+from app.const import MAX_FILE_SIZE
 from app.services.mq_producer_service import get_mq_producer
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.routers.document_router")
 
 router = APIRouter()
-
-MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB across all supported file types
 
 
 def _index_file_chunks_fallback(

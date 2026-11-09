@@ -9,51 +9,11 @@ from typing import Any, Dict, List, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.agent.llm import get_llm_for_model
+from app.const import CLAUDE_RESPONSE_STYLES
 from app.prompts import load_builtin_skills, load_prompt
 from app.services.auth_service import is_db_online
 
 logger = logging.getLogger("BE.services.workspace_service")
-
-CLAUDE_RESPONSE_STYLES: List[Dict[str, str]] = [
-    {
-        "id": "normal",
-        "name": "Normal",
-        "description": "Default Claude responses—balanced, natural, and well-structured.",
-        "instruction": "",
-    },
-    {
-        "id": "concise",
-        "name": "Concise",
-        "description": "Shorter responses & more direct, bulleted answers without fluff.",
-        "instruction": (
-            "## Response Style: Concise\n"
-            "- Be ultra-concise, direct, and high-signal.\n"
-            "- Lead with the bottom-line answer immediately.\n"
-            "- Use tight bullet points and omit unnecessary preamble or filler."
-        ),
-    },
-    {
-        "id": "explanatory",
-        "name": "Explanatory",
-        "description": "Educational responses with clear step-by-step breakdowns and examples.",
-        "instruction": (
-            "## Response Style: Explanatory\n"
-            "- Adopt a patient, pedagogical, and deeply explanatory tone.\n"
-            "- Walk through concepts step by step, explaining the 'why' behind mechanisms.\n"
-            "- Include concrete examples or analogies to make complex topics intuitive."
-        ),
-    },
-    {
-        "id": "formal",
-        "name": "Formal",
-        "description": "Clear, structured executive & academic prose for reports and memos.",
-        "instruction": (
-            "## Response Style: Formal & Executive\n"
-            "- Write in polished, objective, executive-level professional prose.\n"
-            "- Structure content with clear section headings, precise terminology, and rigorous logic."
-        ),
-    },
-]
 
 _MEMORY_SKILLS: Dict[str, Dict[str, Any]] = {}
 _MEMORY_PROJECTS: Dict[str, Dict[str, Any]] = {}

@@ -8,11 +8,13 @@ from sqlalchemy import or_
 
 from app.utils.uuid7 import uuid7_str
 
-logger = logging.getLogger("BE.services.memory_service")
+from app.const import (
+    ALLOWED_MEMORY_CATEGORIES as _ALLOWED_CATEGORIES,
+    ALLOWED_TASK_PRIORITIES as _ALLOWED_PRIORITIES,
+    ALLOWED_TASK_STATUSES as _ALLOWED_STATUSES,
+)
 
-_ALLOWED_CATEGORIES = {"preference", "fact", "project", "contact", "note"}
-_ALLOWED_STATUSES = {"todo", "in_progress", "done"}
-_ALLOWED_PRIORITIES = {"low", "medium", "high"}
+logger = logging.getLogger("BE.services.memory_service")
 
 # In-memory fallback stores if PostgreSQL is offline during local unit tests
 _FALLBACK_MEMORIES: Dict[str, Dict[str, Any]] = {}

@@ -13,6 +13,11 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field
 
+from app.const import (
+    FORBIDDEN_AST_NODES as _FORBIDDEN_AST_NODES,
+    SAFE_BUILTINS as _SAFE_BUILTINS,
+)
+
 
 class PythonCalculatorInput(BaseModel):
     """Input schema for executing safe Python math, date arithmetic, or data calculations."""
@@ -23,62 +28,6 @@ class PythonCalculatorInput(BaseModel):
             "`decimal`, `fractions`, `json`, `re`). Assign final result to `result` or provide a single expression."
         )
     )
-
-
-_FORBIDDEN_AST_NODES = (
-    ast.Import,
-    ast.ImportFrom,
-    ast.Global,
-    ast.Nonlocal,
-    ast.AsyncFunctionDef,
-    ast.ClassDef,
-    ast.Try,
-    ast.With,
-    ast.AsyncWith,
-    ast.Raise,
-    ast.Delete,
-)
-
-_SAFE_BUILTINS: Dict[str, Any] = {
-    "abs": abs,
-    "all": all,
-    "any": any,
-    "bin": bin,
-    "bool": bool,
-    "chr": chr,
-    "dict": dict,
-    "divmod": divmod,
-    "enumerate": enumerate,
-    "filter": filter,
-    "float": float,
-    "format": format,
-    "frozenset": frozenset,
-    "hex": hex,
-    "int": int,
-    "isinstance": isinstance,
-    "len": len,
-    "list": list,
-    "map": map,
-    "max": max,
-    "min": min,
-    "oct": oct,
-    "ord": ord,
-    "pow": pow,
-    "print": print,
-    "range": range,
-    "reversed": reversed,
-    "round": round,
-    "set": set,
-    "slice": slice,
-    "sorted": sorted,
-    "str": str,
-    "sum": sum,
-    "tuple": tuple,
-    "zip": zip,
-    "True": True,
-    "False": False,
-    "None": None,
-}
 
 
 def _validate_safe_ast(tree: ast.AST) -> None:

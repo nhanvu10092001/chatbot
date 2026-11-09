@@ -6,9 +6,7 @@ import time
 import json
 from typing import Optional
 
-
-# Signature validity window (seconds) — reject replays older than this
-TIMESTAMP_TOLERANCE = 300  # 5 minutes
+from app.const import TIMESTAMP_TOLERANCE
 
 
 def sign_payload(payload: dict, secret: str) -> tuple[str, str]:
