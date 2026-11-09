@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Sidebar from './components/Sidebar';
 import ChatArea, { extractArtifactsFromContent } from './components/ChatArea';
-import SettingsModal from './components/SettingsModal';
+import SettingsModal, { SettingsTabId } from './components/SettingsModal';
 import FileStorageModal from './components/FileStorageModal';
 import LoginScreen from './components/LoginScreen';
 import AdminDashboardModal from './components/AdminDashboardModal';
@@ -110,6 +110,7 @@ export default function App() {
 
   // Modals & Layout States
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('preferences');
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [isSkillsModalOpen, setIsSkillsModalOpen] = useState(false);
   const [isProjectsModalOpen, setIsProjectsModalOpen] = useState(false);
@@ -248,15 +249,7 @@ export default function App() {
     [fetchCapabilities]
   );
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await fetch(`${API_BASE}/api/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch {
-      // ignore network error on logout
-    }
+  const forceExpireToLogin = useCallback(() => {
     clearAccessToken();
     setAuthSession(null);
     setSessions([]);
@@ -266,6 +259,18 @@ export default function App() {
     setProjects([]);
     setActiveProjectId(null);
     setActiveArtifact(null);
+    setIsAdminModalOpen(false);
+    setIsSettingsOpen(false);
+    setIsStorageModalOpen(false);
+    setIsSkillsModalOpen(false);
+    setIsProjectsModalOpen(false);
+    setIsMemoryTasksModalOpen(false);
+    setIsCommandPaletteOpen(false);
+    setStreamingSessionIds({});
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (wsRef.current) {
       wsRef.current.onclose = null;
       wsRef.current.close();
@@ -278,6 +283,18 @@ export default function App() {
     }
   }, []);
 
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch(`${API_BASE}/api/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // ignore network error on logout
+    }
+    forceExpireToLogin();
+  }, [forceExpireToLogin]);
+
   // Install Zero-Trust fetch interceptor and restore session via HttpOnly refresh cookie
   useEffect(() => {
     installAuthFetchInterceptor(
@@ -289,8 +306,7 @@ export default function App() {
         }
       },
       () => {
-        clearAccessToken();
-        setAuthSession(null);
+        forceExpireToLogin();
       }
     );
 
@@ -306,7 +322,7 @@ export default function App() {
             setSelectedModelId(restored.models[0].id);
           }
         } else {
-          setAuthSession(null);
+          forceExpireToLogin();
         }
         setIsAuthChecking(false);
       }
@@ -315,7 +331,31 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [forceExpireToLogin]);
+
+  // Verify browser cookie session on tab focus / visibility change
+  useEffect(() => {
+    if (!authSession) return;
+    const verifyCookieSession = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, {
+          credentials: 'include',
+        });
+        if (res.status === 401) {
+          forceExpireToLogin();
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    window.addEventListener('focus', verifyCookieSession);
+    document.addEventListener('visibilitychange', verifyCookieSession);
+    return () => {
+      window.removeEventListener('focus', verifyCookieSession);
+      document.removeEventListener('visibilitychange', verifyCookieSession);
+    };
+  }, [authSession, forceExpireToLogin]);
 
   const connectWebSocket = useCallback(() => {
     if (
@@ -763,6 +803,18 @@ export default function App() {
     attachments?: ChatAttachment[],
     scopedIds?: string[]
   ) => {
+    try {
+      const authCheck = await fetch(`${API_BASE}/api/auth/me`, {
+        credentials: 'include',
+      });
+      if (authCheck.status === 401) {
+        forceExpireToLogin();
+        return;
+      }
+    } catch {
+      // allow fallback if network check is transiently unreachable
+    }
+
     let currentSession = sessions.find((s) => s.id === activeSessionId);
     if (currentSession && streamingSessionIds[currentSession.id]) return;
 
@@ -1130,6 +1182,15 @@ export default function App() {
         }
         const errText =
           parsed.error || 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại.';
+        if (
+          errText.includes('Yêu cầu đăng nhập') ||
+          errText.includes('Phiên đăng nhập') ||
+          errText.includes('expired access token')
+        ) {
+          clearSessionStreaming(sessionToUse.id);
+          forceExpireToLogin();
+          return;
+        }
         setSessions((prev) => {
           const next = prev.map((s) => {
             if (s.id === sessionToUse.id) {
@@ -1322,7 +1383,14 @@ export default function App() {
 
   // Mandatory Login Gate: Show LoginScreen if user is not authenticated
   if (!authSession) {
-    return <LoginScreen apiBase={API_BASE} onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <LoginScreen
+        apiBase={API_BASE}
+        onLoginSuccess={handleLoginSuccess}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
+    );
   }
 
   return (
@@ -1338,7 +1406,10 @@ export default function App() {
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
         onToggleStarSession={handleToggleStarSession}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={(tab = 'preferences') => {
+          setSettingsTab(tab);
+          setIsSettingsOpen(true);
+        }}
         isMobileOpen={isMobileSidebarOpen}
         onToggleMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
         isCollapsed={isSidebarCollapsed}
@@ -1459,6 +1530,17 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
         config={config}
         onSaveConfig={handleSaveConfig}
+        apiBase={API_BASE}
+        authSession={authSession}
+        models={models}
+        initialTab={settingsTab}
+        onProfileUpdated={(updatedSession) => {
+          setAuthSession(updatedSession);
+          if (updatedSession.default_model) {
+            setSelectedModelId(updatedSession.default_model);
+          }
+        }}
+        onLogoutAll={forceExpireToLogin}
       />
 
       <AdminDashboardModal

@@ -33,6 +33,7 @@ def extract_bearer_or_api_key(
 async def get_current_user(
     authorization: Optional[str] = Header(default=None),
     x_api_key: Optional[str] = Header(default=None),
+    x_browser_session: Optional[str] = Header(default=None, alias="X-Browser-Session"),
     token: Optional[str] = Query(default=None),
     api_key: Optional[str] = Query(default=None),
     refresh_cookie: Optional[str] = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
@@ -44,11 +45,28 @@ async def get_current_user(
     2. `X-API-Key: <api_key_or_jwt>`
     3. `?token=<jwt>` or `?api_key=<api_key>` (used by WebSocket handshake or `<img>` binary streaming)
     4. Active `HttpOnly` refresh cookie (`claude_refresh_token`) for same-origin `<img>` binary streaming
+
+    When `X-Browser-Session: 1` is present (requests from the Frontend Web App),
+    an active, non-expired `claude_refresh_token` HttpOnly cookie is strictly required
+    so that cookie deletion or expiration immediately invalidates the browser session.
     """
     from app.services.auth_service import (
         resolve_user_from_refresh_cookie,
         verify_token_or_api_key,
     )
+
+    if x_browser_session == "1":
+        if not refresh_cookie or not refresh_cookie.strip():
+            raise HTTPException(
+                status_code=401,
+                detail="Phiên đăng nhập (Cookie) đã hết hạn hoặc bị xóa. Vui lòng đăng nhập lại.",
+            )
+        cookie_user = resolve_user_from_refresh_cookie(refresh_cookie.strip())
+        if not cookie_user or not cookie_user.get("valid"):
+            raise HTTPException(
+                status_code=401,
+                detail="Phiên đăng nhập (Cookie) không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.",
+            )
 
     credential = extract_bearer_or_api_key(
         authorization=authorization,
@@ -63,6 +81,10 @@ async def get_current_user(
         if res.get("valid"):
             return res
         last_error = res.get("error", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.")
+        raise HTTPException(
+            status_code=401,
+            detail=last_error,
+        )
 
     if refresh_cookie and refresh_cookie.strip():
         cookie_res = resolve_user_from_refresh_cookie(refresh_cookie.strip())

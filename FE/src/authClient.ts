@@ -14,6 +14,8 @@ import { AuthSession } from './types';
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<AuthSession | null> | null = null;
 let interceptorInstalled = false;
+let registeredOnRefreshed: ((session: AuthSession) => void) | undefined;
+let registeredOnExpired: (() => void) | undefined;
 
 export function getAccessToken(): string | null {
   return inMemoryAccessToken;
@@ -25,6 +27,16 @@ export function setAccessToken(token: string | null | undefined): void {
 
 export function clearAccessToken(): void {
   inMemoryAccessToken = null;
+}
+
+export function notifySessionExpired(localOnExpired?: () => void): void {
+  clearAccessToken();
+  if (localOnExpired) {
+    localOnExpired();
+  }
+  if (registeredOnExpired && registeredOnExpired !== localOnExpired) {
+    registeredOnExpired();
+  }
 }
 
 export function withAuthUrl(url: string): string {
@@ -44,7 +56,15 @@ export async function refreshAccessToken(
   onExpired?: () => void
 ): Promise<AuthSession | null> {
   if (refreshPromise) {
-    return refreshPromise;
+    const sharedResult = await refreshPromise;
+    if (sharedResult?.access_token) {
+      if (onRefreshed && onRefreshed !== registeredOnRefreshed) {
+        onRefreshed(sharedResult);
+      }
+    } else {
+      notifySessionExpired(onExpired);
+    }
+    return sharedResult;
   }
 
   refreshPromise = (async () => {
@@ -56,18 +76,19 @@ export async function refreshAccessToken(
         body: JSON.stringify({}),
       });
       if (!res.ok) {
-        clearAccessToken();
-        if (onExpired) onExpired();
+        notifySessionExpired(onExpired);
         return null;
       }
       const data = (await res.json()) as AuthSession;
       if (data && data.access_token) {
         setAccessToken(data.access_token);
         if (onRefreshed) onRefreshed(data);
+        if (registeredOnRefreshed && registeredOnRefreshed !== onRefreshed) {
+          registeredOnRefreshed(data);
+        }
         return data;
       }
-      clearAccessToken();
-      if (onExpired) onExpired();
+      notifySessionExpired(onExpired);
       return null;
     } catch {
       return null;
@@ -84,6 +105,8 @@ export function installAuthFetchInterceptor(
   onRefreshed?: (session: AuthSession) => void,
   onExpired?: () => void
 ): void {
+  if (onRefreshed) registeredOnRefreshed = onRefreshed;
+  if (onExpired) registeredOnExpired = onExpired;
   if (interceptorInstalled) return;
   interceptorInstalled = true;
 
@@ -108,9 +131,14 @@ export function installAuthFetchInterceptor(
       urlStr.includes('/api/auth/login') ||
       urlStr.includes('/api/auth/register') ||
       urlStr.includes('/api/auth/refresh') ||
-      urlStr.includes('/api/auth/logout');
+      urlStr.includes('/api/auth/logout') ||
+      urlStr.includes('/api/auth/forgot-password') ||
+      urlStr.includes('/api/auth/reset-password');
 
     const headers = new Headers(init?.headers || {});
+    if (!isPublicAuthEndpoint) {
+      headers.set('X-Browser-Session', '1');
+    }
     const token = getAccessToken();
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
@@ -125,15 +153,29 @@ export function installAuthFetchInterceptor(
     const response = await nativeFetch(input, finalInit);
 
     if (response.status === 401 && !isPublicAuthEndpoint) {
-      const refreshed = await refreshAccessToken(apiBase, onRefreshed, onExpired);
+      const refreshed = await refreshAccessToken(
+        apiBase,
+        registeredOnRefreshed,
+        registeredOnExpired
+      );
       if (refreshed?.access_token) {
         const retryHeaders = new Headers(init?.headers || {});
+        retryHeaders.set('X-Browser-Session', '1');
         retryHeaders.set('Authorization', `Bearer ${refreshed.access_token}`);
-        return nativeFetch(input, {
+        if (retryHeaders.has('X-API-Key')) {
+          retryHeaders.set('X-API-Key', refreshed.access_token);
+        }
+        const retryRes = await nativeFetch(input, {
           ...init,
           headers: retryHeaders,
           credentials: 'include',
         });
+        if (retryRes.status === 401) {
+          notifySessionExpired();
+        }
+        return retryRes;
+      } else {
+        notifySessionExpired();
       }
     }
 

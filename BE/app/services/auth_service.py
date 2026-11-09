@@ -751,6 +751,7 @@ def _get_user_by_id_sync(user_id: str) -> Optional[Dict[str, Any]]:
 def _is_session_revoked_sync(session_id: Optional[str]) -> bool:
     if not session_id:
         return False
+    now = datetime.now(timezone.utc)
     if is_db_online():
         try:
             from app.database import SessionLocal
@@ -759,12 +760,27 @@ def _is_session_revoked_sync(session_id: Optional[str]) -> bool:
             with SessionLocal() as db:
                 rec = db.query(AuthSessionRecord).filter(AuthSessionRecord.id == session_id).first()
                 if rec:
-                    return bool(rec.is_revoked)
+                    if rec.is_revoked:
+                        return True
+                    exp = rec.expires_at
+                    if exp is not None:
+                        if exp.tzinfo is None:
+                            exp = exp.replace(tzinfo=timezone.utc)
+                        if exp <= now:
+                            return True
+                    return False
         except Exception:
             pass
     mem_sess = _MEMORY_SESSIONS.get(session_id)
     if mem_sess:
-        return bool(mem_sess.get("is_revoked", False))
+        if mem_sess.get("is_revoked", False):
+            return True
+        exp = mem_sess.get("expires_at")
+        if isinstance(exp, datetime):
+            exp_utc = exp.replace(tzinfo=timezone.utc) if exp.tzinfo is None else exp
+            if exp_utc <= now:
+                return True
+        return False
     return False
 
 
@@ -990,13 +1006,15 @@ def _create_session_and_set_cookie(
     request: Optional[Request],
     user_dict: Dict[str, Any],
     token_family_id: Optional[str] = None,
+    remember_me: bool = True,
 ) -> tuple[str, str]:
     """Create a new AuthSessionRecord, set the HttpOnly refresh cookie, and return `(access_token, session_id)`."""
     session_id = uuid7_str()
     family_id = token_family_id or uuid7_str()
     raw_rt, rt_hash = generate_refresh_token()
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(days=REFRESH_TOKEN_TTL_DAYS)
+    ttl_days = REFRESH_TOKEN_TTL_DAYS if remember_me else 1
+    expires_at = now + timedelta(days=ttl_days)
     ua = (request.headers.get("user-agent") or "")[:500] if request else ""
     ip = (request.client.host if (request and request.client) else "")[:64]
 
@@ -1033,20 +1051,23 @@ def _create_session_and_set_cookie(
         "expires_at": expires_at,
         "created_at": now.isoformat(),
         "rotated_at": None,
+        "remember_me": remember_me,
     }
 
     access_token, _ = create_access_token(user_dict, session_id=session_id)
 
     is_secure = os.getenv("COOKIE_SECURE", "false").lower() == "true"
-    response.set_cookie(
-        key=REFRESH_COOKIE_NAME,
-        value=raw_rt,
-        max_age=REFRESH_TOKEN_TTL_DAYS * 86400,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        path="/",
-    )
+    cookie_kwargs: Dict[str, Any] = {
+        "key": REFRESH_COOKIE_NAME,
+        "value": raw_rt,
+        "httponly": True,
+        "secure": is_secure,
+        "samesite": "lax",
+        "path": "/",
+    }
+    if remember_me:
+        cookie_kwargs["max_age"] = REFRESH_TOKEN_TTL_DAYS * 86400
+    response.set_cookie(**cookie_kwargs)
     return access_token, session_id
 
 

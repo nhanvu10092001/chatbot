@@ -47,7 +47,7 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
   onToggleStarSession?: (id: string) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: 'preferences' | 'profile' | 'security' | 'apikeys') => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
   isCollapsed?: boolean;
@@ -640,7 +640,11 @@ export default function Sidebar({
         <div className="p-2.5 border-t border-[var(--border-main)] shrink-0 space-y-1.5">
           {!isCollapsed && authSession && (
             <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-primary)]/75 border border-[var(--border-main)] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+              <div
+                onClick={() => onOpenSettings('profile')}
+                title="Chỉnh sửa Hồ sơ, Mật khẩu & Thiết bị đăng nhập"
+                className="flex items-center gap-2 min-w-0 cursor-pointer hover:opacity-85 transition"
+              >
                 <div className="w-6 h-6 rounded-lg bg-[#c96442]/15 text-[#c96442] flex items-center justify-center shrink-0 text-xs font-serif font-medium uppercase">
                   {(authSession.full_name || authSession.username || authSession.name || 'U').slice(0, 1)}
                 </div>
@@ -686,8 +690,8 @@ export default function Sidebar({
 
           <button
             type="button"
-            onClick={onOpenSettings}
-            title="System Settings"
+            onClick={() => onOpenSettings('preferences')}
+            title="Settings, Account & Security"
             className={`flex items-center gap-2.5 rounded-xl text-[13px] text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer ${
               isCollapsed ? 'size-9 justify-center mx-auto p-0' : 'w-full px-2.5 py-1.5'
             }`}
@@ -699,10 +703,10 @@ export default function Sidebar({
             {!isCollapsed && (
               <div className="flex flex-col items-start min-w-0 flex-1">
                 <span className="truncate font-medium text-[var(--text-primary)] leading-tight">
-                  Settings &amp; Prompt
+                  Settings &amp; Account
                 </span>
                 <span className="truncate text-[10.5px] text-[#8a8780] leading-tight">
-                  Temperature &amp; system persona
+                  Profile, Password, Sessions &amp; Keys
                 </span>
               </div>
             )}

@@ -278,3 +278,123 @@ def test_multi_tenant_user_isolation(client: TestClient) -> None:
 
     # Bob cannot access /api/admin/users (403 Forbidden)
     assert client.get("/api/admin/users", headers=h2).status_code == 403
+
+
+def test_browser_session_rejected_when_refresh_cookie_missing_or_expired(client: TestClient) -> None:
+    """When X-Browser-Session: 1 is sent by the FE, deleting/expiring claude_refresh_token must return 401 even if Bearer JWT is still in RAM."""
+    import uuid
+    suffix = uuid.uuid4().hex[:6]
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": f"cookieexp_{suffix}@example.com",
+            "username": f"cookieexp_{suffix}",
+            "full_name": "Cookie Expiry User",
+            "password": "CookiePass2026!",
+        },
+    )
+    assert reg.status_code == 200
+    access_token = reg.json()["access_token"]
+    browser_headers = {
+        "Authorization": f"Bearer {access_token}",
+        "X-Browser-Session": "1",
+    }
+
+    # With active cookie present, browser request succeeds
+    ok_res = client.get("/api/auth/me", headers=browser_headers)
+    assert ok_res.status_code == 200
+
+    # Simulate cookie expiration / deletion in the browser
+    client.cookies.clear()
+
+    # Even though Bearer JWT is still in RAM (not yet 15m old), browser request must fail with 401
+    expired_res = client.get("/api/auth/me", headers=browser_headers)
+    assert expired_res.status_code == 401
+    files_res = client.get("/api/files", headers=browser_headers)
+    assert files_res.status_code == 401
+
+
+def test_forgot_reset_password_profile_update_and_personal_api_keys(client: TestClient) -> None:
+    """Test Forgot/Reset Password (with account unlock & session revocation), Profile Update, and Personal API Keys."""
+    import uuid
+    suffix = uuid.uuid4().hex[:6]
+    username = f"acct_{suffix}"
+    email = f"acct_{suffix}@example.com"
+
+    # 1. Register user
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": email,
+            "username": username,
+            "full_name": "Initial Name",
+            "password": "InitialPassword123",
+            "remember_me": False,
+        },
+    )
+    assert reg.status_code == 200
+    token1 = reg.json()["access_token"]
+    headers1 = {"Authorization": f"Bearer {token1}"}
+
+    # 2. Update profile (full_name & default_model)
+    prof = client.patch(
+        "/api/auth/profile",
+        headers=headers1,
+        json={"full_name": "Updated Full Name", "default_model": "claude-haiku-1"},
+    )
+    assert prof.status_code == 200
+    assert prof.json()["full_name"] == "Updated Full Name"
+    assert prof.json()["default_model"] == "claude-haiku-1"
+
+    # 3. Create, list, use, and delete Personal API Key
+    create_key_res = client.post(
+        "/api/auth/api-keys",
+        headers=headers1,
+        json={"name": "My CLI Key"},
+    )
+    assert create_key_res.status_code == 200
+    personal_key_val = create_key_res.json()["key_value"]
+    personal_key_id = create_key_res.json()["id"]
+    assert personal_key_val.startswith("sk-claude-user-")
+
+    list_keys_res = client.get("/api/auth/api-keys", headers=headers1)
+    assert list_keys_res.status_code == 200
+    assert any(k["id"] == personal_key_id for k in list_keys_res.json()["keys"])
+
+    # Authenticate using the newly created personal API key
+    key_me_res = client.get("/api/auth/me", headers={"X-API-Key": personal_key_val})
+    assert key_me_res.status_code == 200
+    assert key_me_res.json()["id"] == reg.json()["id"]
+
+    # Delete the personal API key
+    del_key_res = client.delete(f"/api/auth/api-keys/{personal_key_id}", headers=headers1)
+    assert del_key_res.status_code == 200
+    assert client.get("/api/auth/me", headers={"X-API-Key": personal_key_val}).status_code == 401
+
+    # 4. Forgot password & Reset password (revokes old sessions and sets new password)
+    forgot_res = client.post("/api/auth/forgot-password", json={"identifier": email})
+    assert forgot_res.status_code == 200
+    otp_code = forgot_res.json()["dev_reset_code"]
+    assert len(otp_code) == 6
+
+    reset_res = client.post(
+        "/api/auth/reset-password",
+        json={
+            "identifier": email,
+            "reset_code": otp_code,
+            "new_password": "ResetPassword2026!",
+        },
+    )
+    assert reset_res.status_code == 200
+
+    # Old session token1 must now be revoked!
+    assert client.get("/api/auth/me", headers=headers1).status_code == 401
+
+    # Login with new password succeeds!
+    new_login = client.post(
+        "/api/auth/login",
+        json={"username": username, "password": "ResetPassword2026!"},
+    )
+    assert new_login.status_code == 200
+
+
