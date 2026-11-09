@@ -51,12 +51,34 @@ def create_llm(config: dict):
         )
 
 
+def is_llm_api_key_configured() -> bool:
+    """Check if an upstream LLM API key has been configured (not empty and not 'test')."""
+    import os
+    from app.config import settings
+
+    key = (
+        os.getenv("UPSTREAM_API_KEY")
+        or getattr(settings, "anthropic_api_key", "")
+        or getattr(settings, "openai_api_key", "")
+        or os.getenv("ANTHROPIC_API_KEY")
+        or os.getenv("OPENAI_API_KEY")
+        or ""
+    ).strip()
+    return bool(key and key != "test")
+
+
 def get_llm_for_model(
     model_id: Optional[str] = None,
     temperature: Optional[float] = None,
 ):
     """Return a cached or newly instantiated LLM for the requested model_id and temperature."""
     from app.config import settings, normalize_host_url
+
+    if not is_llm_api_key_configured():
+        raise RuntimeError(
+            "Hệ thống chưa được cấu hình API Key cho nhà cung cấp LLM. "
+            "Vui lòng liên hệ Quản trị viên (Admin) cấu hình API Key trong mục Cài đặt trước khi chat."
+        )
 
     target_model = (model_id or settings.llm_model or "claude-haiku-1").strip()
     target_temp = round(
@@ -79,9 +101,9 @@ def get_llm_for_model(
             "model": target_model,
             "temperature": target_temp,
             "max_tokens": settings.llm_max_tokens,
-            "anthropic_api_key": settings.anthropic_api_key or "test",
+            "anthropic_api_key": settings.anthropic_api_key or None,
             "anthropic_api_url": base_url or None,
-            "openai_api_key": settings.openai_api_key or "test",
+            "openai_api_key": settings.openai_api_key or None,
             "openai_api_base": base_url or None,
         }
         instance = create_llm(cfg)

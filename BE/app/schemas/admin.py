@@ -56,5 +56,8 @@ class UpdateModelConfigRequest(BaseModel):
 
 class UpdateUpstreamSettingsRequest(BaseModel):
     upstream_url: Optional[str] = None
+    provider: Optional[str] = None
     default_model: Optional[str] = None
     temperature: Optional[float] = None
+    api_key: Optional[str] = None
+    clear_api_key: Optional[bool] = False

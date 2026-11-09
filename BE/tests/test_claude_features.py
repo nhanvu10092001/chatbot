@@ -181,3 +181,45 @@ def test_thinking_tag_splitter() -> None:
 
     assert thinking_text == "Step 1: analyze query and plan."
     assert visible_text == "Final answer here!"
+
+
+def test_admin_settings_api_key_configuration(client: TestClient) -> None:
+    headers = {"X-API-Key": DEFAULT_ADMIN_KEY}
+
+    # 1. GET /api/admin/settings
+    res = client.get("/api/admin/settings", headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert "upstream_url" in data
+    assert "provider" in data
+    assert "has_api_key" in data
+
+    # 2. PUT /api/admin/settings with API key
+    put_res = client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={
+            "upstream_url": "http://localhost:8080",
+            "provider": "openai",
+            "api_key": "sk-test-super-secret-key-123456",
+            "temperature": 0.5,
+        },
+    )
+    assert put_res.status_code == 200
+    updated = put_res.json()
+    assert updated["has_api_key"] is True
+    assert updated["provider"] == "openai"
+    assert updated["temperature"] == 0.5
+    assert "••••" in updated["api_key_masked"]
+    assert "123456" not in updated["api_key_masked"]
+
+    # 3. PUT /api/admin/settings with clear_api_key
+    clear_res = client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={"clear_api_key": True},
+    )
+    assert clear_res.status_code == 200
+    cleared = clear_res.json()
+    assert cleared["has_api_key"] is False
+    assert cleared["api_key_masked"] == ""

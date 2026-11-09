@@ -19,11 +19,8 @@ router = APIRouter()
 
 @router.get("/api/config", response_model=ConfigStatusResponse)
 async def get_config():
-    has_key = bool(
-        getattr(settings, "anthropic_api_key", None)
-        or getattr(settings, "openai_api_key", None)
-    )
-    return ConfigStatusResponse(hasSystemKey=has_key)
+    from app.agent.llm import is_llm_api_key_configured
+    return ConfigStatusResponse(hasSystemKey=is_llm_api_key_configured())
 
 
 @router.get("/v1/models", response_model=ModelListResponse)

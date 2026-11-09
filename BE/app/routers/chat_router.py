@@ -99,6 +99,17 @@ async def ws_chat(websocket: WebSocket) -> None:
                     await websocket.send_json(err_payload)
                     continue
 
+                from app.agent.llm import is_llm_api_key_configured
+                if not is_llm_api_key_configured():
+                    err_payload = {
+                        "type": "error",
+                        "error": "Hệ thống chưa được cấu hình API Key cho nhà cung cấp LLM. Vui lòng liên hệ Quản trị viên (Admin) để cấu hình API Key trong mục Cài đặt trước khi chat.",
+                    }
+                    if session_id:
+                        err_payload["session_id"] = session_id
+                    await websocket.send_json(err_payload)
+                    continue
+
                 generate_title = raw.get("generate_title")
                 cfg_obj = raw.get("config") or {}
                 custom_sys = cfg_obj.get("systemInstruction") if isinstance(cfg_obj, dict) else None

@@ -1056,7 +1056,12 @@ async def update_current_user_profile(
 async def list_my_personal_api_keys(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """List Personal API Keys belonging to the currently authenticated user."""
+    """List Personal API Keys belonging to the currently authenticated user (Admin only)."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Quản trị viên (Admin) mới có quyền truy cập và quản lý API Key.",
+        )
     uid = str(current_user["id"])
     keys_out: List[Dict[str, Any]] = []
     seen_ids = set()
@@ -1115,7 +1120,12 @@ async def create_my_personal_api_key(
     req: CreatePersonalApiKeyRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Create a new Personal API Key scoped to the current user's entitlements."""
+    """Create a new Personal API Key scoped to the current user's entitlements (Admin only)."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Quản trị viên (Admin) mới có quyền tạo API Key.",
+        )
     uid = str(current_user["id"])
     clean_name = req.name.strip()
     if not clean_name:
@@ -1188,7 +1198,12 @@ async def delete_my_personal_api_key(
     key_id: str,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Revoke and delete a Personal API Key owned by the current user."""
+    """Revoke and delete a Personal API Key owned by the current user (Admin only)."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Quản trị viên (Admin) mới có quyền xóa API Key.",
+        )
     uid = str(current_user["id"])
     deleted = False
 

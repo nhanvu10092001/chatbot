@@ -136,10 +136,22 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
             seen.add(u)
             urls.append(u)
 
+    headers: Dict[str, str] = {}
+    current_key = (
+        os.getenv("UPSTREAM_API_KEY")
+        or getattr(settings, "anthropic_api_key", "")
+        or getattr(settings, "openai_api_key", "")
+        or os.getenv("ANTHROPIC_API_KEY")
+        or os.getenv("OPENAI_API_KEY")
+        or ""
+    )
+    if current_key and current_key.strip() and current_key.strip() != "test":
+        headers["Authorization"] = f"Bearer {current_key.strip()}"
+
     async with httpx.AsyncClient(timeout=4.0) as client:
         for url in urls:
             try:
-                resp = await client.get(url)
+                resp = await client.get(url, headers=headers)
                 if resp.status_code == 200:
                     payload = resp.json()
                     raw_list = payload.get("data", []) if isinstance(payload, dict) else []

@@ -7,7 +7,8 @@ import logging
 import os
 import re
 import secrets
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -91,9 +92,13 @@ async def admin_overview(_admin: Dict[str, Any] = Depends(require_admin)):
         except Exception:
             pass
 
+    has_key, masked_key = _get_current_api_key_status()
+
     return {
         "upstream_url": get_upstream_base_url(),
         "default_model": settings.llm_model,
+        "has_api_key": has_key,
+        "api_key_masked": masked_key,
         "total_models": len(models),
         "enabled_models": len(enabled_models),
         "total_users": total_users,
@@ -759,15 +764,37 @@ async def admin_delete_api_key(
     raise HTTPException(status_code=404, detail=f"API key '{key_id}' not found")
 
 
+def _get_current_api_key_status() -> Tuple[bool, str]:
+    current_key = (
+        os.getenv("UPSTREAM_API_KEY")
+        or getattr(settings, "anthropic_api_key", "")
+        or getattr(settings, "openai_api_key", "")
+        or os.getenv("ANTHROPIC_API_KEY")
+        or os.getenv("OPENAI_API_KEY")
+        or ""
+    ).strip()
+    has_key = bool(current_key and current_key != "test")
+    masked_key = ""
+    if has_key:
+        if len(current_key) <= 8:
+            masked_key = "••••••••"
+        else:
+            masked_key = f"{current_key[:4]}••••••••{current_key[-4:]}"
+    return has_key, masked_key
+
+
 @router.get("/admin/settings")
 async def admin_get_settings(_admin: Dict[str, Any] = Depends(require_admin)):
     """Return upstream proxy configuration and runtime model settings."""
+    has_key, masked_key = _get_current_api_key_status()
     return {
         "upstream_url": get_upstream_base_url(),
         "provider": settings.llm_provider,
         "default_model": settings.llm_model,
         "temperature": settings.llm_temperature,
         "recursion_limit": settings.recursion_limit,
+        "has_api_key": has_key,
+        "api_key_masked": masked_key,
     }
 
 
@@ -776,7 +803,7 @@ async def admin_update_settings(
     req: UpdateUpstreamSettingsRequest,
     _admin: Dict[str, Any] = Depends(require_admin),
 ):
-    """Update runtime upstream proxy URL, default model, or temperature."""
+    """Update runtime upstream proxy URL, provider, default model, temperature, or API key."""
     from app.agent.llm import clear_llm_cache
 
     if req.upstream_url is not None and req.upstream_url.strip():
@@ -786,10 +813,99 @@ async def admin_update_settings(
             f"{clean_url.rstrip('/')}/v1" if not clean_url.endswith("/v1") else clean_url
         )
         os.environ["UPSTREAM_PROXY_URL"] = clean_url
+
+    if req.provider is not None and req.provider.strip():
+        p = req.provider.strip().lower()
+        if p in ("claude", "openai"):
+            settings.llm_provider = p
+            os.environ["LLM_PROVIDER"] = p
+
     if req.default_model is not None and req.default_model.strip():
         settings.llm_model = req.default_model.strip()
+        os.environ["LLM_MODEL"] = req.default_model.strip()
+
     if req.temperature is not None:
         settings.llm_temperature = float(req.temperature)
+        os.environ["LLM_TEMPERATURE"] = str(req.temperature)
+
+    if req.clear_api_key:
+        settings.anthropic_api_key = ""
+        settings.openai_api_key = ""
+        os.environ["UPSTREAM_API_KEY"] = ""
+        os.environ["ANTHROPIC_API_KEY"] = ""
+        os.environ["OPENAI_API_KEY"] = ""
+    elif req.api_key is not None and req.api_key.strip():
+        clean_key = req.api_key.strip()
+        settings.anthropic_api_key = clean_key
+        settings.openai_api_key = clean_key
+        os.environ["UPSTREAM_API_KEY"] = clean_key
+        os.environ["ANTHROPIC_API_KEY"] = clean_key
+        os.environ["OPENAI_API_KEY"] = clean_key
 
     clear_llm_cache()
     return await admin_get_settings(_admin)
+
+
+@router.post("/admin/settings/test")
+async def admin_test_upstream_connection(
+    req: UpdateUpstreamSettingsRequest,
+    _admin: Dict[str, Any] = Depends(require_admin),
+):
+    """Test connectivity to upstream proxy and validate API key by querying models endpoint."""
+    raw_url = req.upstream_url.strip() if req.upstream_url and req.upstream_url.strip() else get_upstream_base_url()
+    target_url = normalize_host_url(raw_url).rstrip("/")
+
+    target_key = (
+        req.api_key.strip()
+        if req.api_key is not None and req.api_key.strip()
+        else (
+            os.getenv("UPSTREAM_API_KEY")
+            or getattr(settings, "anthropic_api_key", "")
+            or getattr(settings, "openai_api_key", "")
+            or os.getenv("ANTHROPIC_API_KEY")
+            or os.getenv("OPENAI_API_KEY")
+            or ""
+        ).strip()
+    )
+    if req.clear_api_key:
+        target_key = ""
+
+    headers: Dict[str, str] = {}
+    if target_key and target_key != "test":
+        headers["Authorization"] = f"Bearer {target_key}"
+
+    candidate_urls = [
+        f"{target_url}/v1/models",
+        f"{target_url}/models",
+    ]
+    seen = set()
+    urls = []
+    for u in candidate_urls:
+        if u not in seen:
+            seen.add(u)
+            urls.append(u)
+
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        last_error = None
+        for url in urls:
+            try:
+                resp = await client.get(url, headers=headers)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    raw_list = payload.get("data", []) if isinstance(payload, dict) else []
+                    model_count = len(raw_list) if isinstance(raw_list, list) else 0
+                    return {
+                        "ok": True,
+                        "status_code": 200,
+                        "message": f"Kết nối thành công! Đã phát hiện {model_count} models từ {url}.",
+                        "url": url,
+                        "model_count": model_count,
+                    }
+                else:
+                    last_error = f"HTTP {resp.status_code}: {resp.text[:150]}"
+            except Exception as e:
+                last_error = str(e)
+        return {
+            "ok": False,
+            "message": f"Không thể kết nối tới upstream proxy ({last_error or 'Lỗi không xác định'}).",
+        }

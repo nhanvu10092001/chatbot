@@ -8,9 +8,22 @@
 import { ApiKeyAdminItem, UpstreamModelItem, UserAdminItem } from '../types';
 
 export interface AdminSettingsPayload {
+  upstream_url?: string;
+  provider?: string;
+  default_model?: string;
+  temperature?: number;
+  api_key?: string;
+  clear_api_key?: boolean;
+}
+
+export interface AdminSettingsResponse {
   upstream_url: string;
+  provider: string;
   default_model: string;
   temperature: number;
+  recursion_limit?: number;
+  has_api_key?: boolean;
+  api_key_masked?: string;
 }
 
 export async function fetchAllAdminConsoleData(apiBase: string) {
@@ -26,7 +39,7 @@ export async function fetchAllAdminConsoleData(apiBase: string) {
   const apiKeys: ApiKeyAdminItem[] = keysRes.ok ? (await keysRes.json()).api_keys || [] : [];
   const models: UpstreamModelItem[] = modelsRes.ok ? (await modelsRes.json()).models || [] : [];
   const overview: any = ovRes.ok ? await ovRes.json() : null;
-  const settings: AdminSettingsPayload | null = setRes.ok ? await setRes.json() : null;
+  const settings: AdminSettingsResponse | null = setRes.ok ? await setRes.json() : null;
 
   return { users, apiKeys, models, overview, settings };
 }
@@ -122,6 +135,17 @@ export async function saveAdminRuntimeSettings(
 ) {
   return fetch(`${apiBase}/api/admin/settings`, {
     method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function testAdminUpstreamConnection(
+  apiBase: string,
+  payload: AdminSettingsPayload
+) {
+  return fetch(`${apiBase}/api/admin/settings/test`, {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });

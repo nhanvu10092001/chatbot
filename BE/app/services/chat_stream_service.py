@@ -387,6 +387,16 @@ async def stream_chat_to_ws(
         if not effective_model_id:
             effective_model_id = key_info.get("default_model")
 
+    from app.agent.llm import is_llm_api_key_configured
+    if not is_llm_api_key_configured():
+        await sender.send_json(
+            {
+                "type": "error",
+                "error": "Hệ thống chưa được cấu hình API Key cho nhà cung cấp LLM. Vui lòng liên hệ Quản trị viên (Admin) để cấu hình API Key trong mục Cài đặt trước khi chat.",
+            }
+        )
+        return
+
     last_user_msg = ""
     last_attachments: Optional[List[dict[str, Any]]] = None
     for msg in reversed(messages):
