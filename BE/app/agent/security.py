@@ -41,7 +41,7 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
     """Scans the latest user message for potential prompt injection, jailbreaking, or leaks."""
     if llm is None:
         services = get_services()
-        llm = services.llm
+        llm = getattr(services, "llm", None)
 
     if llm is None:
         raise RuntimeError("Không tìm thấy mô hình LLM để thực hiện kiểm tra bảo mật (prompt injection guardrail).")

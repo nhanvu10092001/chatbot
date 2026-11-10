@@ -20,7 +20,6 @@ class ServiceBundle:
 
     def __init__(
         self,
-        llm: object,
         embeddings: object,
         rag_config: dict,
         rag_plugin: Optional[object] = None,
@@ -29,7 +28,6 @@ class ServiceBundle:
         deletion_service: Optional[object] = None,
         reranker: Optional[object] = None,
     ):
-        self.llm = llm
         self.embeddings = embeddings
         self.rag_config = rag_config
         self._rag_plugin = rag_plugin
@@ -102,7 +100,7 @@ class ServiceBundle:
                 if self._reranker is None:
                     from llm_utils_reranker import RerankerFactory
 
-                    self._reranker = RerankerFactory.create_reranker(self.rag_config, llm=self.llm)
+                    self._reranker = RerankerFactory.create_reranker(self.rag_config)
         return self._reranker
 
     @reranker.setter
@@ -132,7 +130,6 @@ def _initialize_services() -> ServiceBundle:
     logger.info("Core Embeddings initialized (LLMs are dynamically created per-user from user settings).")
 
     return ServiceBundle(
-        llm=None,
         embeddings=embeddings,
         rag_config=rag_cfg,
     )

@@ -78,6 +78,7 @@ from app.agent.tools.scope import (
     _get_turn_user_id,
     _is_storage_ref_allowed,
     _resolve_effective_file_ids,
+    get_turn_user_id,
 )
 from app.agent.tools.web_tools import (
     GetCurrentTimeInput,
@@ -109,6 +110,7 @@ __all__ = [
     "get_services",
     "_extract_text_from_llm_content",
     "_get_turn_user_id",
+    "get_turn_user_id",
     "_get_turn_scope",
     "_resolve_effective_file_ids",
     "_is_storage_ref_allowed",
