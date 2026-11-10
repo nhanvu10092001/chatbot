@@ -11,7 +11,7 @@ embeddings:
   provider: "openai"
   openai:
     model: "nomic-ai/nomic-embed-text-v1.5"
-    base_url: "http://host.docker.internal:8082/v1"
+    base_url: "http://embedding:8000/v1"
     api_key: "test"
     check_embedding_ctx_length: false
     tiktoken_enabled: false

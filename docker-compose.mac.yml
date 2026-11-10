@@ -113,6 +113,34 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # Embedding Server Microservice (nomic-embed-text-v1.5 via llama.cpp)
+  # ---------------------------------------------------------------------------
+  embedding:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: graph_rag_embedding
+    restart: unless-stopped
+    ports:
+      - "8082:8000"
+    volumes:
+      - embedding_cache:/root/.cache/llama.cpp
+    command: >
+      --hf-repo nomic-ai/nomic-embed-text-v1.5-GGUF
+      --hf-file nomic-embed-text-v1.5.f16.gguf
+      --host 0.0.0.0
+      --port 8000
+      --embedding
+      --alias nomic-ai/nomic-embed-text-v1.5
+      -c 4096
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://embedding:8000/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - graph_rag_net
+
   backend:
     build:
       context: .
@@ -147,7 +175,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-haiku-1}
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
-      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: 8000
       CORS_ORIGINS: "http://frontend:3000"
@@ -176,6 +204,8 @@ services:
       langfuse:
         condition: service_started
       mcp-server:
+        condition: service_healthy
+      embedding:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://backend:8000/health || exit 1"]
@@ -231,7 +261,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-haiku-1}
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
-      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
@@ -239,6 +269,8 @@ services:
       postgres:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      embedding:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://mcp-server:8003/health || exit 1"]
@@ -363,7 +395,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-haiku-1}
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
-      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
@@ -375,6 +407,8 @@ services:
       postgres:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      embedding:
         condition: service_healthy
     volumes:
       - ./BE:/app/BE
@@ -422,7 +456,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-haiku-1}
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-openai}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
-      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://host.docker.internal:8082/v1}
+      EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
@@ -434,6 +468,8 @@ services:
       postgres:
         condition: service_healthy
       minio:
+        condition: service_healthy
+      embedding:
         condition: service_healthy
     volumes:
       - ./BE:/app/BE
@@ -513,3 +549,4 @@ volumes:
   kafka_data:
   clip_model_cache:
   mcp_model_cache:
+  embedding_cache:
