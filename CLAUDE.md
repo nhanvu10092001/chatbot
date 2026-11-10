@@ -190,11 +190,11 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
     - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/api/auth/api-keys` Personal API Key CRUD).
-    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
+    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`). Admin settings read/write the **upstream proxy config** fields (`upstream_provider`, `upstream_default_model`, `upstream_temperature`, `upstream_api_key`, `upstream_url`) defined in `BE/app/config.py` — these are for model-catalog discovery only, not per-user chat LLMs.
     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
     - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
-    - Liveness probe endpoint directly registered on FastAPI application: `GET /health` (no-auth healthcheck).
+    - Liveness probe endpoint directly registered on FastAPI application: `GET /health` → `{"status": "ok"}` (no-auth, used by both `docker-compose.yml` and `docker-compose.mac.yml` healthchecks).
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
@@ -330,3 +330,57 @@ docker compose up postgres minio kafka kafka-init clip-service langfuse -d
   python -m workers.delete_worker
   python -m workers.dlq_scheduler
   ```
+
+
+---
+
+## Configuration: Upstream Proxy Settings
+
+`BE/app/config.py` `Settings` class exposes these fields for the **upstream model-catalog proxy** (admin model discovery only — NOT per-user chat LLMs):
+
+| Field | Env Var | Purpose |
+|---|---|---|
+| `upstream_provider` | `LLM_PROVIDER` | Proxy type hint: `"claude"` or `"openai"` |
+| `upstream_default_model` | `LLM_MODEL` | Reference model for admin display |
+| `upstream_temperature` | `LLM_TEMPERATURE` | Admin-managed default temperature |
+| `upstream_api_key` | `UPSTREAM_API_KEY` | API key for the upstream proxy |
+| `upstream_url` | `UPSTREAM_PROXY_URL` | Base URL e.g. `http://host.docker.internal:8080` |
+
+> **Do NOT confuse these with per-user LLM settings.** Per-user LLM configs live in `users.llm_provider`, `users.llm_host`, `users.llm_api_key`, `users.llm_model` (PostgreSQL) and are managed via `llm_provider_service.py`.
+
+---
+
+## Testing Gotchas
+
+### pytest hangs locally (without Docker)
+
+The full test suite **hangs indefinitely** when run locally without the Docker stack because:
+
+1. **`LANGFUSE_ENABLED=true`** in `BE/.env` → Langfuse SDK starts a background TCP thread to `langfuse:3000`. The hostname `langfuse` resolves via local DNS to your Docker host IP. If Docker is not running, the socket stays in `SYN_SENT` forever.
+2. **`PG_HOST=postgres`** → resolves similarly. `app/database.py` calls `create_engine()` at module level; the first actual DB query hangs.
+
+**Safe way to run tests locally:**
+
+```bash
+# Run only tests that don't need DB or Langfuse:
+cd /Users/si/Documents/Self_Project/chatbot
+LANGFUSE_ENABLED=false uv run --directory BE pytest \
+  tests/test_message_sanitizer.py \
+  tests/test_prompt_injection_guard.py \
+  tests/test_sync_async_fixes.py \
+  -v
+
+# Tests requiring DB (test_per_turn_file_scope, test_user_llm_provider, test_zero_trust_auth, etc.)
+# must be run inside Docker or with a live PostgreSQL instance.
+
+# Full suite: only run with Docker stack up
+docker compose up -d  # then:
+LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
+```
+
+**Tests that hang without infrastructure:**
+- `test_zero_trust_auth.py` — imports `app.main` → triggers DB engine init
+- `test_per_turn_file_scope.py` — uses `SessionLocal` directly
+- `test_user_llm_provider.py` — uses `SessionLocal` directly
+- `test_chat_router_langfuse.py` — Langfuse SDK init
+- `test_langfuse_service.py` — Langfuse SDK init (run with `LANGFUSE_ENABLED=false`)
