@@ -316,7 +316,13 @@ export default function ChatMessageItem({
             )}
 
           {/* Thinking Accordion */}
-          {message.thinking && <ThinkingPanel thinking={message.thinking} />}
+          {message.thinking && (
+            <ThinkingPanel
+              thinking={message.thinking}
+              isStreaming={isStreaming && isLastMessage}
+              hasContent={Boolean(message.content && message.content.trim().length > 0)}
+            />
+          )}
 
           {/* Streaming Initial Sparkle Indicator when empty */}
           {isStreaming &&

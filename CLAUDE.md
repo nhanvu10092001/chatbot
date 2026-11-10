@@ -394,4 +394,6 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
 - **Mutex Guard in `handleSendMessage` (`FE/src/App.tsx`)**: Uses `isSendingMessageRef` to synchronously prevent race condition double-invocations before async token validation finishes.
 - **Vietnamese IME & Send Debounce (`FE/src/components/chat/ChatComposer.tsx`)**: Gated with `e.nativeEvent.isComposing` to prevent composition Enter triggers; 450ms safety cooldown on the Stop button prevents accidental clicks from rapid mouse double-clicks on the Send button.
 - **Task Preemption Supereeding (`BE/app/routers/chat_router.py`, `BE/app/services/chat_stream_service.py`)**: When a session task is superseded by a newer message, `_superseded = True` suppresses spurious `{"type": "cancelled"}` frames. All stream frames explicitly tag `session_id`.
+- **Smart Auto Thinking Panel (`FE/src/components/ThinkingPanel.tsx`)**: Streams reasoning in real-time in a dedicated card with elapsed timer; auto-expands while thinking tokens arrive and auto-collapses when prose answer starts; supports manual expand/collapse toggle and clipboard copy.
+
 

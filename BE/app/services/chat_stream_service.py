@@ -578,31 +578,52 @@ async def stream_chat_to_ws(
                                         chunk_text += str(p["text"])
                                 else:
                                     chunk_text += str(p)
+                        add_kw = getattr(chunk, "additional_kwargs", {}) or {}
+                        r_content = add_kw.get("reasoning_content") or add_kw.get("reasoning")
+                        if r_content and isinstance(r_content, str):
+                            chunk_thinking += r_content
+
                         if chunk_thinking:
-                            await websocket.send_json({"type": "thinking_delta", "content": chunk_thinking})
+                            t_payload: dict[str, Any] = {"type": "thinking_delta", "content": chunk_thinking}
+                            if session_id:
+                                t_payload["session_id"] = session_id
+                            await websocket.send_json(t_payload)
                         if chunk_text:
                             t_out, txt_out = direct_splitter.feed(chunk_text)
                             if t_out:
-                                await websocket.send_json({"type": "thinking_delta", "content": t_out})
+                                t_payload = {"type": "thinking_delta", "content": t_out}
+                                if session_id:
+                                    t_payload["session_id"] = session_id
+                                await websocket.send_json(t_payload)
                             if txt_out:
                                 accumulated_direct += txt_out
-                                await websocket.send_json(
-                                    {
-                                        "type": "text_delta",
-                                        "text": txt_out,
-                                        "content": txt_out,
-                                    }
-                                )
+                                txt_payload: dict[str, Any] = {
+                                    "type": "text_delta",
+                                    "text": txt_out,
+                                    "content": txt_out,
+                                }
+                                if session_id:
+                                    txt_payload["session_id"] = session_id
+                                await websocket.send_json(txt_payload)
 
                     rem_think, rem_txt = direct_splitter.flush()
                     if rem_think:
-                        await websocket.send_json({"type": "thinking_delta", "content": rem_think})
+                        t_payload = {"type": "thinking_delta", "content": rem_think}
+                        if session_id:
+                            t_payload["session_id"] = session_id
+                        await websocket.send_json(t_payload)
                     if rem_txt:
                         accumulated_direct += rem_txt
-                        await websocket.send_json({"type": "text_delta", "text": rem_txt, "content": rem_txt})
+                        txt_payload = {"type": "text_delta", "text": rem_txt, "content": rem_txt}
+                        if session_id:
+                            txt_payload["session_id"] = session_id
+                        await websocket.send_json(txt_payload)
 
                     await _emit_auto_title(accumulated_direct)
-                    await websocket.send_json({"type": "done"})
+                    done_payload = {"type": "done"}
+                    if session_id:
+                        done_payload["session_id"] = session_id
+                    await websocket.send_json(done_payload)
                     return
             except Exception as e:
                 if accumulated_direct:
@@ -725,21 +746,30 @@ async def stream_chat_to_ws(
                             extracted_text = "".join(text_parts)
                             extracted_thinking = "".join(thinking_parts)
 
-                        additional_kwargs = getattr(chunk, "additional_kwargs", {})
-                        reasoning_content = additional_kwargs.get("reasoning_content")
+                        additional_kwargs = getattr(chunk, "additional_kwargs", {}) or {}
+                        reasoning_content = additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")
                         if reasoning_content and isinstance(reasoning_content, str):
                             extracted_thinking += reasoning_content
 
                         if extracted_thinking:
-                            await websocket.send_json({"type": "thinking_delta", "content": extracted_thinking})
+                            t_payload = {"type": "thinking_delta", "content": extracted_thinking}
+                            if session_id:
+                                t_payload["session_id"] = session_id
+                            await websocket.send_json(t_payload)
 
                         if extracted_text:
                             t_out, txt_out = agent_splitter.feed(extracted_text)
                             if t_out:
-                                await websocket.send_json({"type": "thinking_delta", "content": t_out})
+                                t_payload = {"type": "thinking_delta", "content": t_out}
+                                if session_id:
+                                    t_payload["session_id"] = session_id
+                                await websocket.send_json(t_payload)
                             if txt_out:
                                 accumulated_agent_text += txt_out
-                                await websocket.send_json({"type": "text_delta", "text": txt_out, "content": txt_out})
+                                txt_payload = {"type": "text_delta", "text": txt_out, "content": txt_out}
+                                if session_id:
+                                    txt_payload["session_id"] = session_id
+                                await websocket.send_json(txt_payload)
 
             elif kind == "on_tool_start":
                 tool_name = event.get("name")
@@ -803,10 +833,16 @@ async def stream_chat_to_ws(
 
         rem_think, rem_txt = agent_splitter.flush()
         if rem_think:
-            await websocket.send_json({"type": "thinking_delta", "content": rem_think})
+            t_payload = {"type": "thinking_delta", "content": rem_think}
+            if session_id:
+                t_payload["session_id"] = session_id
+            await websocket.send_json(t_payload)
         if rem_txt:
             accumulated_agent_text += rem_txt
-            await websocket.send_json({"type": "text_delta", "text": rem_txt, "content": rem_txt})
+            txt_payload = {"type": "text_delta", "text": rem_txt, "content": rem_txt}
+            if session_id:
+                txt_payload["session_id"] = session_id
+            await websocket.send_json(txt_payload)
 
         await _emit_auto_title(accumulated_agent_text)
         done_payload: dict[str, Any] = {"type": "done"}
