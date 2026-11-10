@@ -591,10 +591,7 @@ async def stream_chat_to_ws(
                 route_res = get_router_service().route(last_user_msg)
                 if route_res.route == "direct":
                     logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
-                    if effective_model_id or temperature is not None:
-                        llm = get_llm_for_model(model_id=effective_model_id, temperature=temperature)
-                    else:
-                        llm = get_services().llm
+                    llm = get_llm_for_model(model_id=effective_model_id, temperature=temperature, user_id=user_id)
                     direct_msgs = sanitize_and_normalize_messages(messages)
                     if not direct_msgs:
                         direct_msgs = [HumanMessage(content=last_user_msg)]
@@ -705,14 +702,12 @@ async def stream_chat_to_ws(
             "run_name": "MainAgent",
         }
 
-        if effective_model_id or temperature is not None or (enabled_tools is not None and "*" not in enabled_tools):
-            active_graph = get_compiled_graph(
-                model_id=effective_model_id,
-                temperature=temperature,
-                enabled_tools=enabled_tools,
-            )
-        else:
-            active_graph = get_compiled_graph()
+        active_graph = get_compiled_graph(
+            model_id=effective_model_id,
+            temperature=temperature,
+            enabled_tools=enabled_tools,
+            user_id=user_id,
+        )
 
         async for event in active_graph.astream_events(
             {"messages": formatted_messages},

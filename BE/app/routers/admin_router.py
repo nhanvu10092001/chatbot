@@ -38,6 +38,7 @@ from app.services.auth_service import (
     is_db_online,
     list_all_models_sync,
 )
+from app.services.llm_provider_service import mask_api_key
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.routers.admin_router")
@@ -151,6 +152,11 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
                             ),
                             "last_login_at": r.last_login_at.isoformat() if r.last_login_at else None,
                             "created_at": r.created_at.isoformat() if r.created_at else None,
+                            "llm_provider": r.llm_provider,
+                            "llm_host": r.llm_host,
+                            "llm_model": r.llm_model,
+                            "llm_api_key_masked": mask_api_key(r.llm_api_key),
+                            "has_llm_api_key": bool(r.llm_api_key),
                         }
                         for r in rows
                     ]
@@ -177,6 +183,11 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
                 "is_locked": bool(isinstance(lu, datetime) and lu > now),
                 "last_login_at": u.get("last_login_at"),
                 "created_at": u.get("created_at"),
+                "llm_provider": u.get("llm_provider"),
+                "llm_host": u.get("llm_host"),
+                "llm_model": u.get("llm_model"),
+                "llm_api_key_masked": mask_api_key(u.get("llm_api_key")),
+                "has_llm_api_key": bool(u.get("llm_api_key")),
             }
         )
     return {"users": users_list}
@@ -417,6 +428,49 @@ async def admin_delete_user(
         if _MEMORY_SESSIONS[sid].get("user_id") == clean_id:
             del _MEMORY_SESSIONS[sid]
     return {"deleted": True, "id": clean_id}
+
+
+@router.get("/admin/users/{user_id}/api-key")
+async def admin_get_user_api_key(
+    user_id: str,
+    _admin: Dict[str, Any] = Depends(require_admin),
+):
+    """Retrieve unmasked LLM API key for a specific user (Admin monitoring only)."""
+    ensure_seed_data_sync()
+    clean_id = user_id.strip()
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import User
+
+            with SessionLocal() as db:
+                u = db.query(User).filter(User.id == clean_id).first()
+                if not u:
+                    raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+                return {
+                    "user_id": u.id,
+                    "username": u.username,
+                    "provider": u.llm_provider,
+                    "host": u.llm_host,
+                    "api_key": u.llm_api_key or "",
+                    "model": u.llm_model,
+                }
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    u_mem = _MEMORY_USERS.get(clean_id)
+    if not u_mem:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+    return {
+        "user_id": u_mem["id"],
+        "username": u_mem["username"],
+        "provider": u_mem.get("llm_provider"),
+        "host": u_mem.get("llm_host"),
+        "api_key": u_mem.get("llm_api_key") or "",
+        "model": u_mem.get("llm_model"),
+    }
 
 
 @router.get("/admin/tools")

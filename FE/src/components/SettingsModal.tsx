@@ -22,11 +22,23 @@ import {
   AlertCircle,
   LogOut,
   RefreshCw,
+  Bot,
+  Cpu,
+  Eye,
+  EyeOff,
+  Sparkles,
+  Server,
 } from 'lucide-react';
-import { AuthSession, ModelConfig, UpstreamModelItem } from '../types';
+import { AuthSession, ModelConfig, UpstreamModelItem, SupportedProviderItem, ProviderModelItem } from '../types';
 import { setAccessToken } from '../authClient';
+import {
+  fetchUserLLMSettings,
+  fetchProviderModels,
+  saveUserLLMSettings,
+  deleteUserLLMSettings,
+} from '../api/userApi';
 
-export type SettingsTabId = 'preferences' | 'profile' | 'security' | 'apikeys';
+export type SettingsTabId = 'provider' | 'preferences' | 'profile' | 'security' | 'apikeys';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -105,15 +117,60 @@ export default function SettingsModal({
   const [copiedKey, setCopiedKey] = useState(false);
   const [keyCreating, setKeyCreating] = useState(false);
 
+  // Tab 0: AI Provider & Model State
+  const [supportedProviders, setSupportedProviders] = useState<SupportedProviderItem[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState<string>('google_genai');
+  const [providerHost, setProviderHost] = useState<string>('');
+  const [providerApiKey, setProviderApiKey] = useState<string>('');
+  const [showApiKey, setShowApiKey] = useState<boolean>(false);
+  const [hasSavedKey, setHasSavedKey] = useState<boolean>(false);
+  const [savedMaskedKey, setSavedMaskedKey] = useState<string>('');
+  const [fetchedModels, setFetchedModels] = useState<ProviderModelItem[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [fetchingModels, setFetchingModels] = useState<boolean>(false);
+  const [savingProvider, setSavingProvider] = useState<boolean>(false);
+  const [hasConfiguredLLM, setHasConfiguredLLM] = useState<boolean>(false);
+
   // Feedback banners
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
 
+  const loadUserLLMConfig = useCallback(async () => {
+    try {
+      const data = await fetchUserLLMSettings(apiBase);
+      if (data) {
+        if (Array.isArray(data.supported_providers)) {
+          setSupportedProviders(data.supported_providers);
+        }
+        if (data.provider) {
+          setSelectedProvider(data.provider);
+          setProviderHost(data.host || '');
+          setSavedMaskedKey(data.api_key_masked || '');
+          setHasSavedKey(data.has_api_key);
+          setSelectedModel(data.model || '');
+          setHasConfiguredLLM(data.has_configured);
+          if (Array.isArray(data.models_cache) && data.models_cache.length > 0) {
+            setFetchedModels(data.models_cache);
+          }
+        } else if (data.supported_providers && data.supported_providers.length > 0) {
+          const defP = data.supported_providers[0];
+          setSelectedProvider(defP.id);
+          setProviderHost(defP.default_host);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [apiBase]);
+
   useEffect(() => {
     if (isOpen) {
-      if (initialTab === 'apikeys' && authSession?.role !== 'admin') {
-        setActiveTab('preferences');
+      loadUserLLMConfig();
+      if (!authSession?.has_llm_configured) {
+        setActiveTab('provider');
+      } else if (initialTab === 'apikeys' && authSession?.role !== 'admin') {
+        setActiveTab('provider');
       } else {
         setActiveTab(initialTab);
       }
@@ -127,10 +184,10 @@ export default function SettingsModal({
         setFullName(authSession.full_name || authSession.name || '');
         setUsername(authSession.username || '');
         setEmail(authSession.email || '');
-        setDefaultModel(authSession.default_model || models[0]?.id || 'claude-sonnet-4-6');
+        setDefaultModel(authSession.default_model || models[0]?.id || '');
       }
     }
-  }, [isOpen, initialTab, config, authSession, models]);
+  }, [isOpen, initialTab, config, authSession, models, loadUserLLMConfig]);
 
   const loadActiveSessions = useCallback(async () => {
     if (!authSession) return;
@@ -355,6 +412,121 @@ export default function SettingsModal({
     }
   };
 
+  const currentProviderMeta = supportedProviders.find((p) => p.id === selectedProvider);
+
+  const handleProviderSelectChange = (newP: string) => {
+    setSelectedProvider(newP);
+    const meta = supportedProviders.find((p) => p.id === newP);
+    if (meta) {
+      setProviderHost(meta.default_host);
+    }
+    setFetchedModels([]);
+    setSelectedModel('');
+    setProviderApiKey('');
+    setHasSavedKey(false);
+    setSavedMaskedKey('');
+  };
+
+  const handleFetchModels = async () => {
+    if (!selectedProvider) return;
+    setFetchingModels(true);
+    setStatusMsg(null);
+    try {
+      const data = await fetchProviderModels(apiBase, selectedProvider, providerHost, providerApiKey);
+      const mList = Array.isArray(data.models) ? data.models : [];
+      setFetchedModels(mList);
+      if (mList.length > 0) {
+        if (!selectedModel || !mList.some((m) => m.id === selectedModel)) {
+          setSelectedModel(mList[0].id);
+        }
+        setStatusMsg({
+          type: 'success',
+          text: data.message || `Đã kết nối thành công và tải được ${mList.length} models!`,
+        });
+      } else {
+        setStatusMsg({ type: 'error', text: 'Không tìm thấy model nào từ nhà cung cấp này.' });
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Không thể lấy danh sách models từ Provider.' });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleSaveProviderConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProvider) return;
+    if (!selectedModel) {
+      setStatusMsg({
+        type: 'error',
+        text: 'Vui lòng bấm "Kết nối & Tải danh sách Models" và chọn một Model từ danh sách trước khi lưu.',
+      });
+      return;
+    }
+    setSavingProvider(true);
+    setStatusMsg(null);
+    try {
+      const res = await saveUserLLMSettings(apiBase, {
+        provider: selectedProvider,
+        host: providerHost.trim() || undefined,
+        api_key: providerApiKey.trim() || undefined,
+        model: selectedModel,
+        models_cache: fetchedModels,
+      });
+      setHasConfiguredLLM(true);
+      setStatusMsg({
+        type: 'success',
+        text: res.message || 'Đã lưu cấu hình Nhà cung cấp AI thành công!',
+      });
+      if (authSession && onProfileUpdated) {
+        onProfileUpdated({
+          ...authSession,
+          has_llm_configured: true,
+          llm_provider: selectedProvider,
+          llm_model: selectedModel,
+          default_model: selectedModel,
+          models: fetchedModels.map((m) => ({
+            id: m.id,
+            name: m.name,
+            display_name: m.name,
+            supports_vision: m.supports_vision,
+            supports_thinking: m.supports_thinking,
+          })),
+        });
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Lưu cấu hình thất bại.' });
+    } finally {
+      setSavingProvider(false);
+    }
+  };
+
+  const handleResetProviderConfig = async () => {
+    if (!confirm('Bạn có chắc chắn muốn xóa cấu hình LLM cá nhân?')) return;
+    try {
+      await deleteUserLLMSettings(apiBase);
+      setHasConfiguredLLM(false);
+      setSelectedModel('');
+      setFetchedModels([]);
+      setProviderApiKey('');
+      setHasSavedKey(false);
+      setSavedMaskedKey('');
+      setStatusMsg({ type: 'success', text: 'Đã xóa cấu hình LLM cá nhân.' });
+      if (authSession && onProfileUpdated) {
+        onProfileUpdated({
+          ...authSession,
+          has_llm_configured: false,
+          llm_provider: '',
+          llm_model: '',
+          default_model: '',
+          models: [],
+        });
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Không thể xóa cấu hình.' });
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141413]/40 backdrop-blur-[2px] transition-opacity duration-200 font-sans">
       <div
@@ -380,14 +552,34 @@ export default function SettingsModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="grid grid-cols-4 gap-1 px-4 py-2 bg-[#EAE4D3]/55 dark:bg-zinc-800/70 border-b border-[#E5E0D6] dark:border-zinc-800 text-xs">
+        <div className="flex flex-wrap items-center gap-1 px-4 py-2 bg-[#EAE4D3]/55 dark:bg-zinc-800/70 border-b border-[#E5E0D6] dark:border-zinc-800 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('provider');
+              setStatusMsg(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
+              activeTab === 'provider'
+                ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
+                : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
+            }`}
+            id="settings-tab-provider"
+          >
+            <Bot className="size-3.5 text-[#c96442]" />
+            <span className="truncate">Nhà cung cấp AI</span>
+            {!hasConfiguredLLM && (
+              <span className="w-1.5 h-1.5 rounded-full bg-[#c96442] animate-pulse" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
               setActiveTab('preferences');
               setStatusMsg(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
               activeTab === 'preferences'
                 ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
                 : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
@@ -404,7 +596,7 @@ export default function SettingsModal({
               setActiveTab('profile');
               setStatusMsg(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
               activeTab === 'profile'
                 ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
                 : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
@@ -421,7 +613,7 @@ export default function SettingsModal({
               setActiveTab('security');
               setStatusMsg(null);
             }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
               activeTab === 'security'
                 ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
                 : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
@@ -439,7 +631,7 @@ export default function SettingsModal({
                 setActiveTab('apikeys');
                 setStatusMsg(null);
               }}
-              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
                 activeTab === 'apikeys'
                   ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
                   : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
@@ -469,6 +661,213 @@ export default function SettingsModal({
               )}
               <span>{statusMsg.text}</span>
             </div>
+          )}
+
+          {/* TAB 0: AI PROVIDER & MODEL */}
+          {activeTab === 'provider' && (
+            <form onSubmit={handleSaveProviderConfig} className="space-y-5">
+              <div className="p-4 rounded-xl bg-white dark:bg-zinc-950 border border-[#E5E0D6] dark:border-zinc-800 space-y-1.5 shadow-2xs">
+                <div className="flex items-center gap-2">
+                  <Bot className="size-4 text-[#c96442]" />
+                  <h3 className="text-sm font-semibold text-[#141413] dark:text-white">
+                    Cấu hình Nhà cung cấp LLM (Hệ sinh thái LangChain)
+                  </h3>
+                </div>
+                <p className="text-xs text-[#5b5950] dark:text-zinc-400 leading-relaxed">
+                  Hệ thống không sử dụng LLM mặc định. Bạn cần tự cấu hình Nhà cung cấp (Provider), Host, API Key và chọn Model khả dụng để bắt đầu trò chuyện.
+                </p>
+              </div>
+
+              {/* Provider Selection */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center gap-1.5">
+                  <Cpu className="size-3.5 text-[#c96442]" />
+                  <span>1. Chọn Nhà cung cấp AI:</span>
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                  {supportedProviders.map((p) => {
+                    const isSelected = selectedProvider === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleProviderSelectChange(p.id)}
+                        className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
+                          isSelected
+                            ? 'bg-white dark:bg-zinc-800 border-[#c96442] shadow-sm text-[#141413] dark:text-white ring-1 ring-[#c96442]'
+                            : 'bg-white/60 dark:bg-zinc-950/60 border-[#E5E0D6] dark:border-zinc-800 text-[#5b5950] dark:text-zinc-400 hover:border-[#c96442]/50'
+                        }`}
+                      >
+                        <div className="font-medium text-xs truncate">{p.name}</div>
+                        <div className="text-[10px] text-[#8a8780] dark:text-zinc-500 font-mono mt-1">
+                          {p.requires_api_key ? 'Key yêu cầu' : 'Không cần key'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {currentProviderMeta && (
+                  <p className="text-[11px] text-[#8a8780] dark:text-zinc-400 italic">
+                    {currentProviderMeta.description}
+                  </p>
+                )}
+              </div>
+
+              {/* Host & API Key */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Host */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Server className="size-3.5 text-[#c96442]" />
+                      <span>Endpoint / Base URL:</span>
+                    </span>
+                    {currentProviderMeta && providerHost !== currentProviderMeta.default_host && (
+                      <button
+                        type="button"
+                        onClick={() => setProviderHost(currentProviderMeta.default_host)}
+                        className="text-[11px] text-[#c96442] hover:underline cursor-pointer"
+                      >
+                        Mặc định
+                      </button>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    value={providerHost}
+                    onChange={(e) => setProviderHost(e.target.value)}
+                    placeholder={currentProviderMeta?.default_host || 'https://...'}
+                    className="w-full bg-white dark:bg-zinc-950 border border-[#E5E0D6] dark:border-zinc-700 focus:border-[#c96442] rounded-xl px-3 py-2 text-xs font-mono text-[#141413] dark:text-white focus:outline-none transition"
+                  />
+                </div>
+
+                {/* API Key */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center justify-between">
+                    <span>
+                      API Key: {currentProviderMeta?.requires_api_key ? <span className="text-[#b53333]">*</span> : <span className="text-[#8a8780] text-[10px]">(Tùy chọn)</span>}
+                    </span>
+                    {hasSavedKey && savedMaskedKey && (
+                      <span className="text-[11px] font-mono text-[#8a8780]">
+                        Đã lưu: {savedMaskedKey}
+                      </span>
+                    )}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      value={providerApiKey}
+                      onChange={(e) => setProviderApiKey(e.target.value)}
+                      placeholder={hasSavedKey ? '(Giữ nguyên API Key đã lưu)' : (currentProviderMeta?.key_prefix_hint || 'Nhập API Key...')}
+                      className="w-full bg-white dark:bg-zinc-950 border border-[#E5E0D6] dark:border-zinc-700 focus:border-[#c96442] rounded-xl pl-3 pr-9 py-2 text-xs font-mono text-[#141413] dark:text-white focus:outline-none transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey(!showApiKey)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8a8780] hover:text-[#141413] dark:hover:text-white cursor-pointer"
+                    >
+                      {showApiKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Fetch Models & Model Selection */}
+              <div className="p-4 rounded-xl bg-white dark:bg-zinc-950 border border-[#E5E0D6] dark:border-zinc-800 space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-semibold text-[#141413] dark:text-white flex items-center gap-1.5">
+                      <Sparkles className="size-3.5 text-[#c96442]" />
+                      <span>2. Danh sách Model từ Provider:</span>
+                    </label>
+                    <p className="text-[11px] text-[#8a8780] dark:text-zinc-400 mt-0.5">
+                      Model được lấy trực tiếp từ API. Bạn không thể tự nhập tên model.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleFetchModels}
+                    disabled={fetchingModels || (currentProviderMeta?.requires_api_key && !providerApiKey && !hasSavedKey)}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#c96442] hover:bg-[#b1573a] disabled:opacity-50 text-white text-xs font-medium cursor-pointer transition shadow-xs"
+                  >
+                    {fetchingModels ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin" />
+                        <span>Đang kết nối...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="size-3.5" />
+                        <span>Kết nối &amp; Tải danh sách Models</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Model Dropdown */}
+                <div className="space-y-1">
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    disabled={fetchedModels.length === 0}
+                    className="w-full bg-[#FAF9F5] dark:bg-zinc-900 border border-[#E5E0D6] dark:border-zinc-700 disabled:opacity-60 rounded-xl px-3 py-2.5 text-xs text-[#141413] dark:text-white focus:outline-none focus:border-[#c96442] transition cursor-pointer"
+                  >
+                    {fetchedModels.length === 0 ? (
+                      <option value="">
+                        {fetchingModels
+                          ? 'Đang tải danh sách model...'
+                          : 'Vui lòng bấm "Kết nối & Tải danh sách Models" ở trên để chọn model'}
+                      </option>
+                    ) : (
+                      fetchedModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name || m.id} {m.supports_vision ? '👁️' : ''} {m.supports_thinking ? '🧠' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  {selectedModel && (
+                    <p className="text-[11px] text-[#2c6e49] dark:text-emerald-400 flex items-center gap-1 mt-1 font-mono">
+                      <Check className="size-3" />
+                      <span>Model đã chọn: <strong>{selectedModel}</strong></span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-between pt-2 border-t border-[#E5E0D6] dark:border-zinc-800">
+                <div>
+                  {hasConfiguredLLM && (
+                    <button
+                      type="button"
+                      onClick={handleResetProviderConfig}
+                      className="text-xs text-[#b53333] hover:underline cursor-pointer"
+                    >
+                      Xóa cấu hình LLM
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 rounded-xl text-xs text-[#5b5950] dark:text-zinc-400 hover:bg-[#EAE4D3]/50 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingProvider || !selectedModel}
+                    className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#c96442] hover:bg-[#b1573a] disabled:opacity-50 text-white text-xs font-medium cursor-pointer transition shadow-xs"
+                  >
+                    {savingProvider && <Loader2 className="size-3.5 animate-spin" />}
+                    <span>Lưu cấu hình Provider &amp; Model</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           )}
 
           {/* TAB 1: PREFERENCES */}

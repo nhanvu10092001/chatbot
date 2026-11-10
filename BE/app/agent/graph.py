@@ -75,33 +75,19 @@ def get_compiled_graph(
     model_id: Optional[str] = None,
     temperature: Optional[float] = None,
     enabled_tools: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
 ):
-    """Lazily build and return the compiled moderation+agent StateGraph.
+    """Retrieve or build a compiled LangGraph agent graph for the specified configuration and user.
 
-    When called with no arguments, returns the default singleton `_compiled_graph`.
-    When `model_id`, `temperature`, or `enabled_tools` are provided, caches by configuration tuple.
+    Caches graphs dynamically by (user_id, model_id, temperature, enabled_tools).
     """
-    global _compiled_graph
-    is_default = (
-        model_id is None
-        and temperature is None
-        and (enabled_tools is None or "*" in enabled_tools)
-    )
-    if is_default:
-        if _compiled_graph is not None:
-            return _compiled_graph
-        with _lock:
-            if _compiled_graph is not None:
-                return _compiled_graph
-            _compiled_graph = _build_graph()
-            return _compiled_graph
-
     tools_key = (
         ("*",)
         if (enabled_tools is None or "*" in enabled_tools)
         else tuple(sorted(set(str(t).strip() for t in enabled_tools if str(t).strip())))
     )
     cache_key = (
+        (user_id or "default").strip(),
         (model_id or "").strip(),
         round(float(temperature), 2) if temperature is not None else -1.0,
         tools_key,
@@ -113,6 +99,7 @@ def get_compiled_graph(
             model_id=model_id,
             temperature=temperature,
             enabled_tools=list(tools_key) if tools_key != ("*",) else None,
+            user_id=user_id,
         )
         _dynamic_graphs[cache_key] = built
         return built
@@ -122,6 +109,7 @@ def _build_graph(
     model_id: Optional[str] = None,
     temperature: Optional[float] = None,
     enabled_tools: Optional[List[str]] = None,
+    user_id: Optional[str] = None,
 ):
     from app.config import settings
     from app.services.registry import get_services
@@ -139,10 +127,7 @@ def _build_graph(
     services = get_services()
     cfg = services.rag_config
 
-    if model_id or temperature is not None:
-        active_llm = get_llm_for_model(model_id=model_id, temperature=temperature)
-    else:
-        active_llm = services.llm
+    active_llm = get_llm_for_model(model_id=model_id, temperature=temperature, user_id=user_id)
 
     agent_tools = get_agent_tools(enabled_tool_names=enabled_tools)
 

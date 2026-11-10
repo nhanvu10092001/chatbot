@@ -141,6 +141,7 @@ def _heuristic_title(user_text: str) -> str:
 async def generate_conversation_title_async(
     messages: List[Dict[str, Any]],
     model_id: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> str:
     """Generate a concise 3-6 word conversation title using LLM with safe fallback."""
     user_text = ""
@@ -156,30 +157,31 @@ async def generate_conversation_title_async(
     if not user_text:
         return "New Conversation"
 
-    try:
-        sys_prompt = load_prompt("title_generator.md")
-        snippet = f"User: {user_text[:400]}"
-        if assistant_text:
-            snippet += f"\nAssistant: {assistant_text[:300]}"
+    if user_id:
+        try:
+            sys_prompt = load_prompt("title_generator.md")
+            snippet = f"User: {user_text[:400]}"
+            if assistant_text:
+                snippet += f"\nAssistant: {assistant_text[:300]}"
 
-        llm = get_llm_for_model(model_id=model_id or "claude-haiku-1", temperature=0.3)
-        resp = await llm.ainvoke(
-            [
-                SystemMessage(content=sys_prompt),
-                HumanMessage(content=snippet),
-            ]
-        )
-        raw_content = getattr(resp, "content", "")
-        if isinstance(raw_content, list):
-            raw_content = "".join(
-                p.get("text", "") if isinstance(p, dict) else str(p) for p in raw_content
+            llm = get_llm_for_model(model_id=model_id, temperature=0.3, user_id=user_id)
+            resp = await llm.ainvoke(
+                [
+                    SystemMessage(content=sys_prompt),
+                    HumanMessage(content=snippet),
+                ]
             )
-        title = str(raw_content or "").strip()
-        title = re.sub(r"<thinking>[\s\S]*?</thinking>", "", title, flags=re.IGNORECASE).strip()
-        title = title.splitlines()[0].strip().strip('"\'“”‘’*#.')
-        if 2 <= len(title) <= 75:
-            return title
-    except Exception as e:
-        logger.debug(f"LLM title generation fallback to heuristic: {e}")
+            raw_content = getattr(resp, "content", "")
+            if isinstance(raw_content, list):
+                raw_content = "".join(
+                    p.get("text", "") if isinstance(p, dict) else str(p) for p in raw_content
+                )
+            title = str(raw_content or "").strip()
+            title = re.sub(r"<thinking>[\s\S]*?</thinking>", "", title, flags=re.IGNORECASE).strip()
+            title = title.splitlines()[0].strip().strip('"\'“”‘’*#.')
+            if 2 <= len(title) <= 75:
+                return title
+        except Exception as e:
+            logger.debug(f"LLM title generation fallback to heuristic: {e}")
 
     return _heuristic_title(user_text)

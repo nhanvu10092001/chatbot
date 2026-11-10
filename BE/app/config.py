@@ -45,44 +45,15 @@ class Settings:
     def __init__(self, config_dict: Dict[str, Any]):
         self.raw = config_dict
 
-        # LLM Config
-        llm_dict = config_dict.get("llm", {})
-        self.llm_provider = os.getenv("LLM_PROVIDER") or llm_dict.get("provider") or "openai"
-
-        if self.llm_provider == "claude":
-            claude_dict = llm_dict.get("claude", {})
-            self.llm_model = os.getenv("LLM_MODEL") or claude_dict.get("model") or "claude-haiku-4-5-20251001"
-            self.llm_temperature = float(os.getenv("LLM_TEMPERATURE") or claude_dict.get("temperature") or 0.7)
-            self.llm_max_tokens = int(claude_dict.get("max_tokens") or 4096)
-            self.anthropic_api_key = (
-                os.getenv("ANTHROPIC_API_KEY")
-                or os.getenv("ANTHROPIC_AUTH_TOKEN")
-                or claude_dict.get("api_key")
-                or ""
-            )
-            self.anthropic_api_url = normalize_host_url(
-                os.getenv("LLM_ANTHROPIC_API_URL")
-                or os.getenv("ANTHROPIC_BASE_URL")
-                or claude_dict.get("base_url")
-                or "http://host.docker.internal:8080"
-            )
-            self.openai_api_key = os.getenv("OPENAI_API_KEY") or ""
-            self.openai_api_base = None
-        else:
-            openai_dict = llm_dict.get("openai", {})
-            self.llm_model = os.getenv("LLM_MODEL") or openai_dict.get("model") or "gpt-4o-mini"
-            self.llm_temperature = float(os.getenv("LLM_TEMPERATURE") or openai_dict.get("temperature") or 0.7)
-            self.llm_max_tokens = 4096
-            self.openai_api_key = os.getenv("OPENAI_API_KEY") or openai_dict.get("api_key") or ""
-            self.openai_api_base = normalize_host_url(
-                os.getenv("LLM_OPENAI_API_BASE")
-                or os.getenv("OPENAI_API_BASE")
-                or os.getenv("OPENAI_BASE_URL")
-                or openai_dict.get("base_url")
-                or "http://host.docker.internal:8080/v1"
-            )
-            self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or ""
-            self.anthropic_api_url = None
+        # LLM Config: Global default LLM removed. All models are dynamically resolved per-user.
+        self.llm_provider = ""
+        self.llm_model = ""
+        self.llm_temperature = 0.7
+        self.llm_max_tokens = 4096
+        self.anthropic_api_key = ""
+        self.anthropic_api_url = ""
+        self.openai_api_key = ""
+        self.openai_api_base = ""
 
         # Embeddings Config
         emb_dict = config_dict.get("embeddings", {})
@@ -267,13 +238,8 @@ class Settings:
         return bool(self.langfuse_enabled and self.langfuse_public_key and self.langfuse_secret_key)
 
     def validate(self):
-        """Validate crucial parameters."""
-        if self.llm_provider == "claude":
-            if not self.anthropic_api_key and not os.getenv("ANTHROPIC_API_KEY") and not os.getenv("ANTHROPIC_AUTH_TOKEN"):
-                raise ValueError("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is required for claude provider")
-        else:
-            if not self.openai_api_key and not os.getenv("OPENAI_API_KEY"):
-                raise ValueError("OPENAI_API_KEY is required")
+        """Validate crucial parameters. Note: LLMs are strictly per-user and do not require global API keys."""
+        pass
 
     def get_rag_config(self) -> Dict[str, Any]:
         """Build the config dict consumed by RAG services (llm-utils-rag)."""

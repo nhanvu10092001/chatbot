@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
-import { ArrowDown, FolderOpen } from 'lucide-react';
+import { ArrowDown, FolderOpen, Bot } from 'lucide-react';
 import {
   ChatSession,
   Citation,
@@ -77,6 +77,8 @@ interface ChatAreaProps {
   onOpenArtifact: (artifact: ArtifactItem) => void;
   sessionArtifactsCount?: number;
   onToggleArtifactDrawer?: () => void;
+  hasLlmConfigured?: boolean;
+  onOpenSettings?: (tab?: any) => void;
 }
 
 export default function ChatArea({
@@ -121,6 +123,8 @@ export default function ChatArea({
   onOpenArtifact,
   sessionArtifactsCount = 0,
   onToggleArtifactDrawer,
+  hasLlmConfigured = true,
+  onOpenSettings,
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
@@ -371,6 +375,24 @@ export default function ChatArea({
         onToggleArtifactDrawer={onToggleArtifactDrawer}
         onOpenStorageModal={onOpenStorageModal}
       />
+
+      {!hasLlmConfigured && (
+        <div className="bg-[#FAF9F5] border-b border-[#c96442]/30 px-4 py-2.5 flex items-center justify-between text-xs text-[#141413] shrink-0">
+          <div className="flex items-center gap-2">
+            <Bot className="size-4 text-[#c96442] shrink-0" />
+            <span>
+              <strong className="text-[#c96442]">Chưa cấu hình LLM:</strong> Bạn cần chọn Nhà cung cấp AI (Provider), nhập API Key và chọn Model trước khi gửi tin nhắn.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenSettings?.('provider')}
+            className="px-3 py-1 bg-[#c96442] hover:bg-[#b1573a] text-white rounded-lg font-medium cursor-pointer transition shrink-0 ml-3"
+          >
+            Cấu hình ngay
+          </button>
+        </div>
+      )}
 
       {isEmptyThread ? (
         <ChatEmptyState

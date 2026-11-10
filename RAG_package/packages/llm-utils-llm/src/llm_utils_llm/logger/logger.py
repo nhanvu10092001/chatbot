@@ -48,27 +48,31 @@ def setup_logger(
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
-    # Create error file handler
-    if log_dir is None:
-        log_dir = os.path.join(os.getcwd(), "logs")
+    # Create error file handler safely
+    try:
+        if log_dir is None:
+            log_dir = os.path.join(os.getcwd(), "logs")
 
-    log_path = Path(log_dir)
-    log_path.mkdir(parents=True, exist_ok=True)
+        log_path = Path(log_dir)
+        log_path.mkdir(parents=True, exist_ok=True)
 
-    error_log_file = log_path / f"{name}_error.log"
+        error_log_file = log_path / f"{name}_error.log"
 
-    # TimedRotatingFileHandler rotates at midnight and keeps 7 days
-    error_file_handler = logging.handlers.TimedRotatingFileHandler(
-        filename=error_log_file,
-        when="midnight",
-        interval=1,
-        backupCount=7,
-        encoding="utf-8",
-    )
-    error_file_handler.setLevel(logging.ERROR)
-    error_file_handler.setFormatter(formatter)
-    error_file_handler.suffix = "%Y-%m-%d"
-    logger.addHandler(error_file_handler)
+        # TimedRotatingFileHandler rotates at midnight and keeps 7 days
+        error_file_handler = logging.handlers.TimedRotatingFileHandler(
+            filename=error_log_file,
+            when="midnight",
+            interval=1,
+            backupCount=7,
+            encoding="utf-8",
+        )
+        error_file_handler.setLevel(logging.ERROR)
+        error_file_handler.setFormatter(formatter)
+        error_file_handler.suffix = "%Y-%m-%d"
+        logger.addHandler(error_file_handler)
+    except (OSError, PermissionError) as e:
+        # Fallback to console handler if log directory cannot be written
+        pass
 
     return logger
 

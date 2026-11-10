@@ -803,6 +803,13 @@ export default function App() {
     attachments?: ChatAttachment[],
     scopedIds?: string[]
   ) => {
+    if (!authSession?.has_llm_configured) {
+      setSettingsTab('provider');
+      setIsSettingsOpen(true);
+      alert('Bạn chưa cấu hình Nhà cung cấp AI (LLM Provider). Vui lòng chọn Provider, nhập API Key và chọn Model trước khi bắt đầu trò chuyện.');
+      return;
+    }
+
     try {
       const authCheck = await fetch(`${API_BASE}/api/auth/me`, {
         credentials: 'include',
@@ -1486,6 +1493,11 @@ export default function App() {
           onOpenProjectsModal={() => setIsProjectsModalOpen(true)}
           onOpenArtifact={(art) => setActiveArtifact(art)}
           sessionArtifactsCount={sessionArtifacts.length}
+          hasLlmConfigured={Boolean(authSession?.has_llm_configured)}
+          onOpenSettings={(tab = 'provider') => {
+            setSettingsTab(tab);
+            setIsSettingsOpen(true);
+          }}
           onToggleArtifactDrawer={() => {
             if (activeArtifact) {
               setActiveArtifact(null);

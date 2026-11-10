@@ -123,18 +123,16 @@ def get_services() -> ServiceBundle:
 
 def _initialize_services() -> ServiceBundle:
     from app.config import settings
-    from app.agent.llm import create_llm
     from llm_utils_llm import EmbeddingsFactory
 
     rag_cfg = settings.get_rag_config()
 
-    llm = create_llm(rag_cfg["llm"])
     embeddings = EmbeddingsFactory.create_embeddings(rag_cfg["embeddings"])
 
-    logger.info("Core LLM & Embeddings initialized (RAG/Reranker services are lazy-loaded on demand).")
+    logger.info("Core Embeddings initialized (LLMs are dynamically created per-user from user settings).")
 
     return ServiceBundle(
-        llm=llm,
+        llm=None,
         embeddings=embeddings,
         rag_config=rag_cfg,
     )

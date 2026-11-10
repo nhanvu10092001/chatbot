@@ -467,7 +467,15 @@ def _build_auth_profile_dict(
         "default_model": default_m,
         "allowed_tools": user_dict.get("allowed_tools") or ["*"],
         "allowed_skills": user_dict.get("allowed_skills") or ["*"],
-        "models": filtered_models,
+        "has_llm_configured": bool(user_dict.get("llm_provider") and user_dict.get("llm_model")),
+        "llm_provider": user_dict.get("llm_provider") or "",
+        "llm_host": user_dict.get("llm_host") or "",
+        "llm_model": user_dict.get("llm_model") or "",
+        "models": user_dict.get("llm_models_cache") or (
+            [{"id": user_dict["llm_model"], "name": user_dict["llm_model"]}]
+            if user_dict.get("llm_model")
+            else []
+        ),
     }
     if access_token:
         payload["access_token"] = access_token
@@ -502,10 +510,16 @@ def _get_user_by_id_sync(user_id: str) -> Optional[Dict[str, Any]]:
                         "password_hash": u.password_hash,
                         "role": u.role,
                         "allowed_models": u.allowed_models or ["*"],
-                        "default_model": u.default_model,
+                        "default_model": u.llm_model or u.default_model or "",
                         "allowed_tools": u.allowed_tools or ["*"],
                         "allowed_skills": u.allowed_skills or ["*"],
                         "is_active": bool(u.is_active),
+                        "llm_provider": u.llm_provider,
+                        "llm_host": u.llm_host,
+                        "llm_api_key": u.llm_api_key,
+                        "llm_model": u.llm_model,
+                        "llm_models_cache": u.llm_models_cache or [],
+                        "llm_configs": u.llm_configs or {},
                     }
                 ak = (
                     db.query(ApiKeyRecord)

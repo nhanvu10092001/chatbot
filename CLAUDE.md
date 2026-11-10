@@ -95,9 +95,24 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - **Single Admin & Centralized Key Issuance RBAC**:
     - Regular users are strictly prohibited from generating personal API keys (`POST /api/auth/api-keys` returns `403 Forbidden`); only Admins can create and manage API keys for users or services.
     - Personal API Keys UI tab in `SettingsModal` is conditionally rendered only for Admin accounts (`authSession?.role === 'admin'`).
-  - **Upstream LLM Provider API Key Management & Gatekeeping**:
-    - Admin Console (`/api/admin/settings`) features a secure runtime API key configuration with masked badge display (`sk-...`), show/hide toggle, live connection testing against `/v1/models` (`POST /api/admin/settings/test`), and upstream protocol selection (`claude` vs `openai`).
-    - If no LLM API key is configured (neither in `LLM_API_KEY`/`ANTHROPIC_API_KEY`/`OPENAI_API_KEY` env vars nor in `system_settings`), both WebSocket (`/ws/chat`) and REST chat streaming strictly halt execution immediately and raise an explicit error message prompting the user to contact the Admin.
+  - **Per-User LangChain LLM Provider Architecture (Strict No-Fallback)**:
+    - **No Global System LLM**: All system default LLM configurations have been completely eliminated from `.env`, `graph_rag_config.yaml`, and `BE/app/config.py`. The application operates on a strict per-user basis.
+    - **Self-Configuration for Every User**: Every user (including Admin) configures their own LLM Provider, Host/Base URL, API Key, and Model via Settings (`SettingsModal` -> tab "Nhà cung cấp AI").
+    - **Full LangChain Ecosystem (10 Providers Supported)**:
+      1. `openai` (`langchain-openai`)
+      2. `anthropic` (`langchain-anthropic`)
+      3. `google_genai` (`langchain-google-genai`)
+      4. `groq` (`langchain-groq`)
+      5. `mistral` (`langchain-mistralai`)
+      6. `ollama` (`langchain-ollama`)
+      7. `deepseek` (`langchain-openai` via DeepSeek API base)
+      8. `openrouter` (`langchain-openai` via OpenRouter API base)
+      9. `together` (`langchain-openai` via Together API base)
+      10. `custom_openai` (any custom OpenAI-compatible server like vLLM, LM Studio, Ollama OpenAI proxy)
+    - **Strict Dynamic Model Guardrail (No Manual Model Typing)**: Users cannot manually enter arbitrary model names. Models are dynamically fetched live from the provider API + host via `POST /api/user/llm-settings/fetch-models` (or read from cached models), and the user selects their desired model from the fetched list via a dropdown menu.
+    - **Admin Monitoring & Self-Configuration**: Admins can inspect each user's configured provider, host, model, and masked API key in the Admin Console (`/api/admin/users`), reveal or copy the API key via `GET /api/admin/users/{user_id}/api-key`, and configure their own personal LLM settings through the standard Settings modal.
+    - **Strict Gatekeeping**: If a user attempts to chat or send a message without configuring an LLM, the frontend displays a warning banner and prompts the user to configure their settings; the backend strictly rejects the execution with `RuntimeError` (`LLM_NOT_CONFIGURED`) without falling back to any default.
+    - **Worker Multimodal Vision Integration**: Background index worker (`workers/index_worker.py`) queries the file owner's configured LLM from the `users` table to perform vision captioning and tagging, safely skipping captioning if the owner has not configured an LLM.
   - **Dynamic Tools & Skills RBAC Enforcement**:
     - System tools are cataloged and persisted in PostgreSQL `system_tools` table by `tool_id`.
     - Admins can assign specific `allowed_models`, `allowed_tools`, and `allowed_skills` per user via Admin Console (`/api/admin/users`).
@@ -111,7 +126,7 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `BE/app/models/memory.py`: `UserMemory` (`user_memories`), `DailyTask` (`daily_tasks`), `MemoryCategory`, `TaskStatus`, `TaskPriority`.
     - `BE/app/models/__init__.py`: Barrel export of all ORM models and enums.
   - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ChatThread` (`chat_threads`), `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
-  - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `allowed_skills` (JSONB), `is_active`, `failed_login_attempts`, `locked_until`, and `last_login_at`. Seeded via Alembic migrations (`b2c3d4e5f6a7`) and centralized in `const.py` (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
+  - `User` (`__tablename__ = "users"`): Stores `id` (UUIDv7), `email`, `username`, `full_name`, `password_hash` (Argon2id), `role` (`admin` | `user`), `allowed_models`, `default_model`, `allowed_tools`, `allowed_skills` (JSONB), `is_active`, `failed_login_attempts`, `locked_until`, `last_login_at`, and per-user LLM provider configurations: `llm_provider` (e.g. `openai`, `anthropic`, `google_genai`, `groq`), `llm_host`, `llm_api_key`, `llm_model`, `llm_models_cache` (JSONB list of dynamically fetched models), and `llm_configs` (JSONB multi-provider settings map). Seeded via Alembic migrations (`b2c3d4e5f6a7`, `c3d4e5f6a7b8`) and centralized in `const.py` (`admin@claude.local`, `pro@claude.local`, `fast@claude.local`).
   - `SystemTool` (`__tablename__ = "system_tools"`): Persists all 18 agent tools (`id`, `name`, `category`, `category_label`, `description`, `is_enabled`, `created_at`, `updated_at`) in PostgreSQL so that Admins can toggle them globally or assign specific subsets to users.
   - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
   - `ChatThread` (`__tablename__ = "chat_threads"`): Stores server-persisted multi-tenant chat conversations (`id`, `user_id`, `title`, `starred`, `project_id`, `model_id`, `system_instruction`, `temperature`, `messages_json`).
@@ -158,29 +173,31 @@ The system uses an **event-driven and out-of-process microservice architecture**
       18. `generate_daily_briefing(city, timezone_str)`: Aggregates current time, live weather + 3-day forecast, pending tasks, and user memories into a single Morning/Daily Briefing.
 - **Services & Routers (`BE/app/services/`, `BE/app/routers/`, `BE/app/schemas/`)**:
   - **Domain Services (`BE/app/services/`)**:
+    - `llm_provider_service.py`: Centralized LangChain multi-provider management (10 providers: OpenAI, Anthropic, Google Gemini, Groq, Mistral, Ollama, DeepSeek, OpenRouter, Together AI, Custom OpenAI). Handles dynamic model catalog querying (`fetch_provider_models`), per-user LangChain model construction (`build_user_langchain_model`), user configuration persistence, and secure API key masking (`mask_api_key`).
     - `auth_service.py`: Default user/API key seeding, upstream model discovery (`discover_upstream_models`, `sync_upstream_models_to_db`), and model entitlement computation (`get_authorized_models_for_key`, `get_authorized_models_for_user`).
     - `workspace_service.py`: Claude Writing Styles (`RESPONSE_STYLES`), dynamic skill resolution (`get_all_skills_Async`, `build_skills_system_addendum`), and Project custom instructions (`get_project_system_addendum`).
-    - `chat_stream_service.py`: WebSocket/SSE LangGraph execution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
+    - `chat_stream_service.py`: WebSocket/SSE LangGraph execution with per-user dynamic graph compilation and LLM resolution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
     - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
   - **Routers (`BE/app/routers/`)**:
+    - `user_router.py`: User-facing LLM Provider & Model settings endpoints (`GET /api/user/llm-settings/providers`, `GET /api/user/llm-settings`, `POST /api/user/llm-settings/fetch-models`, `PUT /api/user/llm-settings`, `DELETE /api/user/llm-settings`).
     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
     - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/api/auth/api-keys` Personal API Key CRUD).
-    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users`, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
+    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
-    - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py`.
+    - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
     - `config_router.py` & `webhook_router.py`.
 
 ### Frontend Architecture (`FE/`)
-- **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
+- **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
 - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
 - **Core Modules & Components**:
-  - `api/` (`adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
+  - `api/` (`userApi.ts`, `adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for User LLM Settings, Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), strict browser cookie enforcement (`X-Browser-Session: 1`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection, 401 silent retry, and instant redirect to `LoginScreen` on cookie deletion/expiration.
   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login, Self-Registration & Account Recovery UI with Dark Mode toggle, Remember Me (14-day persistent vs session cookie), Caps Lock detection, Forgot/Reset Password (6-digit OTP), Self-Registration with live password strength meter, and optional Personal/Enterprise API Key login.
-  - `SettingsModal.tsx`: 4-tab Settings, Account & Security Hub (`Prompt & Model`, `Hồ sơ (Profile)`, `Bảo mật & Thiết bị` with password change & active device session management, and `Personal API Keys` self-service management).
-  - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx`, `AdminApiKeysTab.tsx`, `AdminModelsTab.tsx`, `AdminSettingsTab.tsx`, `AdminOverviewTab.tsx`): Modular 5-tab Enterprise Admin Console.
+  - `SettingsModal.tsx`: 5-tab Settings, Account & Security Hub (`Nhà cung cấp AI` for LangChain provider selection, host, live model fetching & dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management; and `Personal API Keys` self-service management for Admins).
+  - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx` with user LLM provider monitoring & API key reveal/copy, `AdminApiKeysTab.tsx`, `AdminModelsTab.tsx`, `AdminSettingsTab.tsx`, `AdminOverviewTab.tsx`): Modular 5-tab Enterprise Admin Console.
   - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
   - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.
   - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel.

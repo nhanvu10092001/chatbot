@@ -19,9 +19,15 @@ import {
   UserPlus,
   Users,
   Wrench,
+  Bot,
+  Key,
+  Eye,
+  EyeOff,
+  Copy,
+  Server,
 } from 'lucide-react';
 import { UpstreamModelItem, UserAdminItem } from '../../types';
-import { createAdminUser, deleteAdminUser, updateAdminUser } from '../../api';
+import { createAdminUser, deleteAdminUser, updateAdminUser, fetchAdminUserApiKey } from '../../api';
 
 interface AdminUsersTabProps {
   apiBase: string;
@@ -66,6 +72,11 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
   // Skills Scoping
   const [grantAllSkills, setGrantAllSkills] = useState(true);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+
+  // LLM Key Monitoring
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, string>>({});
+  const [copiedUserId, setCopiedUserId] = useState<string | null>(null);
+  const [loadingKeyUserId, setLoadingKeyUserId] = useState<string | null>(null);
 
   const openCreateForm = () => {
     setEditingUserId(null);
@@ -200,6 +211,46 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
     } else {
       const err = await res.json().catch(() => ({}));
       alert(err.detail || 'Không thể xóa tài khoản');
+    }
+  };
+
+  const handleToggleRevealKey = async (userId: string) => {
+    if (revealedKeys[userId]) {
+      setRevealedKeys((prev) => {
+        const next = { ...prev };
+        delete next[userId];
+        return next;
+      });
+      return;
+    }
+    setLoadingKeyUserId(userId);
+    try {
+      const data = await fetchAdminUserApiKey(apiBase, userId);
+      setRevealedKeys((prev) => ({ ...prev, [userId]: data?.api_key || '(Trống)' }));
+    } catch (err: any) {
+      alert(err.message || 'Không thể lấy API key');
+    } finally {
+      setLoadingKeyUserId(null);
+    }
+  };
+
+  const handleCopyUserKey = async (userId: string) => {
+    try {
+      let keyToCopy = revealedKeys[userId];
+      if (!keyToCopy) {
+        const data = await fetchAdminUserApiKey(apiBase, userId);
+        keyToCopy = data?.api_key;
+      }
+      if (keyToCopy && keyToCopy !== '(Trống)') {
+        await navigator.clipboard.writeText(keyToCopy);
+        setCopiedUserId(userId);
+        setTimeout(() => setCopiedUserId(null), 2000);
+        showNotice('Đã copy API Key vào clipboard!');
+      } else {
+        alert('Người dùng chưa có API Key.');
+      }
+    } catch (err: any) {
+      alert('Không thể copy API key');
     }
   };
 
@@ -626,6 +677,53 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
                   <span className="px-2 py-0.5 rounded-lg bg-[#FAF9F5] border border-[#E5E0D6] text-[#5b5950] font-mono">
                     Skills: {isAllSkills ? 'Tất cả (*)' : `${(u.allowed_skills || []).length} skills`}
                   </span>
+                </div>
+
+                {/* LLM Provider & Key Monitoring */}
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5F4ED] border border-[#E5E0D6]">
+                    <Bot className="size-3.5 text-[#c96442]" />
+                    <span className="font-semibold text-[#141413]">
+                      {u.llm_provider ? u.llm_provider.toUpperCase() : 'Chưa cấu hình LLM'}
+                    </span>
+                    {u.llm_model && (
+                      <span className="text-[11px] font-mono text-[#8a8780] bg-white px-1.5 py-0.5 rounded border border-[#E5E0D6]">
+                        {u.llm_model}
+                      </span>
+                    )}
+                  </div>
+
+                  {u.has_llm_api_key ? (
+                    <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#E5E0D6] font-mono text-[#3d3a35]">
+                      <Key className="size-3 text-[#8a8780]" />
+                      <span className="select-all">{revealedKeys[u.id] || u.llm_api_key_masked || '••••••••'}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRevealKey(u.id)}
+                        disabled={loadingKeyUserId === u.id}
+                        className="p-1 hover:text-[#141413] text-[#8a8780] cursor-pointer ml-1"
+                        title={revealedKeys[u.id] ? 'Ẩn API Key' : 'Hiện API Key'}
+                      >
+                        {revealedKeys[u.id] ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyUserKey(u.id)}
+                        className="p-1 hover:text-[#c96442] text-[#8a8780] cursor-pointer"
+                        title="Copy API Key"
+                      >
+                        {copiedUserId === u.id ? <Check className="size-3.5 text-green-600" /> : <Copy className="size-3.5" />}
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-[#8a8780] italic">Chưa có API Key</span>
+                  )}
+
+                  {u.llm_host && (
+                    <span className="text-[10px] font-mono text-[#8a8780] max-w-[200px] truncate" title={u.llm_host}>
+                      Host: {u.llm_host}
+                    </span>
+                  )}
                 </div>
               </div>
 

@@ -26,6 +26,20 @@ export interface AdminSettingsResponse {
   api_key_masked?: string;
 }
 
+export interface AdminOverviewStats {
+  active_keys?: number;
+  total_keys?: number;
+  enabled_models?: number;
+  total_models?: number;
+  total_requests?: number;
+  indexed_files?: number;
+  memories_count?: number;
+  tasks_count?: number;
+  projects_count?: number;
+  users_count?: number;
+  [key: string]: any;
+}
+
 export async function fetchAllAdminConsoleData(apiBase: string) {
   const [usersRes, keysRes, modelsRes, ovRes, setRes, toolsRes, skillsRes] = await Promise.all([
     fetch(`${apiBase}/api/admin/users`),

@@ -122,8 +122,37 @@ export interface ProjectItem {
   color: string;
   icon?: string;
   custom_instructions: string;
+  instructions?: string;
   file_ids: string[];
   created_at?: string;
+}
+
+export interface SupportedProviderItem {
+  id: string;
+  name: string;
+  default_host: string;
+  requires_api_key: boolean;
+  description: string;
+  key_prefix_hint?: string;
+}
+
+export interface ProviderModelItem {
+  id: string;
+  name: string;
+  description?: string;
+  supports_vision?: boolean;
+  supports_thinking?: boolean;
+}
+
+export interface UserLLMSettings {
+  has_configured: boolean;
+  provider: string;
+  host: string;
+  model: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  models_cache?: ProviderModelItem[];
+  supported_providers: SupportedProviderItem[];
 }
 
 export interface AuthSession {
@@ -134,6 +163,7 @@ export interface AuthSession {
   full_name?: string;
   name: string;
   api_key: string;
+  key_prefix?: string;
   access_token?: string;
   session_id?: string;
   role: 'admin' | 'user';
@@ -142,6 +172,9 @@ export interface AuthSession {
   allowed_tools?: string[];
   allowed_skills?: string[];
   models: UpstreamModelItem[];
+  has_llm_configured?: boolean;
+  llm_provider?: string;
+  llm_model?: string;
 }
 
 export interface UserAdminItem {
@@ -159,6 +192,11 @@ export interface UserAdminItem {
   is_locked?: boolean;
   last_login_at?: string | null;
   created_at?: string | null;
+  llm_provider?: string | null;
+  llm_host?: string | null;
+  llm_model?: string | null;
+  llm_api_key_masked?: string | null;
+  has_llm_api_key?: boolean;
 }
 
 export interface ApiKeyAdminItem {

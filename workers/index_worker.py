@@ -123,16 +123,45 @@ class IndexWorker(BaseWorker):
             "exif": exif_data,
         }, thumb_key
 
+    def _get_user_llm_for_file(self, file_id: str):
+        """Fetch the LLM configured by the owner of this file (LangChain ecosystem)."""
+        try:
+            from app.database import SessionLocal
+            from app.models import StorageFile, User
+            from llm_utils_llm import LLMFactory
+
+            with SessionLocal() as db:
+                f = db.query(StorageFile).filter(StorageFile.id == file_id).first()
+                if not f or not f.user_id:
+                    return None
+                u = db.query(User).filter(User.id == f.user_id).first()
+                if not u or not u.llm_provider or not u.llm_model:
+                    return None
+                cfg = {
+                    "provider": u.llm_provider,
+                    "model": u.llm_model,
+                    "api_key": u.llm_api_key,
+                    "host": u.llm_host,
+                    "temperature": 0.2,
+                }
+                return LLMFactory.create_llm(cfg)
+        except Exception as e:
+            logger.debug(f"Could not load user LLM for file {file_id}: {e}")
+            return None
+
     def _generate_vision_caption_and_tags(
-        self, image_bytes: bytes, mime_type: str, filename: str
+        self, image_bytes: bytes, mime_type: str, filename: str, file_id: Optional[str] = None
     ) -> tuple[str, List[str]]:
-        """Use the configured Vision LLM to generate a detailed caption and semantic tags."""
+        """Use the owner's configured Vision LLM to generate a detailed caption and semantic tags."""
         if not worker_settings.image_auto_caption:
             return "", []
         try:
-            from langchain_core.messages import HumanMessage
+            user_llm = self._get_user_llm_for_file(file_id) if file_id else None
+            if not user_llm:
+                logger.info(f"Vision auto-captioning skipped for '{filename}': owner has not configured LLM.")
+                return "", []
 
-            services = self._get_services()
+            from langchain_core.messages import HumanMessage
             b64_img = base64.b64encode(image_bytes).decode("utf-8")
             media_type = mime_type if mime_type.startswith("image/") else "image/jpeg"
 
@@ -148,7 +177,7 @@ class IndexWorker(BaseWorker):
                     },
                 ]
             )
-            resp = services.llm.invoke([msg])
+            resp = user_llm.invoke([msg])
             content = resp.content
             if isinstance(content, list):
                 parts = []
@@ -293,7 +322,9 @@ class IndexWorker(BaseWorker):
         width = meta_info["width"]
         height = meta_info["height"]
 
-        caption, tags = self._generate_vision_caption_and_tags(file_bytes, mime_type, filename)
+        caption, tags = self._generate_vision_caption_and_tags(
+            file_bytes, mime_type, filename, file_id=file_id
+        )
         ocr_text = self._extract_image_ocr(file_bytes, filename)
 
         clip_indexed = self._store_clip_embedding(

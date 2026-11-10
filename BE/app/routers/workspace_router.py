@@ -569,26 +569,28 @@ async def delete_chat_thread(
 @router.post("/chat/generate-title")
 async def generate_chat_title(
     req: GenerateTitleRequest,
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Generate a concise 3-6 word title for a conversation."""
-    title = await generate_conversation_title_async(req.messages, model_id=req.model_id)
+    """Generate a concise 3-6 word title for a conversation using user's LLM."""
+    uid = str(current_user["id"])
+    title = await generate_conversation_title_async(req.messages, model_id=req.model_id, user_id=uid)
     return {"title": title}
 
 
 @router.post("/chat/enhance-prompt")
 async def enhance_user_prompt(
     req: EnhancePromptRequest,
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Improve and structure a user's draft prompt using Claude Prompt Improver."""
+    """Improve and structure a user's draft prompt using the user's active LLM model."""
     draft = (req.prompt or "").strip()
     if not draft:
         raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
 
+    uid = str(current_user["id"])
     try:
         sys_prompt = load_prompt("prompt_improver.md")
-        llm = get_llm_for_model(model_id=req.model_id or "claude-haiku-1", temperature=0.4)
+        llm = get_llm_for_model(model_id=req.model_id, temperature=0.4, user_id=uid)
         resp = await llm.ainvoke(
             [
                 SystemMessage(content=sys_prompt),

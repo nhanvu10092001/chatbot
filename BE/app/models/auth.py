@@ -27,6 +27,15 @@ class User(Base):
     failed_login_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime, nullable=True)
     last_login_at = Column(DateTime, nullable=True)
+
+    # Per-user LLM Provider & Model Settings (LangChain ecosystem)
+    llm_provider = Column(String(50), nullable=True)
+    llm_host = Column(String(500), nullable=True)
+    llm_api_key = Column(String(500), nullable=True)
+    llm_model = Column(String(200), nullable=True)
+    llm_models_cache = Column(JSONB, nullable=True, default=lambda: [])
+    llm_configs = Column(JSONB, nullable=True, default=lambda: {})
+
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
     updated_at = Column(
         DateTime,
