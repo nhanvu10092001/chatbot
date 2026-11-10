@@ -4,7 +4,7 @@ import logging
 import os
 import uvicorn
 from app.config import settings
-from app.main import app
+from app.main import app, health_check  # Expose /health check endpoint
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)

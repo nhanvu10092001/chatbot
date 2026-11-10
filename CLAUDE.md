@@ -194,6 +194,7 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
     - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
+    - Liveness probe endpoint directly registered on FastAPI application: `GET /health` (no-auth healthcheck).
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).

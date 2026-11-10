@@ -19,3 +19,4 @@ Branch: feat/remove-old-features
 ## Task Log
 - Task 1: fix: remove ServiceBundle.llm=None latent bug, fix inspect_image (commit 1400e2f) — review in progress
 - Task 1: complete (commit 1400e2f, review clean). Minor: brief files bundled in commit (non-breaking). Minor: defensive getattr(services, "llm") guards added in security.py + agent/__init__.py — noted for T3 follow-up cleanup.
+- Task 2: fix round 1/5 — docker-compose healthchecks still target deleted /api/config (Important). Ruling: add GET /health to BE/main.py + update both docker-compose files. Cost if wrong: healthcheck still broken, easy to re-fix.
