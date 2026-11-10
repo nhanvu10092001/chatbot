@@ -82,7 +82,9 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - **For Documents / Code / Spreadsheets / Presentations**: Parses file, enriches metadata (`language`, `line_count`, `sheet_names`, `slide_count`, `content_preview`), chunks, embeds, and stores vectors in PGVector `documents` collection with `file_id`.
   - `delete_worker.py` — Deletes text vectors from PGVector `documents`, CLIP vectors from PGVector `images`, and original + thumbnail objects from MinIO (`minio_key`, `thumbnail_key`) → webhook `status=deleted`.
   - `dlq_scheduler.py` — Every 5 minutes, drains `*.dlq` topics and re-enqueues failed messages (up to `DLQ_MAX_RETRIES=5` times).
-- **Webhook**: `BE/app/routers/webhook_router.py` — `POST /api/internal/webhooks/task-complete` verifies HMAC-SHA256 signature with 5-minute replay protection, updates the `StorageFile` record in PostgreSQL (`files` table), and invalidates semantic cache.
+- **Webhook**: `BE/app/routers/webhook_router.py` — `POST /api/internal/webhooks/task-complete` verifies HMAC-SHA256 signature with 5-minute replay protection, updates the `StorageFile` record in PostgreSQL (`files` table), invalidates semantic cache, and broadcasts a live SSE event to all connected browser clients via `file_event_bus`. Workers also fire a `status=processing` webhook on first pickup (attempt 1) so the frontend transitions from `pending` → `processing` immediately.
+- **File Event Bus**: `BE/app/services/file_event_bus.py` — In-process SSE pub/sub bus (`subscribe`, `unsubscribe`, `broadcast_file_event`). One `asyncio.Queue` per connected SSE client, stored in a `WeakSet` for automatic GC on disconnect.
+- **SSE Stream**: `GET /api/internal/events/files` (auth-gated) — Browser-consumed Server-Sent Events stream delivering real-time file status events (`processing`, `indexed`, `failed`, `deleted`) without polling. Proxied through Express `server.ts` using a streaming-aware `createProxyMiddleware` route.
 
 ### Backend Architecture (`BE/`)
 - **Zero-Trust Authentication & Multi-Tenant Isolation (`BE/app/auth/`)**:

@@ -1,8 +1,23 @@
-"""Internal webhook endpoint for HMAC-signed worker task-completion callbacks (UUIDv7 file_id)."""
+"""Internal webhook endpoint for HMAC-signed worker task-completion callbacks (UUIDv7 file_id).
 
+Endpoints:
+  POST /api/internal/webhooks/task-complete
+      Receives HMAC-SHA256 signed callbacks from Kafka consumers (index / delete workers).
+      Verifies the signature, updates the ``files`` table in PostgreSQL, invalidates the
+      semantic cache, and broadcasts a live SSE event to connected browser clients.
+
+  GET  /api/internal/events/files
+      Server-Sent Events stream consumed by the frontend to receive real-time file-status
+      updates (indexed, failed, deleted, processing) without polling.
+"""
+
+import asyncio
 import json
 import logging
+from typing import Any, AsyncIterator
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -10,12 +25,20 @@ from app.dependencies import get_db
 from app.models import StorageFile
 from app.schemas.task_messages import DocumentStatus, TaskType, WebhookTaskComplete
 from app.services.document_service import update_document_status
+from app.services.file_event_bus import broadcast_file_event, subscribe, unsubscribe
 from app.utils.hmac_signing import verify_signature
+from app.auth.dependencies import get_current_user
 
 logger = logging.getLogger("BE.routers.webhook")
 
 router = APIRouter(prefix="/api/internal", tags=["internal"])
 
+_SSE_HEARTBEAT_INTERVAL = 15  # seconds between keep-alive comments
+
+
+# ---------------------------------------------------------------------------
+# Worker → Backend webhook
+# ---------------------------------------------------------------------------
 
 @router.post("/webhooks/task-complete")
 async def handle_task_complete(
@@ -26,7 +49,12 @@ async def handle_task_complete(
 ):
     """
     Receives HMAC-SHA256 signed completion callbacks from consumer workers.
-    Updates file status and rich extracted metadata in PostgreSQL and invalidates caches.
+
+    - Verifies timestamp (5-minute replay window) + HMAC-SHA256 signature.
+    - Updates ``files`` table: status, chunk_count, extracted metadata, dimensions, etc.
+    - For ``task_type=delete`` + ``status=deleted``: hard-deletes the DB row.
+    - Invalidates the semantic cache on successful index / delete.
+    - Broadcasts a live SSE event to all connected browser clients via the file event bus.
     """
     body_bytes = await request.body()
 
@@ -63,14 +91,16 @@ async def handle_task_complete(
         logger.warning(f"Webhook for unknown file_id={file_id}, ignoring.")
         return {"status": "ignored", "reason": "file not found"}
 
+    # --- Apply DB update ---------------------------------------------------
     if (
         payload.task_type == TaskType.DELETE
         and payload.status == DocumentStatus.DELETED
     ):
         db.delete(doc)
         db.commit()
+        logger.info(f"File {file_id} hard-deleted from DB via webhook.")
     else:
-        extras = dict(payload.extras or {})
+        extras: dict[str, Any] = dict(payload.extras or {})
         if payload.error:
             extras["last_error"] = payload.error
         update_document_status(
@@ -80,8 +110,12 @@ async def handle_task_complete(
             extras=extras,
             db=db,
         )
+        logger.info(
+            f"File {file_id} status → '{payload.status.value}' "
+            f"(chunks={payload.chunk_count}) via webhook."
+        )
 
-    # Invalidate semantic cache on successful index/delete
+    # --- Invalidate semantic cache ----------------------------------------
     if payload.status in (DocumentStatus.INDEXED, DocumentStatus.DELETED):
         try:
             from app.services.cache_service import get_cache_service
@@ -89,7 +123,97 @@ async def handle_task_complete(
         except Exception as e:
             logger.debug(f"Cache invalidation on webhook skipped: {e}")
 
-    logger.info(
-        f"File {file_id} status updated to '{payload.status.value}' via webhook."
-    )
+    # --- Broadcast live SSE event to connected clients -------------------
+    event: dict[str, Any] = {
+        "file_id": file_id,
+        "task_type": payload.task_type.value,
+        "status": payload.status.value,
+        "chunk_count": payload.chunk_count,
+        "correlation_id": payload.correlation_id,
+    }
+    if payload.error:
+        event["error"] = payload.error
+    if payload.extras:
+        # Surface useful display metadata (dimensions, caption, etc.)
+        for key in ("width", "height", "caption", "thumbnail_key", "content_preview"):
+            if payload.extras.get(key) is not None:
+                event[key] = payload.extras[key]
+
+    broadcast_file_event(event)
+
     return {"status": "ok", "doc_id": file_id}
+
+
+# ---------------------------------------------------------------------------
+# Frontend SSE stream — real-time file status events
+# ---------------------------------------------------------------------------
+
+async def _sse_event_generator(queue: asyncio.Queue) -> AsyncIterator[str]:
+    """Yield SSE-formatted strings from the per-client queue until the client disconnects."""
+    try:
+        while True:
+            try:
+                # Wait up to heartbeat interval before sending a keep-alive comment.
+                payload = await asyncio.wait_for(
+                    queue.get(), timeout=_SSE_HEARTBEAT_INTERVAL
+                )
+                yield f"data: {payload}\n\n"
+            except asyncio.TimeoutError:
+                # Keep-alive — prevents proxy / browser from closing idle connections.
+                yield ": heartbeat\n\n"
+    except asyncio.CancelledError:
+        pass
+    finally:
+        unsubscribe(queue)
+
+
+@router.get("/events/files")
+async def file_status_sse(
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Server-Sent Events stream for real-time file processing status updates.
+
+    The browser connects once and receives ``data: {...}`` messages whenever the
+    backend processes a worker webhook (indexed, failed, deleted, processing).
+
+    Event shape::
+
+        data: {
+            "file_id": "<uuid7>",
+            "task_type": "index" | "delete",
+            "status": "processing" | "indexed" | "failed" | "deleted",
+            "chunk_count": 42,
+            "correlation_id": "...",
+            "error": "...",        // only on failure
+            "caption": "...",      // only for images
+            "width": 1920,
+            "height": 1080
+        }
+
+    Usage (TypeScript)::
+
+        const es = new EventSource('/api/internal/events/files');
+        es.onmessage = (e) => {
+            const event = JSON.parse(e.data);
+            // update React state for event.file_id
+        };
+    """
+    queue = subscribe()
+
+    async def _stream():
+        async for chunk in _sse_event_generator(queue):
+            if await request.is_disconnected():
+                break
+            yield chunk
+
+    return StreamingResponse(
+        _stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",   # disable nginx buffering
+            "Connection": "keep-alive",
+        },
+    )
