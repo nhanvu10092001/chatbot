@@ -54,10 +54,8 @@ export async function fetchChunkDetail(
   }
 }
 
-export async function fetchWorkspaceCapabilities(apiBase: string, apiKey?: string) {
-  const res = await fetch(`${apiBase}/api/capabilities`, {
-    headers: apiKey ? { 'X-API-Key': apiKey } : {},
-  });
+export async function fetchWorkspaceCapabilities(apiBase: string, _apiKey?: string) {
+  const res = await fetch(`${apiBase}/api/capabilities`);
   if (!res.ok) return null;
   return res.json();
 }

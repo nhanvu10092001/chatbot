@@ -74,16 +74,30 @@ export interface ArtifactItem {
   version?: number;
 }
 
-export interface UpstreamModelItem {
+export interface ModelItem {
   id: string;
-  name: string;
+  name?: string;
   display_name: string;
-  owned_by?: string;
   description?: string;
   supports_thinking?: boolean;
   supports_vision?: boolean;
+  supports_tools?: boolean;
+  owned_by?: string;
   is_enabled?: boolean;
   sort_order?: number;
+}
+
+export type UpstreamModelItem = ModelItem;
+
+export interface AdminOverviewStats {
+  total_users: number;
+  active_users: number;
+  locked_users: number;
+  total_files: number;
+  storage_size_bytes: number;
+  total_tools: number;
+  total_skills: number;
+  [key: string]: any;
 }
 
 export interface ToolCatalogItem {
@@ -176,8 +190,6 @@ export interface AuthSession {
   email?: string;
   full_name?: string;
   name: string;
-  api_key: string;
-  key_prefix?: string;
   access_token?: string;
   session_id?: string;
   role: 'admin' | 'user';
@@ -211,21 +223,6 @@ export interface UserAdminItem {
   llm_model?: string | null;
   llm_api_key_masked?: string | null;
   has_llm_api_key?: boolean;
-}
-
-export interface ApiKeyAdminItem {
-  id: string;
-  name: string;
-  key_value: string;
-  key_prefix: string;
-  role: 'admin' | 'user';
-  allowed_models: string[];
-  default_model?: string;
-  allowed_tools?: string[];
-  is_active: boolean;
-  usage_count: number;
-  last_used_at?: string | null;
-  created_at?: string | null;
 }
 
 export interface UserMemoryItem {
