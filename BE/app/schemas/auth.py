@@ -46,7 +46,3 @@ class UpdateProfileRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
     username: Optional[str] = Field(default=None, max_length=100)
     default_model: Optional[str] = Field(default=None, max_length=200)
-
-
-class CreatePersonalApiKeyRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)

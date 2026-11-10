@@ -2,11 +2,9 @@
 
 from app.database import Base
 from app.models.auth import (
-    ApiKeyRecord,
     AuthSessionRecord,
     LLMProviderConfig,
     SystemTool,
-    UpstreamModelConfig,
     User,
     UserLLMProvider,
 )
@@ -19,10 +17,8 @@ __all__ = [
     "User",
     "UserLLMProvider",
     "AuthSessionRecord",
-    "ApiKeyRecord",
     "SystemTool",
     "LLMProviderConfig",
-    "UpstreamModelConfig",
     "StorageFile",
     "Document",
     "SemanticQueryCache",

@@ -64,55 +64,6 @@ class AuthSessionRecord(Base):
     rotated_at = Column(DateTime, nullable=True)
 
 
-class ApiKeyRecord(Base):
-    """Postgres model representing user/admin API keys and per-key model/tool entitlements (UUIDv7 PK)."""
-
-    __tablename__ = "api_keys"
-
-    id = Column(String(36), primary_key=True, default=uuid7_str, index=True)
-    user_id = Column(String(36), nullable=True, index=True)
-    name = Column(String(200), nullable=False)
-    key_value = Column(String(200), unique=True, nullable=False, index=True)
-    key_hash = Column(String(128), nullable=True, index=True)
-    key_prefix = Column(String(30), nullable=False, default="sk-claude-")
-    role = Column(String(30), nullable=False, default="user", index=True)  # "admin" | "user"
-    allowed_models = Column(JSONB, default=lambda: ["*"])
-    default_model = Column(String(200), nullable=True)
-    allowed_tools = Column(JSONB, default=lambda: ["*"])
-    allowed_skills = Column(JSONB, default=lambda: ["*"])
-    is_active = Column(Boolean, nullable=False, default=True, index=True)
-    usage_count = Column(Integer, nullable=False, default=0)
-    last_used_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
-    updated_at = Column(
-        DateTime,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
-    )
-
-
-class UpstreamModelConfig(Base):
-    """Postgres model representing models discovered from upstream proxy (host.docker.internal:8080/v1/models) and admin settings."""
-
-    __tablename__ = "upstream_models"
-
-    id = Column(String(200), primary_key=True, index=True)
-    display_name = Column(String(250), nullable=False)
-    owned_by = Column(String(100), nullable=True, default="anthropic")
-    description = Column(Text, nullable=True)
-    provider_type = Column(String(50), nullable=False, default="claude")
-    supports_thinking = Column(Boolean, nullable=False, default=False)
-    supports_vision = Column(Boolean, nullable=False, default=True)
-    is_enabled = Column(Boolean, nullable=False, default=True, index=True)
-    sort_order = Column(Integer, nullable=False, default=100)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(
-        DateTime,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
-    )
-
-
 class SystemTool(Base):
     """Postgres model representing system tools available to agents, stored by tool_id."""
 

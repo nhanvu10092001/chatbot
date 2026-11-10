@@ -3,10 +3,6 @@
 from app.schemas.admin import (
     AdminCreateUserRequest,
     AdminUpdateUserRequest,
-    CreateApiKeyRequest,
-    UpdateApiKeyRequest,
-    UpdateModelConfigRequest,
-    UpdateUpstreamSettingsRequest,
 )
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -36,10 +32,6 @@ __all__ = [
     "ChangePasswordRequest",
     "AdminCreateUserRequest",
     "AdminUpdateUserRequest",
-    "CreateApiKeyRequest",
-    "UpdateApiKeyRequest",
-    "UpdateModelConfigRequest",
-    "UpdateUpstreamSettingsRequest",
     "CreateSkillRequest",
     "CreateOrUpdateProjectRequest",
     "UpsertChatThreadRequest",
