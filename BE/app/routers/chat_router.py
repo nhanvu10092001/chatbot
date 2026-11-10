@@ -56,9 +56,11 @@ async def ws_chat(websocket: WebSocket) -> None:
                 session_id = raw.get("session_id") or raw.get("conversation_id")
                 task_key = str(session_id or "default")
 
-                # Only cancel an existing task if it belongs to the exact same session_id
+                # Only cancel an existing task if it belongs to the exact same session_id.
+                # Mark as superseded so the cancelled task does not emit a spurious {"type": "cancelled"} frame.
                 existing_task = streaming_tasks.get(task_key)
                 if existing_task and not existing_task.done():
+                    setattr(existing_task, "_superseded", True)
                     existing_task.cancel()
                     with suppress(asyncio.CancelledError):
                         await existing_task

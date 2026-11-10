@@ -136,6 +136,21 @@ export default function ChatComposer({
   const styleDropdownRef = useRef<HTMLDivElement>(null);
   const chatImageInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
+  const streamingStartedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (isStreaming) {
+      streamingStartedAtRef.current = Date.now();
+    }
+  }, [isStreaming]);
+
+  const handleSafeStopGeneration = () => {
+    // Prevent accidental double-click / rapid tap on send button from immediately triggering cancel
+    if (Date.now() - streamingStartedAtRef.current < 450) {
+      return;
+    }
+    onStopGeneration?.();
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -219,6 +234,7 @@ export default function ChatComposer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       onSend();
@@ -1137,7 +1153,7 @@ export default function ChatComposer({
               )}
               <button
                 type="button"
-                onClick={onStopGeneration}
+                onClick={handleSafeStopGeneration}
                 className="flex size-8 items-center justify-center rounded-lg bg-[#1a1a18]/80 text-white transition-colors hover:bg-[#1a1a18] cursor-pointer"
                 id="stop-msg-btn"
                 title="Stop generation"

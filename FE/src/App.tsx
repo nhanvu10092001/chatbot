@@ -171,6 +171,7 @@ export default function App() {
   const activeSessionIdRef = useRef<string | null>(null);
   const authSessionRef = useRef(authSession);
   const userSessionsStorageKeyRef = useRef(userSessionsStorageKey);
+  const isSendingMessageRef = useRef<boolean>(false);
 
   useEffect(() => {
     authSessionRef.current = authSession;
@@ -846,12 +847,17 @@ export default function App() {
     attachments?: ChatAttachment[],
     scopedIds?: string[]
   ) => {
-    if (!authSession?.has_llm_configured) {
-      setSettingsTab('provider');
-      setIsSettingsOpen(true);
-      showToast('Bạn chưa cấu hình Nhà cung cấp AI (LLM Provider). Vui lòng chọn Provider, nhập API Key và chọn Model trước khi bắt đầu trò chuyện.', 'error');
-      return;
-    }
+    // Synchronous mutex guard against rapid double-invocation (e.g. Enter + click, IME composition end)
+    if (isSendingMessageRef.current) return;
+    isSendingMessageRef.current = true;
+
+    try {
+      if (!authSession?.has_llm_configured) {
+        setSettingsTab('provider');
+        setIsSettingsOpen(true);
+        showToast('Bạn chưa cấu hình Nhà cung cấp AI (LLM Provider). Vui lòng chọn Provider, nhập API Key và chọn Model trước khi bắt đầu trò chuyện.', 'error');
+        return;
+      }
 
     try {
       const authCheck = await fetch(`${API_BASE}/api/auth/me`, {
@@ -1305,6 +1311,9 @@ export default function App() {
         },
       })
     );
+    } finally {
+      isSendingMessageRef.current = false;
+    }
   };
 
   const handleRetryMessage = (messageId: string) => {

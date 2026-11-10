@@ -809,7 +809,10 @@ async def stream_chat_to_ws(
             await websocket.send_json({"type": "text_delta", "text": rem_txt, "content": rem_txt})
 
         await _emit_auto_title(accumulated_agent_text)
-        await websocket.send_json({"type": "done"})
+        done_payload: dict[str, Any] = {"type": "done"}
+        if session_id:
+            done_payload["session_id"] = session_id
+        await websocket.send_json(done_payload)
         logger.info("Agent response stream completed successfully.")
 
         if last_user_msg and accumulated_agent_text and not has_scoped_context and not is_dynamic_daily_query:
@@ -825,16 +828,25 @@ async def stream_chat_to_ws(
                 logger.debug(f"Failed to populate semantic cache: {ce}")
 
     except asyncio.CancelledError:
-        try:
-            await websocket.send_json({"type": "cancelled"})
-        except Exception:
-            pass
+        current_task = asyncio.current_task()
+        is_superseded = getattr(current_task, "_superseded", False) if current_task else False
+        if not is_superseded:
+            try:
+                cancel_payload: dict[str, Any] = {"type": "cancelled"}
+                if session_id:
+                    cancel_payload["session_id"] = session_id
+                await websocket.send_json(cancel_payload)
+            except Exception:
+                pass
         raise
 
     except Exception as e:
         logger.error(f"Error during agent execution stream: {e}", exc_info=True)
         try:
-            await websocket.send_json({"type": "error", "error": str(e)})
+            err_payload: dict[str, Any] = {"type": "error", "error": str(e)}
+            if session_id:
+                err_payload["session_id"] = session_id
+            await websocket.send_json(err_payload)
         except Exception:
             pass
     finally:

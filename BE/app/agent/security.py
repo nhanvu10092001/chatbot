@@ -74,8 +74,13 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
             # which produces PydanticSerializationUnexpectedValue warnings in LangGraph.
             structured_llm = llm.with_structured_output(SecurityGuardResult, include_raw=True)
             raw_result = await structured_llm.ainvoke(guard_prompt)
-            # raw_result is {"raw": AIMessage, "parsed": SecurityGuardResult | None, "parsing_error": ...}
-            parsed: SecurityGuardResult | None = raw_result.get("parsed") if isinstance(raw_result, dict) else None
+            # raw_result is {"raw": AIMessage, "parsed": SecurityGuardResult | None, "parsing_error": ...} or SecurityGuardResult directly
+            if isinstance(raw_result, SecurityGuardResult):
+                parsed: SecurityGuardResult | None = raw_result
+            elif isinstance(raw_result, dict):
+                parsed = raw_result.get("parsed")
+            else:
+                parsed = None
             if parsed is not None:
                 is_safe = bool(parsed.is_safe)
             else:
