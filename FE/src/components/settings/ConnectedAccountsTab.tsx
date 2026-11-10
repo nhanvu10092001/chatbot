@@ -87,12 +87,24 @@ export const ConnectedAccountsTab: React.FC<ConnectedAccountsTabProps> = ({
       const res = await connectAccount(apiBase, app.app_name, callbackUrl);
 
       if (res.auth_url) {
+        let targetAuthUrl = res.auth_url;
+        try {
+          const parsed = new URL(targetAuthUrl, window.location.origin);
+          if (!parsed.searchParams.has('apiURL')) {
+            const defaultApiBase = `${window.location.protocol}//${window.location.hostname}:3003`;
+            parsed.searchParams.set('apiURL', defaultApiBase);
+            targetAuthUrl = parsed.toString();
+          }
+        } catch {
+          // Keep raw auth_url if URL parsing fails
+        }
+
         if (authWindow && !authWindow.closed) {
-          authWindow.location.href = res.auth_url;
+          authWindow.location.href = targetAuthUrl;
           authWindow.focus();
         } else {
           // If popup was blocked or closed, open direct in new tab
-          window.open(res.auth_url, '_blank');
+          window.open(targetAuthUrl, '_blank');
         }
 
         // Poll for popup closure to verify

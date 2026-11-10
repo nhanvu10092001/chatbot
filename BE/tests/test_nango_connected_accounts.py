@@ -89,6 +89,7 @@ def test_initiate_and_activate_connection(db_session):
     )
     assert auth_url is not None
     assert "session_token=" in auth_url.lower() or "google-mail" in auth_url.lower()
+    assert "apiurl=" in auth_url.lower()
 
     # Verify pending state in DB
     record = (

@@ -410,7 +410,8 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
 - **Nango Connect Flow**:
   1. Frontend calls `POST /api/accounts/{provider}/connect` (proxied via Express `server.ts` to backend).
   2. Backend calls Nango API `POST /connect/sessions` using internal network address (`http://nango-server:3003`) with payload `{"end_user": {"id": user_id}, "allowed_integrations": [provider_key]}`.
-  3. Nango returns a `session_token` (e.g., `nango_connect_session_...`) and backend returns public connect URL `http://localhost:3009/?session_token=...`.
+  3. Nango returns a `session_token` (e.g., `nango_connect_session_...`) and backend returns public connect URL `http://localhost:3009/?session_token=...&apiURL=http://localhost:3003`.
+     - **Critical Self-Hosted Parameter (`apiURL`)**: The Nango Connect UI (`http://localhost:3009`) defaults its internal API endpoint to cloud `https://api.nango.dev` unless explicitly supplied via `apiURL` query parameter. Without `apiURL={public_server_url}`, the UI sends session verification to cloud Nango, receives HTTP 401, and displays *"Your session has expired, please refresh the modal"*. Both `nango_service.py` and `ConnectedAccountsTab.tsx` enforce `apiURL` in the consent URL.
   4. Frontend synchronously opens popup on click and navigates to the returned `session_token` URL to initiate provider OAuth consent.
 - **Zero-Leakage Multi-Tenancy**: All connections and token operations are scoped strictly by `user_id` as `connection_id`.
 

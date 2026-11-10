@@ -165,7 +165,7 @@ services:
       NANGO_PUBLIC_SERVER_URL: ${NANGO_PUBLIC_SERVER_URL:-http://localhost:3003}
       NANGO_PUBLIC_CONNECT_URL: ${NANGO_PUBLIC_CONNECT_URL:-http://localhost:3009}
       FLAG_SERVE_CONNECT_UI: "true"
-      AUTH_ALLOW_SIGNUP: "false"
+      AUTH_ALLOW_SIGNUP: ${NANGO_ALLOW_SIGNUP:-true}
       LOG_LEVEL: info
     depends_on:
       postgres:
@@ -254,6 +254,7 @@ services:
       NANGO_ENABLED: ${NANGO_ENABLED:-true}
       NANGO_SERVER_URL: http://nango-server:3003
       NANGO_SECRET_KEY: ${NANGO_SECRET_KEY:-}
+      NANGO_PUBLIC_SERVER_URL: ${NANGO_PUBLIC_SERVER_URL:-http://localhost:3003}
       NANGO_PUBLIC_CONNECT_URL: ${NANGO_PUBLIC_CONNECT_URL:-http://localhost:3009}
       NANGO_MCP_SERVER_URL: ${NANGO_MCP_SERVER_URL:-http://nango-mcp:8005}
     depends_on:

@@ -156,6 +156,19 @@ def initiate_user_connection(
     provider_key = NANGO_PROVIDER_MAP.get(app_slug, app_slug)
     nango_base = _get_nango_base_url()
     public_connect_base = getattr(settings, "nango_public_connect_url", "http://localhost:3009").rstrip("/")
+    public_server_base = getattr(settings, "nango_public_server_url", "http://localhost:3003").rstrip("/")
+
+    # If callback_url is provided by client, adapt public host if accessing via LAN/remote hostname
+    if callback_url:
+        try:
+            import urllib.parse
+            cb_parsed = urllib.parse.urlparse(callback_url)
+            if cb_parsed.hostname and cb_parsed.hostname not in ("localhost", "127.0.0.1", "0.0.0.0"):
+                proto = cb_parsed.scheme or "http"
+                public_connect_base = f"{proto}://{cb_parsed.hostname}:3009"
+                public_server_base = f"{proto}://{cb_parsed.hostname}:3003"
+        except Exception:
+            pass
 
     auth_url: Optional[str] = None
     connection_id: str = user_id
@@ -180,6 +193,13 @@ def initiate_user_connection(
                 json={
                     "end_user": {"id": user_id},
                     "allowed_integrations": [provider_key],
+                    "integrations_config_defaults": {
+                        provider_key: {
+                            "authorization_params": {
+                                "prompt": "select_account",
+                            }
+                        }
+                    },
                 },
             )
             if resp.status_code in (200, 201):
@@ -199,10 +219,22 @@ def initiate_user_connection(
     if auth_url:
         auth_url = auth_url.replace("http://nango-server:3009", public_connect_base)
         auth_url = auth_url.replace("http://nango:3009", public_connect_base)
-        auth_url = auth_url.replace("http://nango-server:3003", "http://localhost:3003")
+        auth_url = auth_url.replace("http://nango-server:3003", public_server_base)
     else:
         # If Nango is offline during mock testing, fallback to mock token
         auth_url = f"{public_connect_base}/?session_token=mock_session_token_{user_id}_{provider_key}"
+
+    # 4. Strictly ensure apiURL is present in query parameters so self-hosted Nango Connect UI
+    # never defaults to cloud 'https://api.nango.dev' (which causes 401 session expired)
+    try:
+        import urllib.parse
+        parsed = urllib.parse.urlparse(auth_url)
+        qparams = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        if "apiURL" not in qparams:
+            delim = "&" if parsed.query else "?"
+            auth_url = f"{auth_url}{delim}apiURL={urllib.parse.quote(public_server_base, safe='')}"
+    except Exception as exc:
+        logger.warning(f"Failed to append apiURL to auth_url: {exc}")
 
     # Track PENDING connection in DB
     record = (

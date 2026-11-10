@@ -226,6 +226,16 @@ class Settings:
             or nango_dict.get("mcp_server_url")
             or "http://localhost:8005"
         )
+        self.nango_public_server_url = normalize_host_url(
+            os.getenv("NANGO_PUBLIC_SERVER_URL")
+            or nango_dict.get("public_server_url")
+            or "http://localhost:3003"
+        )
+        self.nango_public_connect_url = normalize_host_url(
+            os.getenv("NANGO_PUBLIC_CONNECT_URL")
+            or nango_dict.get("public_connect_url")
+            or "http://localhost:3009"
+        )
 
         # Langfuse Observability Config
         lf_dict = config_dict.get("langfuse", {})
