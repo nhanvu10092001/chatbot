@@ -135,6 +135,12 @@ export function installAuthFetchInterceptor(
       urlStr.includes('/api/auth/forgot-password') ||
       urlStr.includes('/api/auth/reset-password');
 
+    // External credential validation endpoints (testing external provider models / API keys) must NEVER expire the user's app session
+    const isExternalValidationEndpoint =
+      urlStr.includes('/api/user/llm-settings/models') ||
+      urlStr.includes('/api/verify-key') ||
+      urlStr.includes('/api/admin/models/sync');
+
     const headers = new Headers(init?.headers || {});
     if (!isPublicAuthEndpoint) {
       headers.set('X-Browser-Session', '1');
@@ -152,7 +158,7 @@ export function installAuthFetchInterceptor(
 
     const response = await nativeFetch(input, finalInit);
 
-    if (response.status === 401 && !isPublicAuthEndpoint) {
+    if (response.status === 401 && !isPublicAuthEndpoint && !isExternalValidationEndpoint) {
       const refreshed = await refreshAccessToken(
         apiBase,
         registeredOnRefreshed,

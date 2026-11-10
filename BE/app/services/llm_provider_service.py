@@ -239,11 +239,11 @@ async def _fetch_anthropic_models(
         "anthropic-version": "2023-06-01",
     }
     resp = await client.get(url, headers=headers)
-    if resp.status_code == 401:
-        raise HTTPException(status_code=401, detail="API Key của Anthropic không chính xác hoặc đã hết hạn.")
+    if resp.status_code in (401, 403):
+        raise HTTPException(status_code=400, detail="API Key của Anthropic không chính xác hoặc đã hết hạn.")
     if resp.status_code != 200:
         raise HTTPException(
-            status_code=resp.status_code if resp.status_code in (400, 401, 403, 404) else 502,
+            status_code=400 if resp.status_code in (400, 404) else 502,
             detail=f"Lỗi khi truy vấn danh sách models từ Anthropic API (HTTP {resp.status_code}): {resp.text[:150]}. Không có fallback.",
         )
 
@@ -287,7 +287,7 @@ async def _fetch_gemini_models(
     resp = await client.get(url)
     if resp.status_code in (400, 401, 403):
         raise HTTPException(
-            status_code=401,
+            status_code=400,
             detail="Google Gemini API Key không hợp lệ hoặc không có quyền truy cập.",
         )
     if resp.status_code != 200:
@@ -394,9 +394,9 @@ async def _fetch_openai_compatible_models(
     for url in candidate_urls:
         try:
             resp = await client.get(url, headers=headers)
-            if resp.status_code == 401:
+            if resp.status_code in (401, 403):
                 raise HTTPException(
-                    status_code=401,
+                    status_code=400,
                     detail=f"API Key cho {SUPPORTED_PROVIDERS.get(provider, {}).get('name', provider)} không hợp lệ hoặc đã bị vô hiệu hóa.",
                 )
             if resp.status_code == 200:
