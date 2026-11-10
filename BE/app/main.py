@@ -21,10 +21,8 @@ async def lifespan(app: FastAPI):
         from app.database import Base, engine
         import app.models  # noqa: F401
         Base.metadata.create_all(bind=engine)
-        from app.services.auth_service import ensure_seed_data_sync, sync_live_models_to_db
+        from app.services.auth_service import ensure_seed_data_sync
         ensure_seed_data_sync()
-        sync_res = await sync_live_models_to_db()
-        logger.info(f"Startup live model sync: {sync_res.get('status')} ({sync_res.get('synced_count', 0)} models)")
     except Exception as e:
         logger.warning(f"Database schema auto-initialization or model sync warning: {e}")
 
