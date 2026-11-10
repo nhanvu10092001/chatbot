@@ -157,6 +157,19 @@ async def ws_chat(websocket: WebSocket) -> None:
 
                 task.add_done_callback(_cleanup_task)
 
+            elif msg_type == "auth":
+                # Out-of-band JWT handshake frame from frontend WebSocket connection
+                auth_token = raw.get("token") or raw.get("access_token")
+                if auth_token:
+                    from app.services.auth_service import verify_token_or_api_key
+                    auth_res = verify_token_or_api_key(auth_token, increment_usage=False)
+                    if auth_res.get("valid"):
+                        await websocket.send_json({"type": "auth_ok", "user_id": auth_res.get("id") or auth_res.get("user_id")})
+                    else:
+                        await websocket.send_json({"type": "error", "error": "Invalid auth token in handshake"})
+                else:
+                    await websocket.send_json({"type": "auth_ok"})
+
             elif msg_type == "cancel":
                 target_sid = raw.get("session_id") or raw.get("conversation_id")
                 if target_sid:
