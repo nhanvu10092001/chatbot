@@ -108,6 +108,20 @@ def get_compiled_graph(
         return built
 
 
+def invalidate_agent_graph_cache(user_id: Optional[str] = None) -> None:
+    """Invalidate cached compiled LangGraph agents for a user or entirely."""
+    with _lock:
+        if user_id:
+            uid = user_id.strip()
+            keys_to_remove = [k for k in _dynamic_graphs.keys() if k[0] == uid]
+            for k in keys_to_remove:
+                _dynamic_graphs.pop(k, None)
+            logger.info(f"Invalidated {len(keys_to_remove)} cached agent graphs for user '{user_id}'")
+        else:
+            _dynamic_graphs.clear()
+            logger.info("Invalidated all cached agent graphs")
+
+
 def _build_graph(
     model_id: Optional[str] = None,
     temperature: Optional[float] = None,
@@ -150,7 +164,18 @@ def _build_graph(
         except Exception as mcp_err:
             logger.warning(f"Failed to load dynamic MCP tools for user '{user_id}': {mcp_err}")
 
-    all_agent_tools = agent_tools + user_mcp_tools
+    # Load and wrap user-connected Nango personal tools (Gmail, Calendar, Outlook, etc.)
+    user_nango_tools = []
+    if user_id:
+        try:
+            from app.services.nango_service import get_user_personal_tools
+            user_nango_tools = get_user_personal_tools(user_id=user_id)
+            if user_nango_tools:
+                logger.info(f"Loaded {len(user_nango_tools)} Nango personal tools for user '{user_id}'")
+        except Exception as nango_err:
+            logger.warning(f"Failed to load Nango tools for user '{user_id}': {nango_err}")
+
+    all_agent_tools = agent_tools + user_mcp_tools + user_nango_tools
 
     def prune_context_post_hook(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Post-model hook to prune older ToolMessages and prevent context bloat.

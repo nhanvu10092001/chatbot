@@ -11,6 +11,7 @@ services:
       POSTGRES_DB: ${PG_DATABASE:-graph_rag_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-nango-db.sh:/docker-entrypoint-initdb.d/init-nango-db.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DATABASE:-graph_rag_db}"]
       interval: 5s
@@ -141,6 +142,62 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # Nango Server (100% Open-Source Self-Hosted Unified OAuth & Tool Platform)
+  # ---------------------------------------------------------------------------
+  nango-server:
+    image: nangohq/nango-server:hosted
+    container_name: graph_rag_nango
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+      - "3009:3009"
+    environment:
+      NANGO_ENCRYPTION_KEY: ${NANGO_ENCRYPTION_KEY:-nango-encryption-aes256-key-32bytes-prod}
+      NANGO_DB_HOST: postgres
+      NANGO_DB_PORT: 5432
+      NANGO_DB_USER: ${PG_USER:-postgres}
+      NANGO_DB_PASSWORD: ${PG_PASSWORD:-postgres}
+      NANGO_DB_NAME: ${NANGO_DB:-nango}
+      RECORDS_DATABASE_URL: postgresql://${PG_USER:-postgres}:${PG_PASSWORD:-postgres}@postgres:5432/${NANGO_DB:-nango}
+      SERVER_PORT: 3003
+      NANGO_SERVER_URL: ${NANGO_SERVER_URL:-http://localhost:3003}
+      NANGO_PUBLIC_SERVER_URL: ${NANGO_PUBLIC_SERVER_URL:-http://localhost:3003}
+      NANGO_PUBLIC_CONNECT_URL: ${NANGO_PUBLIC_CONNECT_URL:-http://localhost:3009}
+      FLAG_SERVE_CONNECT_UI: "true"
+      AUTH_ALLOW_SIGNUP: "false"
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - graph_rag_net
+
+  # ---------------------------------------------------------------------------
+  # Dedicated Nango Personal Tools MCP Server Microservice (port 8005)
+  # ---------------------------------------------------------------------------
+  nango-mcp:
+    build:
+      context: ./nango-mcp
+      dockerfile: Dockerfile
+    container_name: graph_rag_nango_mcp
+    restart: unless-stopped
+    ports:
+      - "8005:8005"
+    environment:
+      NANGO_SERVER_URL: http://nango-server:3003
+      NANGO_SECRET_KEY: ${NANGO_SECRET_KEY:-nango-secret-key-32bytes-minimum-change-me-in-production}
+      PORT: 8005
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://nango-mcp:8005/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      - nango-server
+    networks:
+      - graph_rag_net
+
   backend:
     build:
       context: .
@@ -194,6 +251,10 @@ services:
       MCP_TOOLS_ENABLED: ${MCP_TOOLS_ENABLED:-true}
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://mcp-server:8003}
       MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
+      NANGO_ENABLED: ${NANGO_ENABLED:-true}
+      NANGO_SERVER_URL: ${NANGO_SERVER_URL:-http://nango-server:3003}
+      NANGO_SECRET_KEY: ${NANGO_SECRET_KEY:-nango-secret-key-change-me-in-production}
+      NANGO_MCP_SERVER_URL: ${NANGO_MCP_SERVER_URL:-http://nango-mcp:8005}
     depends_on:
       postgres:
         condition: service_healthy
@@ -207,6 +268,10 @@ services:
         condition: service_healthy
       embedding:
         condition: service_healthy
+      nango-server:
+        condition: service_started
+      nango-mcp:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://backend:8000/health || exit 1"]
       interval: 10s

@@ -204,6 +204,29 @@ class Settings:
             else mcp_dict.get("fallback_local", True)
         )
 
+        # Nango Config (Self-Hosted Unified OAuth & Personal Integration Platform)
+        nango_dict = config_dict.get("nango", {})
+        nango_env_enabled = os.getenv("NANGO_ENABLED")
+        if nango_env_enabled is not None:
+            self.nango_enabled = _parse_bool(nango_env_enabled)
+        else:
+            self.nango_enabled = _parse_bool(nango_dict.get("enabled", True))
+        self.nango_server_url = normalize_host_url(
+            os.getenv("NANGO_SERVER_URL")
+            or nango_dict.get("server_url")
+            or "http://localhost:3003"
+        )
+        self.nango_secret_key = (
+            os.getenv("NANGO_SECRET_KEY")
+            or nango_dict.get("secret_key")
+            or ""
+        )
+        self.nango_mcp_server_url = normalize_host_url(
+            os.getenv("NANGO_MCP_SERVER_URL")
+            or nango_dict.get("mcp_server_url")
+            or "http://localhost:8005"
+        )
+
         # Langfuse Observability Config
         lf_dict = config_dict.get("langfuse", {})
         lf_env_enabled = os.getenv("LANGFUSE_ENABLED")

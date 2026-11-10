@@ -48,26 +48,35 @@ All uploaded files (documents, images, code, spreadsheets, presentations up to 5
 9. **`llm-utils-mcp`**: Model Context Protocol (MCP) server, FastMCP integrations, and OpenAPI transformation utilities.
 10. **`agent_tool_packages`**: Standalone tool library (`agent-tool-library`) implementing utility tools compatible with LangChain.
 
-### Microservice Architecture (MCP Tool Server + Workers + CLIP Service + Message Queue)
+### Microservice Architecture (MCP Tool Servers + Workers + CLIP Service + Nango OAuth)
 
 The system uses an **event-driven and out-of-process microservice architecture** so heavy workloads never block the main FastAPI `backend` API server or WebSocket chat stream:
 1. **Dedicated MCP Tool Server (`mcp-server/`, `graph_rag_mcp_server`, port `8003`)**:
    - Standalone microservice container built from `mcp-server/Dockerfile` (`mcp-server/main.py` & `mcp-server/tools/`), executing all **17 Agent Tools** out-of-process via the **Model Context Protocol (MCP / JSON-RPC 2.0)** (`GET /health`, `GET|POST /mcp/tools/list`, `POST /mcp/tools/call`, and SSE `/sse-mcp`).
    - Offloads CPU/GIL-heavy and I/O-heavy operations — including 5-stage Hybrid RAG (`QueryService` + PGVector + BM25 + Cross-Encoder Reranking `BAAI/bge-reranker-large`), OpenCLIP `ViT-L-14` image searches, Vision LLM inspection, live web search/scraping, sandboxed Python calculator, and persistent user memory / daily tasks — out of `graph_rag_backend`.
    - `BE/app/agent/tools/mcp_client.py` (`wrap_tool_as_mcp_proxy`) forwards per-turn Zero-Trust `RunnableConfig["configurable"]` (`user_id`, `selected_file_ids`, `strict_empty_file_scope`) in `_meta.configurable` over non-blocking `httpx.AsyncClient` connection pools, with automatic local fallback (`MCP_FALLBACK_LOCAL=true`) when running standalone tests.
-2. **Kafka Background Workers (`workers/`)**:
+2. **Dedicated Nango Personal Tools MCP Server (`nango-mcp/`, `graph_rag_nango_mcp`, port `8005`)**:
+   - Standalone microservice container built from `nango-mcp/Dockerfile` (`nango-mcp/main.py`), exposing personal services tools (`gmail_search_emails`, `gmail_send_email`, `google_calendar_list_events`, `google_calendar_create_event`, `outlook_search_emails`) via **MCP JSON-RPC 2.0** (`GET /health`, `GET|POST /mcp/tools/list`, `POST /mcp/tools/call`, and SSE `/sse-mcp`).
+   - Strictly enforces per-turn Zero-Leakage: requires `user_id` in `_meta.configurable` and forwards requests to the self-hosted Nango Server proxy with header `Connection-Id: {user_id}`. Rejects unauthenticated calls with JSON-RPC error code `-32001`.
+3. **Self-Hosted Nango OAuth Server (`nango-server`, `nangohq/nango-server:hosted`, ports `3003:3003`, `3009:3009`)**:
+   - 100% open-source OAuth platform running directly on PostgreSQL (initialized via `scripts/init-nango-db.sh`), providing secure token management, automatic token refresh, and a Unified Proxy for Gmail, Google Calendar, and Microsoft Outlook.
+4. **Kafka Background Workers (`workers/`)**:
    - The FastAPI API server publishes task messages keyed by `file_id` (UUIDv7) to **Kafka** (KRaft mode, no ZooKeeper) via `mq_packages`. Independent consumer workers process file parsing, OCR (Tesseract `vie+eng` + PaddleOCR circuit-breaker fallback), Vision auto-captioning, CLIP embedding, text indexing, and deletion asynchronously and fire **HMAC-SHA256 signed webhooks** back to the API to update file status and extracted metadata in PostgreSQL (`files` table).
 
 ```
-  ┌────────────┐  MCP JSON-RPC  ┌──────────────────────┐
-  │            │ ─────────────► │  MCP Tool Server     │ ──► Hybrid RAG + Cross-Encoder Reranker
-  │  FastAPI   │   (port 8003)  │  (17 Agent Tools)    │ ──► CLIP Service + Vision LLM + Web
-  │  Backend   │                └──────────────────────┘
-  │ (Non-Block)│   produce      ┌───────────────┐   consume    ┌──────────────────┐
-  │            │ ─────────────► │  Kafka (KRaft) │ ──────────► │  Index Worker    │ ──► CLIP Service (ViT-L-14)
-  │            │                │                │             │  Delete Worker   │ ──► Vision LLM + OCR
-  │            │ ◄───────────── │  DLQ Topics    │ ◄────────── │  DLQ Scheduler   │
-  └────────────┘   webhook      └───────────────┘   retry      └──────────────────┘
+  ┌────────────┐  MCP JSON-RPC (port 8003)  ┌──────────────────────┐
+  │            │ ─────────────────────────► │  MCP Tool Server     │ ──► Hybrid RAG + Cross-Encoder Reranker
+  │            │                            │  (17 Agent Tools)    │ ──► CLIP Service + Vision LLM + Web
+  │            │  MCP JSON-RPC (port 8005)  └──────────────────────┘
+  │            │ ─────────────────────────► ┌──────────────────────┐
+  │  FastAPI   │   (Connection-Id: user_id) │  Nango MCP Server    │ ──► Nango Proxy (port 3003)
+  │  Backend   │                            │  (Personal Tools)    │     └──► Google / Microsoft APIs
+  │ (Non-Block)│                            └──────────────────────┘
+  │            │        produce             ┌───────────────┐   consume    ┌──────────────────┐
+  │            │ ─────────────────────────► │  Kafka (KRaft) │ ──────────► │  Index Worker    │ ──► CLIP Service (ViT-L-14)
+  │            │                            │                │             │  Delete Worker   │ ──► Vision LLM + OCR
+  │            │ ◄───────────────────────── │  DLQ Topics    │ ◄────────── │  DLQ Scheduler   │
+  └────────────┘        webhook             └───────────────┘   retry      └──────────────────┘
 ```
 
 - **CLIP Service (`clip-service/`)**: Dedicated FastAPI microservice serving OpenCLIP `ViT-L-14` (`laion2b_s32b_b82k`, 768-dim L2-normalized vectors) on port `8002`:
@@ -132,6 +141,7 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `LLMProviderConfig` (`__tablename__ = "llm_providers"`): Persists all supported LangChain LLM providers (`id`, `name`, `default_host`, `requires_api_key`, `key_prefix_hint`, `description`, `icon`, `is_enabled`, `sort_order`, `created_at`, `updated_at`) in PostgreSQL. Seeded via Alembic migration (`d4e5f6a7b8c9`). Allows backend and frontend to dynamically query and display providers without hardcoded UI lists.
   - `UserLLMProvider` (`__tablename__ = "user_llm_providers"`): Relational link between users and multiple configured LLM providers (`id` UUIDv7, `user_id`, `provider_id`, `api_key`, `host`, `selected_model`, `models_cache` JSONB, `is_active`, `created_at`, `updated_at`, unique on `(user_id, provider_id)`). Enables each user to configure multiple providers (e.g. OpenAI, Anthropic, Google Gemini, Ollama) and seamlessly switch or activate them. At chat runtime, the BE reads the user's active/selected provider + API key directly from this table. Created and migrated via Alembic (`e5f6a7b8c9d0`).
   - `UserMCPServer` (`__tablename__ = "user_mcp_servers"`): Stores user-managed Model Context Protocol (MCP) server configurations (`id` UUIDv7, `user_id`, `name`, `description`, `transport_type` [`sse` | `http` | `streamable_http` | `stdio`], `url`, `command`, `args` JSONB, `env` JSONB, `headers` JSONB, `is_active`, `status` [`connected` | `error` | `disconnected`], `last_error`, `tools_cache` JSONB). Created and migrated via Alembic (`f8a9b0c1d2e3`). Enables users to connect external MCP tool servers, toggle servers/individual tools, and dynamically inject them into the LangGraph coordinator agent.
+  - `UserConnectedAccount` (`__tablename__ = "user_connected_accounts"`): Stores user-connected 3rd-party accounts and Composio OAuth integrations (`id` UUIDv7, `user_id`, `app_name` [e.g. `gmail`, `googlecalendar`, `outlook`, `github`, `slack`], `connection_id`, `account_identifier` [email/username], `status` [`ACTIVE` | `EXPIRED` | `REVOKED` | `PENDING`], `metadata_json` JSONB, `created_at`, `updated_at`). Enforces strict per-user multi-tenant Zero-Trust isolation so personal mail/calendar/drive tools never leak cross-user.
   - `SystemTool` (`__tablename__ = "system_tools"`): Persists all 18 agent tools (`id`, `name`, `category`, `category_label`, `description`, `is_enabled`, `created_at`, `updated_at`) in PostgreSQL so that Admins can toggle them globally or assign specific subsets to users.
   - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
   - `ChatThread` (`__tablename__ = "chat_threads"`): Stores server-persisted multi-tenant chat conversations (`id`, `user_id`, `title`, `starred`, `project_id`, `model_id`, `system_instruction`, `temperature`, `messages_json`).
@@ -180,11 +190,13 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `auth_service.py`: Default user seeding, user management, and model entitlement computation (`get_authorized_models_for_user`).
     - `workspace_service.py`: Claude Writing Styles (`RESPONSE_STYLES`), dynamic skill resolution (`get_all_skills_Async`, `build_skills_system_addendum`), and Project custom instructions (`get_project_system_addendum`).
     - `mcp_service.py`: User-managed Model Context Protocol (MCP) servers service: discovering remote tools (`fetch_mcp_tools` via SSE/HTTP/stdio), calling remote tools (`call_mcp_tool`), wrapping tools into LangChain `StructuredTool` instances (`get_user_dynamic_mcp_tools`), database CRUD, and graph cache invalidation.
+    - `nango_service.py`: Self-hosted Nango (100% Open-Source) integration service: manages multi-tenant OAuth connection initiation (`initiate_user_connection`), activation & verification (`verify_and_activate_connection`), revocation (`disconnect_user_account`), and dynamic injection of LangChain personal tools (`get_user_personal_tools`) dispatched out-of-process to the dedicated `nango-mcp` microservice (port 8005) with Zero-Leakage `Connection-Id: {user_id}` and local fallback.
     - `chat_stream_service.py`: WebSocket/SSE LangGraph execution with per-user dynamic graph compilation and LLM resolution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
     - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
   - **Routers (`BE/app/routers/`)**:
     - `user_router.py`: User-facing LLM Provider & Model settings endpoints (`GET /api/user/llm-settings/providers`, `GET /api/user/llm-settings`, `POST /api/user/llm-settings/fetch-models`, `PUT /api/user/llm-settings`, `DELETE /api/user/llm-settings`).
     - `mcp_router.py`: User-facing MCP Servers management endpoints (`GET /api/user/mcp-servers`, `POST /api/user/mcp-servers`, `POST /api/user/mcp-servers/test`, `GET /api/user/mcp-servers/{id}`, `PUT /api/user/mcp-servers/{id}`, `DELETE /api/user/mcp-servers/{id}`, `POST /api/user/mcp-servers/{id}/sync`, `PATCH /api/user/mcp-servers/{id}/toggle`, `PATCH /api/user/mcp-servers/{id}/tools/{tool_name}/toggle`).
+    - `connected_accounts_router.py`: User-facing Connected Accounts management endpoints (`GET /api/accounts/integrations`, `POST /api/accounts/{app_name}/connect`, `POST /api/accounts/{app_name}/verify`, `DELETE /api/accounts/{app_name}`).
     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
     - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`).
@@ -199,11 +211,11 @@ The system uses an **event-driven and out-of-process microservice architecture**
 - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
 - **Core Modules & Components**:
-  - `api/` (`userApi.ts`, `adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for User LLM Settings, Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
+  - `api/` (`userApi.ts`, `adminApi.ts`, `workspaceApi.ts`, `connectedAccountsApi.ts`, `index.ts`): Typed frontend API client layer for User LLM Settings, Admin Console, Capabilities, Storage Files, Connected Accounts (Nango OAuth), Chat Threads, and AI Title/Prompt utilities.
   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), strict browser cookie enforcement (`X-Browser-Session: 1`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection, 401 silent retry, and instant redirect to `LoginScreen` on cookie deletion/expiration.
   - `App.tsx`: Central state orchestrator with Zero-Trust auth gate, WebSocket streaming client with explicit in-frame auth handshake (`{ type: "auth", token }`, token never leaked in URL), non-blocking Toast notification system, optimized 15s visibility-aware document polling, and optimized artifact extraction memoization.
   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login, Self-Registration & Account Recovery UI with Dark Mode toggle, Remember Me (14-day persistent vs session cookie), Caps Lock detection, Forgot/Reset Password (6-digit OTP), Self-Registration with live password strength meter, mobile touch autoFocus prevention, responsive auto-fit demo accounts grid, and environment-gated demo credentials (`import.meta.env.DEV`).
-  - `SettingsModal.tsx`: 4-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management).
+  - `SettingsModal.tsx`: 5-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Tài khoản liên kết` for 1-click self-hosted Nango OAuth connecting Gmail, Google Calendar, Outlook with zero-leakage isolation; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management).
   - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx` with user LLM provider monitoring & API key reveal/copy, `AdminOverviewTab.tsx`): Modular 2-tab Enterprise Admin Console.
   - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
   - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.

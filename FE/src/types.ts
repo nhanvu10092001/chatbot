@@ -311,3 +311,22 @@ export interface ModelConfig {
   systemInstruction: string;
   temperature: number;
 }
+
+export interface IntegrationAppItem {
+  app_name: string;
+  display_name: string;
+  category: string;
+  description: string;
+  icon: string;
+  is_connected: boolean;
+  account_identifier?: string;
+  connected_at?: string;
+  status?: string;
+}
+
+export interface ConnectAccountResponse {
+  auth_url?: string;
+  connection_id?: string;
+  status: string;
+  message?: string;
+}
