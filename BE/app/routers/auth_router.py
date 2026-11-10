@@ -24,7 +24,6 @@ from app.auth.security import (
 )
 from app.schemas.auth import (
     ChangePasswordRequest,
-    CreatePersonalApiKeyRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RefreshTokenRequest,
@@ -33,7 +32,6 @@ from app.schemas.auth import (
     UpdateProfileRequest,
 )
 from app.services.auth_service import (
-    _MEMORY_KEYS,
     _MEMORY_SESSIONS,
     _MEMORY_USERS,
     _build_auth_profile_dict,
@@ -42,7 +40,6 @@ from app.services.auth_service import (
     _get_user_by_id_sync,
     ensure_seed_data_sync,
     is_db_online,
-    list_all_models_sync,
     verify_token_or_api_key,
 )
 from app.utils.uuid7 import uuid7_str
@@ -155,7 +152,6 @@ async def register_user(
 
     _MEMORY_USERS[new_user_id] = user_dict
 
-    all_enabled_models = list_all_models_sync(include_disabled=False)
     access_token, session_id = _create_session_and_set_cookie(
         response,
         request,
@@ -164,7 +160,6 @@ async def register_user(
     )
     return _build_auth_profile_dict(
         user_dict,
-        all_enabled_models,
         access_token=access_token,
         session_id=session_id,
     )
@@ -176,194 +171,160 @@ async def login(
     request: Request,
     response: Response,
 ):
-    """Authenticate via Email/Username + Password (Argon2id + Lockout protection) OR Personal API Key."""
+    """Authenticate via Email/Username + Password (Argon2id + Lockout protection)."""
     ensure_seed_data_sync()
-    all_enabled_models = list_all_models_sync(include_disabled=False)
 
     raw_ident = (req.identifier or req.username or req.email or "").strip()
     ident = raw_ident.lower()
     raw_pw = (req.password or "").strip()
 
-    if not req.api_key:
-        if raw_ident.startswith("sk-"):
-            req.api_key = raw_ident
-            ident = ""
-            req.password = None
-        elif raw_pw.startswith("sk-claude-"):
-            req.api_key = raw_pw
-            ident = ""
-            req.password = None
-
-    if ident or req.password is not None:
-        if not ident or not req.password:
-            raise HTTPException(
-                status_code=400,
-                detail="Vui lòng nhập đầy đủ tài khoản (Email/Username) và mật khẩu.",
-            )
-
-        now = datetime.now(timezone.utc)
-
-        if is_db_online():
-            try:
-                from sqlalchemy import or_
-                from app.database import SessionLocal
-                from app.models import User
-
-                with SessionLocal() as db:
-                    u = (
-                        db.query(User)
-                        .filter(or_(User.username == ident, User.email == ident))
-                        .first()
-                    )
-                    if u:
-                        if not u.is_active:
-                            raise HTTPException(
-                                status_code=403,
-                                detail="Tài khoản của bạn đã bị khóa bởi Quản trị viên.",
-                            )
-                        if u.locked_until:
-                            lu = u.locked_until
-                            if lu.tzinfo is None:
-                                lu = lu.replace(tzinfo=timezone.utc)
-                            if lu > now:
-                                rem_min = max(1, int((lu - now).total_seconds() // 60) + 1)
-                                raise HTTPException(
-                                    status_code=423,
-                                    detail=f"Tài khoản đang bị tạm khóa do nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần. Vui lòng thử lại sau {rem_min} phút.",
-                                )
-                        valid_pw, needs_rehash = verify_password(req.password, u.password_hash)
-                        if not valid_pw:
-                            u.failed_login_attempts = (u.failed_login_attempts or 0) + 1
-                            if u.failed_login_attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
-                                u.locked_until = now + timedelta(minutes=ACCOUNT_LOCKOUT_MINUTES)
-                                db.commit()
-                                raise HTTPException(
-                                    status_code=423,
-                                    detail=f"Tài khoản đã bị tạm khóa {ACCOUNT_LOCKOUT_MINUTES} phút do nhập sai mật khẩu {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp.",
-                                )
-                            db.commit()
-                            raise HTTPException(
-                                status_code=401,
-                                detail="Tài khoản hoặc mật khẩu không chính xác.",
-                            )
-
-                        u.failed_login_attempts = 0
-                        u.locked_until = None
-                        u.last_login_at = now
-                        if needs_rehash:
-                            u.password_hash = hash_password(req.password)
-                        db.commit()
-                        db.refresh(u)
-
-                        user_dict = {
-                            "id": u.id,
-                            "username": u.username,
-                            "email": u.email,
-                            "full_name": u.full_name or u.username,
-                            "role": u.role,
-                            "allowed_models": u.allowed_models,
-                            "default_model": u.default_model,
-                            "allowed_tools": u.allowed_tools,
-                            "allowed_skills": u.allowed_skills,
-                            "is_active": bool(u.is_active),
-                            "llm_provider": u.llm_provider,
-                            "llm_host": u.llm_host,
-                            "llm_api_key": u.llm_api_key,
-                            "llm_model": u.llm_model,
-                            "llm_models_cache": u.llm_models_cache,
-                            "llm_configs": u.llm_configs,
-                        }
-                        _MEMORY_USERS[u.id] = {**user_dict, "password_hash": u.password_hash}
-                        access_token, session_id = _create_session_and_set_cookie(
-                            response,
-                            request,
-                            user_dict,
-                            remember_me=bool(req.remember_me),
-                        )
-                        return _build_auth_profile_dict(
-                            user_dict,
-                            all_enabled_models,
-                            access_token=access_token,
-                            session_id=session_id,
-                        )
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.debug(f"DB login fallback to memory: {e}")
-
-        target_mem: Optional[Dict[str, Any]] = None
-        for mu in _MEMORY_USERS.values():
-            if mu["username"].lower() == ident or mu["email"].lower() == ident:
-                target_mem = mu
-                break
-
-        if not target_mem:
-            raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác.")
-
-        if not target_mem.get("is_active", True):
-            raise HTTPException(
-                status_code=403,
-                detail="Tài khoản của bạn đã bị khóa bởi Quản trị viên.",
-            )
-
-        locked_until = target_mem.get("locked_until")
-        if isinstance(locked_until, datetime) and locked_until > now:
-            rem_min = max(1, int((locked_until - now).total_seconds() // 60) + 1)
-            raise HTTPException(
-                status_code=423,
-                detail=f"Tài khoản đang bị tạm khóa do nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần. Vui lòng thử lại sau {rem_min} phút.",
-            )
-
-        valid_pw, needs_rehash = verify_password(req.password, target_mem["password_hash"])
-        if not valid_pw:
-            attempts = int(target_mem.get("failed_login_attempts") or 0) + 1
-            target_mem["failed_login_attempts"] = attempts
-            if attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
-                target_mem["locked_until"] = now + timedelta(minutes=ACCOUNT_LOCKOUT_MINUTES)
-                raise HTTPException(
-                    status_code=423,
-                    detail=f"Tài khoản đã bị tạm khóa {ACCOUNT_LOCKOUT_MINUTES} phút do nhập sai mật khẩu {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp.",
-                )
-            raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác.")
-
-        target_mem["failed_login_attempts"] = 0
-        target_mem["locked_until"] = None
-        target_mem["last_login_at"] = now.isoformat()
-        if needs_rehash:
-            target_mem["password_hash"] = hash_password(req.password)
-
-        access_token, session_id = _create_session_and_set_cookie(
-            response,
-            request,
-            target_mem,
-            remember_me=bool(req.remember_me),
-        )
-        return _build_auth_profile_dict(
-            target_mem,
-            all_enabled_models,
-            access_token=access_token,
-            session_id=session_id,
-        )
-
-    if not req.api_key or not req.api_key.strip():
+    if not ident or not raw_pw:
         raise HTTPException(
             status_code=400,
-            detail="Vui lòng nhập tài khoản/mật khẩu hoặc API Key để đăng nhập.",
+            detail="Vui lòng nhập đầy đủ tài khoản (Email/Username) và mật khẩu.",
         )
 
-    res = verify_token_or_api_key(req.api_key.strip(), increment_usage=False)
-    if not res.get("valid"):
-        raise HTTPException(status_code=401, detail=res.get("error", "API Key không hợp lệ."))
+    now = datetime.now(timezone.utc)
+
+    if is_db_online():
+        try:
+            from sqlalchemy import or_
+            from app.database import SessionLocal
+            from app.models import User
+
+            with SessionLocal() as db:
+                u = (
+                    db.query(User)
+                    .filter(or_(User.username == ident, User.email == ident))
+                    .first()
+                )
+                if u:
+                    if not u.is_active:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Tài khoản của bạn đã bị khóa bởi Quản trị viên.",
+                        )
+                    if u.locked_until:
+                        lu = u.locked_until
+                        if lu.tzinfo is None:
+                            lu = lu.replace(tzinfo=timezone.utc)
+                        if lu > now:
+                            rem_min = max(1, int((lu - now).total_seconds() // 60) + 1)
+                            raise HTTPException(
+                                status_code=423,
+                                detail=f"Tài khoản đang bị tạm khóa do nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần. Vui lòng thử lại sau {rem_min} phút.",
+                            )
+                    valid_pw, needs_rehash = verify_password(req.password, u.password_hash)
+                    if not valid_pw:
+                        u.failed_login_attempts = (u.failed_login_attempts or 0) + 1
+                        if u.failed_login_attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
+                            u.locked_until = now + timedelta(minutes=ACCOUNT_LOCKOUT_MINUTES)
+                            db.commit()
+                            raise HTTPException(
+                                status_code=423,
+                                detail=f"Tài khoản đã bị tạm khóa {ACCOUNT_LOCKOUT_MINUTES} phút do nhập sai mật khẩu {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp.",
+                            )
+                        db.commit()
+                        raise HTTPException(
+                            status_code=401,
+                            detail="Tài khoản hoặc mật khẩu không chính xác.",
+                        )
+
+                    u.failed_login_attempts = 0
+                    u.locked_until = None
+                    u.last_login_at = now
+                    if needs_rehash:
+                        u.password_hash = hash_password(req.password)
+                    db.commit()
+                    db.refresh(u)
+
+                    user_dict = {
+                        "id": u.id,
+                        "username": u.username,
+                        "email": u.email,
+                        "full_name": u.full_name or u.username,
+                        "role": u.role,
+                        "allowed_models": u.allowed_models,
+                        "default_model": u.default_model,
+                        "allowed_tools": u.allowed_tools,
+                        "allowed_skills": u.allowed_skills,
+                        "is_active": bool(u.is_active),
+                        "llm_provider": u.llm_provider,
+                        "llm_host": u.llm_host,
+                        "llm_api_key": u.llm_api_key,
+                        "llm_model": u.llm_model,
+                        "llm_models_cache": u.llm_models_cache,
+                        "llm_configs": u.llm_configs,
+                    }
+                    _MEMORY_USERS[u.id] = {**user_dict, "password_hash": u.password_hash}
+                    access_token, session_id = _create_session_and_set_cookie(
+                        response,
+                        request,
+                        user_dict,
+                        remember_me=bool(req.remember_me),
+                    )
+                    return _build_auth_profile_dict(
+                        user_dict,
+                        access_token=access_token,
+                        session_id=session_id,
+                    )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.debug(f"DB login fallback to memory: {e}")
+
+    target_mem: Optional[Dict[str, Any]] = None
+    for mu in _MEMORY_USERS.values():
+        if mu["username"].lower() == ident or mu["email"].lower() == ident:
+            target_mem = mu
+            break
+
+    if not target_mem:
+        raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác.")
+
+    if not target_mem.get("is_active", True):
+        raise HTTPException(
+            status_code=403,
+            detail="Tài khoản của bạn đã bị khóa bởi Quản trị viên.",
+        )
+
+    locked_until = target_mem.get("locked_until")
+    if isinstance(locked_until, datetime) and locked_until > now:
+        rem_min = max(1, int((locked_until - now).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status_code=423,
+            detail=f"Tài khoản đang bị tạm khóa do nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần. Vui lòng thử lại sau {rem_min} phút.",
+        )
+
+    valid_pw, needs_rehash = verify_password(req.password, target_mem["password_hash"])
+    if not valid_pw:
+        attempts = int(target_mem.get("failed_login_attempts") or 0) + 1
+        target_mem["failed_login_attempts"] = attempts
+        if attempts >= MAX_FAILED_LOGIN_ATTEMPTS:
+            target_mem["locked_until"] = now + timedelta(minutes=ACCOUNT_LOCKOUT_MINUTES)
+            raise HTTPException(
+                status_code=423,
+                detail=f"Tài khoản đã bị tạm khóa {ACCOUNT_LOCKOUT_MINUTES} phút do nhập sai mật khẩu {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp.",
+            )
+        raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu không chính xác.")
+
+    target_mem["failed_login_attempts"] = 0
+    target_mem["locked_until"] = None
+    target_mem["last_login_at"] = now.isoformat()
+    if needs_rehash:
+        target_mem["password_hash"] = hash_password(req.password)
 
     access_token, session_id = _create_session_and_set_cookie(
         response,
         request,
-        res,
+        target_mem,
         remember_me=bool(req.remember_me),
     )
-    res["access_token"] = access_token
-    res["session_id"] = session_id
-    return res
+    return _build_auth_profile_dict(
+        target_mem,
+        access_token=access_token,
+        session_id=session_id,
+    )
 
 
 @router.post("/auth/refresh")
@@ -385,7 +346,6 @@ async def refresh_access_token(
 
     rt_hash = hash_token_sha256(raw_token)
     now = datetime.now(timezone.utc)
-    all_enabled_models = list_all_models_sync(include_disabled=False)
 
     if is_db_online():
         try:
@@ -452,7 +412,6 @@ async def refresh_access_token(
                     )
                     return _build_auth_profile_dict(
                         user_obj,
-                        all_enabled_models,
                         access_token=access_token,
                         session_id=new_sid,
                     )
@@ -508,7 +467,6 @@ async def refresh_access_token(
     )
     return _build_auth_profile_dict(
         user_obj,
-        all_enabled_models,
         access_token=access_token,
         session_id=new_sid,
     )
@@ -945,7 +903,6 @@ async def update_current_user_profile(
     """Update the authenticated user's profile (full_name, email, username, default_model)."""
     uid = str(current_user["id"])
     current_sid = current_user.get("session_id")
-    all_enabled_models = list_all_models_sync(include_disabled=False)
 
     new_email = req.email.strip().lower() if req.email is not None else None
     new_username = (
@@ -1053,193 +1010,7 @@ async def update_current_user_profile(
     fresh_token, _ = create_access_token(updated_dict, session_id=current_sid)
     return _build_auth_profile_dict(
         updated_dict,
-        all_enabled_models,
         access_token=fresh_token,
         session_id=current_sid,
     )
 
-
-@router.get("/auth/api-keys")
-async def list_my_personal_api_keys(
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """List Personal API Keys belonging to the currently authenticated user (Admin only)."""
-    if current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Chỉ Quản trị viên (Admin) mới có quyền truy cập và quản lý API Key.",
-        )
-    uid = str(current_user["id"])
-    keys_out: List[Dict[str, Any]] = []
-    seen_ids = set()
-
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rows = (
-                    db.query(ApiKeyRecord)
-                    .filter(ApiKeyRecord.user_id == uid)
-                    .order_by(ApiKeyRecord.created_at.desc())
-                    .all()
-                )
-                for r in rows:
-                    seen_ids.add(str(r.id))
-                    keys_out.append(
-                        {
-                            "id": r.id,
-                            "name": r.name,
-                            "key_prefix": r.key_prefix,
-                            "masked_key": f"{r.key_value[:14]}...{r.key_value[-4:]}"
-                            if len(r.key_value or "") > 18
-                            else r.key_prefix,
-                            "is_active": bool(r.is_active),
-                            "usage_count": r.usage_count or 0,
-                            "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
-                            "created_at": r.created_at.isoformat() if r.created_at else None,
-                        }
-                    )
-        except Exception:
-            pass
-
-    for mk in _MEMORY_KEYS.values():
-        if str(mk.get("user_id") or "") == uid and str(mk.get("id")) not in seen_ids:
-            kv = str(mk.get("key_value") or "")
-            keys_out.append(
-                {
-                    "id": mk["id"],
-                    "name": mk["name"],
-                    "key_prefix": mk.get("key_prefix", "sk-claude-"),
-                    "masked_key": f"{kv[:14]}...{kv[-4:]}" if len(kv) > 18 else kv,
-                    "is_active": bool(mk.get("is_active", True)),
-                    "usage_count": mk.get("usage_count", 0),
-                    "last_used_at": mk.get("last_used_at"),
-                    "created_at": mk.get("created_at"),
-                }
-            )
-    return {"keys": keys_out}
-
-
-@router.post("/auth/api-keys")
-async def create_my_personal_api_key(
-    req: CreatePersonalApiKeyRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """Create a new Personal API Key scoped to the current user's entitlements (Admin only)."""
-    if current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Chỉ Quản trị viên (Admin) mới có quyền tạo API Key.",
-        )
-    uid = str(current_user["id"])
-    clean_name = req.name.strip()
-    if not clean_name:
-        raise HTTPException(status_code=400, detail="Vui lòng nhập tên gợi nhớ cho API Key.")
-
-    raw_suffix = secrets.token_urlsafe(18).replace("-", "").replace("_", "")[:24]
-    key_value = f"sk-claude-user-{raw_suffix}"
-    key_prefix = key_value[:16]
-    key_hash = hash_token_sha256(key_value)
-    new_id = uuid7_str()
-    now = datetime.now(timezone.utc)
-
-    role = current_user.get("role") or "user"
-    allowed_models = current_user.get("allowed_models") or ["*"]
-    default_model = current_user.get("default_model") or "claude-sonnet-4-6"
-    allowed_tools = current_user.get("allowed_tools") or ["*"]
-
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rec = ApiKeyRecord(
-                    id=new_id,
-                    user_id=uid,
-                    name=clean_name,
-                    key_value=key_value,
-                    key_hash=key_hash,
-                    key_prefix=key_prefix,
-                    role=role,
-                    allowed_models=allowed_models,
-                    default_model=default_model,
-                    allowed_tools=allowed_tools,
-                    is_active=True,
-                )
-                db.add(rec)
-                db.commit()
-        except Exception:
-            pass
-
-    _MEMORY_KEYS[key_value] = {
-        "id": new_id,
-        "user_id": uid,
-        "name": clean_name,
-        "key_value": key_value,
-        "key_hash": key_hash,
-        "key_prefix": key_prefix,
-        "role": role,
-        "allowed_models": allowed_models,
-        "default_model": default_model,
-        "allowed_tools": allowed_tools,
-        "is_active": True,
-        "usage_count": 0,
-        "last_used_at": None,
-        "created_at": now.isoformat(),
-    }
-
-    return {
-        "id": new_id,
-        "name": clean_name,
-        "key_value": key_value,
-        "key_prefix": key_prefix,
-        "created_at": now.isoformat(),
-    }
-
-
-@router.delete("/auth/api-keys/{key_id}")
-async def delete_my_personal_api_key(
-    key_id: str,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """Revoke and delete a Personal API Key owned by the current user (Admin only)."""
-    if current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Chỉ Quản trị viên (Admin) mới có quyền xóa API Key.",
-        )
-    uid = str(current_user["id"])
-    deleted = False
-
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rec = (
-                    db.query(ApiKeyRecord)
-                    .filter(ApiKeyRecord.id == key_id, ApiKeyRecord.user_id == uid)
-                    .first()
-                )
-                if rec:
-                    kv = rec.key_value
-                    db.delete(rec)
-                    db.commit()
-                    _MEMORY_KEYS.pop(kv, None)
-                    deleted = True
-        except Exception:
-            pass
-
-    for kv, mk in list(_MEMORY_KEYS.items()):
-        if str(mk.get("id")) == key_id and str(mk.get("user_id") or "") == uid:
-            _MEMORY_KEYS.pop(kv, None)
-            deleted = True
-
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Không tìm thấy API Key hoặc bạn không có quyền xóa.")
-
-    return {"deleted": True, "id": key_id}

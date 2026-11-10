@@ -46,14 +46,6 @@ class Settings:
     def __init__(self, config_dict: Dict[str, Any]):
         self.raw = config_dict
 
-        # Upstream Proxy Config — used ONLY for model catalog discovery (admin model sync).
-        # NOT the per-user chat LLM. All chat LLMs are configured per-user via llm_provider_service.
-        self.upstream_provider = ""         # proxy type hint: "claude" | "openai"
-        self.upstream_default_model = ""    # reference model for admin display only
-        self.upstream_temperature = 0.7     # admin-managed default temperature
-        self.upstream_api_key = ""          # API key for upstream proxy
-        self.upstream_url = ""              # e.g. http://host.docker.internal:8080
-
         # Embeddings Config
         emb_dict = config_dict.get("embeddings", {})
         self.embeddings_provider = os.getenv("EMBEDDINGS_PROVIDER") or emb_dict.get("provider") or None
@@ -67,7 +59,6 @@ class Settings:
             or os.getenv("OPENAI_API_BASE")
             or os.getenv("OPENAI_BASE_URL")
             or emb_dict.get("openai", {}).get("base_url")
-            or self.upstream_url
             or None
         )
 

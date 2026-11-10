@@ -9,42 +9,36 @@ from fastapi import Cookie, Depends, Header, HTTPException, Query
 from app.auth.security import REFRESH_COOKIE_NAME
 
 
-def extract_bearer_or_api_key(
+def extract_bearer_token(
     authorization: Optional[str] = None,
-    x_api_key: Optional[str] = None,
     query_token: Optional[str] = None,
-    query_api_key: Optional[str] = None,
 ) -> Optional[str]:
-    """Extract JWT Bearer token or API Key from headers or query parameters."""
+    """Extract JWT Bearer token from Authorization header or query parameter."""
     if authorization and authorization.strip():
         raw = authorization.strip()
         if raw.lower().startswith("bearer "):
             return raw[7:].strip()
         return raw
-    if x_api_key and x_api_key.strip():
-        return x_api_key.strip()
     if query_token and query_token.strip():
         return query_token.strip()
-    if query_api_key and query_api_key.strip():
-        return query_api_key.strip()
     return None
+
+
+extract_bearer_or_api_key = extract_bearer_token
 
 
 async def get_current_user(
     authorization: Optional[str] = Header(default=None),
-    x_api_key: Optional[str] = Header(default=None),
     x_browser_session: Optional[str] = Header(default=None, alias="X-Browser-Session"),
     token: Optional[str] = Query(default=None),
-    api_key: Optional[str] = Query(default=None),
     refresh_cookie: Optional[str] = Cookie(default=None, alias=REFRESH_COOKIE_NAME),
 ) -> Dict[str, Any]:
     """Mandatory FastAPI dependency that resolves and validates the current authenticated user.
 
     Accepts:
-    1. `Authorization: Bearer <jwt_or_api_key>`
-    2. `X-API-Key: <api_key_or_jwt>`
-    3. `?token=<jwt>` or `?api_key=<api_key>` (used by WebSocket handshake or `<img>` binary streaming)
-    4. Active `HttpOnly` refresh cookie (`claude_refresh_token`) for same-origin `<img>` binary streaming
+    1. `Authorization: Bearer <jwt>`
+    2. `?token=<jwt>` (used by WebSocket handshake or `<img>` binary streaming)
+    3. Active `HttpOnly` refresh cookie (`claude_refresh_token`) for same-origin `<img>` binary streaming
 
     When `X-Browser-Session: 1` is present (requests from the Frontend Web App),
     an active, non-expired `claude_refresh_token` HttpOnly cookie is strictly required
@@ -68,11 +62,9 @@ async def get_current_user(
                 detail="Phiên đăng nhập (Cookie) không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.",
             )
 
-    credential = extract_bearer_or_api_key(
+    credential = extract_bearer_token(
         authorization=authorization,
-        x_api_key=x_api_key,
         query_token=token,
-        query_api_key=api_key,
     )
 
     last_error = "Yêu cầu đăng nhập. Vui lòng đăng nhập để sử dụng hệ thống."
@@ -99,18 +91,14 @@ async def get_current_user(
 
 async def get_optional_user(
     authorization: Optional[str] = Header(default=None),
-    x_api_key: Optional[str] = Header(default=None),
     token: Optional[str] = Query(default=None),
-    api_key: Optional[str] = Query(default=None),
 ) -> Optional[Dict[str, Any]]:
     """Optional user resolver returning None if unauthenticated."""
     from app.services.auth_service import verify_token_or_api_key
 
-    credential = extract_bearer_or_api_key(
+    credential = extract_bearer_token(
         authorization=authorization,
-        x_api_key=x_api_key,
         query_token=token,
-        query_api_key=api_key,
     )
     if not credential:
         return None

@@ -80,42 +80,6 @@ DEFAULT_SEED_USERS: List[Dict[str, Any]] = [
     },
 ]
 
-DEFAULT_SEED_KEYS: List[Dict[str, Any]] = [
-    {
-        "user_id": DEFAULT_ADMIN_USER_ID,
-        "name": "Master Admin Key",
-        "key_value": "sk-claude-admin-master-2026",
-        "key_prefix": "sk-claude-admin",
-        "role": "admin",
-        "allowed_models": ["*"],
-        "default_model": None,
-        "allowed_tools": ["*"],
-        "is_active": True,
-    },
-    {
-        "user_id": DEFAULT_PRO_USER_ID,
-        "name": "Claude Pro Workspace Key (Flagship Models)",
-        "key_value": "sk-claude-pro-user-2026",
-        "key_prefix": "sk-claude-pro",
-        "role": "user",
-        "allowed_models": ["*"],
-        "default_model": None,
-        "allowed_tools": ["*"],
-        "is_active": True,
-    },
-    {
-        "user_id": DEFAULT_FAST_USER_ID,
-        "name": "Claude Fast Daily Key (Haiku & Flash)",
-        "key_value": "sk-claude-fast-user-2026",
-        "key_prefix": "sk-claude-fast",
-        "role": "user",
-        "allowed_models": ["*"],
-        "default_model": None,
-        "allowed_tools": ["*"],
-        "is_active": True,
-    },
-]
-
 # =====================================================================
 # 3. Default Upstream Models (STRICT NO FALLBACK - Models must be discovered live)
 # =====================================================================
