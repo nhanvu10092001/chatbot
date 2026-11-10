@@ -13,12 +13,10 @@ from app.schemas.chat import Message
 from app.services.auth_service import resolve_user_from_refresh_cookie
 from app.services.chat_stream_service import (
     ThinkingTagSplitter,
-    _ThinkingTagSplitter,
     _build_attachment_context,
     _build_daily_runtime_context,
     _build_turn_feature_directives,
     _parse_citations_from_output,
-    _stream_to_ws,
     safe_json_dumps,
     sanitize_tool_input,
     stream_chat_to_ws,
@@ -32,9 +30,7 @@ __all__ = [
     "router",
     "ws_chat",
     "stream_chat_to_ws",
-    "_stream_to_ws",
     "ThinkingTagSplitter",
-    "_ThinkingTagSplitter",
     "_build_attachment_context",
     "_build_daily_runtime_context",
     "_build_turn_feature_directives",

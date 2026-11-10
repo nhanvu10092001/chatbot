@@ -317,7 +317,6 @@ class ThinkingTagSplitter:
         return "", rem
 
 
-_ThinkingTagSplitter = ThinkingTagSplitter
 
 
 class _SessionScopedWebSocket:
@@ -883,4 +882,3 @@ async def stream_chat_to_ws(
             flush_langfuse(langfuse_handler)
 
 
-_stream_to_ws = stream_chat_to_ws
