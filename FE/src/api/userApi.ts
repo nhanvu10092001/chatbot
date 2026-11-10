@@ -84,6 +84,32 @@ export async function deleteUserLLMSettings(apiBase: string) {
   return data;
 }
 
+export async function activateUserProvider(apiBase: string, provider: string) {
+  const res = await fetch(`${apiBase}/api/user/llm-settings/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ provider }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || 'Không thể kích hoạt nhà cung cấp.');
+  }
+  return data;
+}
+
+export async function deleteUserProvider(apiBase: string, provider: string) {
+  const res = await fetch(`${apiBase}/api/user/llm-settings/${encodeURIComponent(provider)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || 'Không thể xóa nhà cung cấp.');
+  }
+  return data;
+}
+
 export async function fetchAdminUserApiKey(
   apiBase: string,
   userId: string,

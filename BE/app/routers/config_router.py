@@ -19,8 +19,8 @@ router = APIRouter()
 
 @router.get("/api/config", response_model=ConfigStatusResponse)
 async def get_config():
-    from app.agent.llm import is_llm_api_key_configured
-    return ConfigStatusResponse(hasSystemKey=is_llm_api_key_configured())
+    # Per-user dynamic LLM architecture: system key is no longer used
+    return ConfigStatusResponse(hasSystemKey=True)
 
 
 @router.get("/v1/models", response_model=ModelListResponse)

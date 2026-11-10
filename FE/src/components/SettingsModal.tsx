@@ -31,7 +31,7 @@ import {
   ChevronDown,
   Search,
 } from 'lucide-react';
-import { AuthSession, ModelConfig, UpstreamModelItem, SupportedProviderItem, ProviderModelItem } from '../types';
+import { AuthSession, ModelConfig, UpstreamModelItem, SupportedProviderItem, ProviderModelItem, UserConfiguredProviderItem } from '../types';
 import { setAccessToken } from '../authClient';
 import {
   fetchUserLLMSettings,
@@ -39,6 +39,8 @@ import {
   fetchProviderModels,
   saveUserLLMSettings,
   deleteUserLLMSettings,
+  activateUserProvider,
+  deleteUserProvider,
 } from '../api/userApi';
 
 const DEFAULT_PROVIDERS_LIST: SupportedProviderItem[] = [
@@ -135,6 +137,7 @@ export default function SettingsModal({
 
   // Tab 0: AI Provider & Model State
   const [supportedProviders, setSupportedProviders] = useState<SupportedProviderItem[]>(DEFAULT_PROVIDERS_LIST);
+  const [configuredProviders, setConfiguredProviders] = useState<UserConfiguredProviderItem[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<string>('google_genai');
   const [providerHost, setProviderHost] = useState<string>('');
   const [providerApiKey, setProviderApiKey] = useState<string>('');
@@ -177,6 +180,9 @@ export default function SettingsModal({
     try {
       const data = await fetchUserLLMSettings(apiBase);
       if (data) {
+        if (Array.isArray(data.configured_providers)) {
+          setConfiguredProviders(data.configured_providers);
+        }
         if (Array.isArray(data.supported_providers) && data.supported_providers.length > 0) {
           setSupportedProviders(data.supported_providers);
         } else {
@@ -458,15 +464,58 @@ export default function SettingsModal({
 
   const handleProviderSelectChange = (newP: string) => {
     setSelectedProvider(newP);
+    const existing = configuredProviders.find((p) => p.provider === newP);
     const meta = supportedProviders.find((p) => p.id === newP);
-    if (meta) {
-      setProviderHost(meta.default_host);
+    if (existing) {
+      setProviderHost(existing.host || (meta ? meta.default_host : ''));
+      setSavedMaskedKey(existing.api_key_masked || '');
+      setHasSavedKey(existing.has_api_key);
+      setSelectedModel(existing.model || '');
+      setFetchedModels(existing.models_cache || []);
+      setProviderApiKey('');
+    } else {
+      if (meta) {
+        setProviderHost(meta.default_host);
+      }
+      setFetchedModels([]);
+      setSelectedModel('');
+      setProviderApiKey('');
+      setHasSavedKey(false);
+      setSavedMaskedKey('');
     }
-    setFetchedModels([]);
-    setSelectedModel('');
-    setProviderApiKey('');
-    setHasSavedKey(false);
-    setSavedMaskedKey('');
+  };
+
+  const handleActivateProvider = async (providerId: string) => {
+    setStatusMsg(null);
+    try {
+      await activateUserProvider(apiBase, providerId);
+      setStatusMsg({ type: 'success', text: `Đã kích hoạt nhà cung cấp ${providerId}!` });
+      await loadUserLLMConfig();
+      if (authSession && onProfileUpdated) {
+        const activeItem = configuredProviders.find((p) => p.provider === providerId);
+        onProfileUpdated({
+          ...authSession,
+          has_llm_configured: true,
+          llm_provider: providerId,
+          llm_model: activeItem?.model || authSession.default_model,
+          default_model: activeItem?.model || authSession.default_model,
+        });
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Không thể kích hoạt nhà cung cấp.' });
+    }
+  };
+
+  const handleDeleteProvider = async (providerId: string) => {
+    if (!confirm(`Bạn có chắc chắn muốn xóa cấu hình nhà cung cấp ${providerId}?`)) return;
+    setStatusMsg(null);
+    try {
+      await deleteUserProvider(apiBase, providerId);
+      setStatusMsg({ type: 'success', text: `Đã xóa cấu hình nhà cung cấp ${providerId}.` });
+      await loadUserLLMConfig();
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Không thể xóa nhà cung cấp.' });
+    }
   };
 
   const handleFetchModels = async () => {
@@ -516,6 +565,7 @@ export default function SettingsModal({
         models_cache: fetchedModels,
       });
       setHasConfiguredLLM(true);
+      await loadUserLLMConfig();
       setStatusMsg({
         type: 'success',
         text: res.message || 'Đã lưu cấu hình Nhà cung cấp AI thành công!',
@@ -553,6 +603,7 @@ export default function SettingsModal({
       setProviderApiKey('');
       setHasSavedKey(false);
       setSavedMaskedKey('');
+      await loadUserLLMConfig();
       setStatusMsg({ type: 'success', text: 'Đã xóa cấu hình LLM cá nhân.' });
       if (authSession && onProfileUpdated) {
         onProfileUpdated({
@@ -716,6 +767,99 @@ export default function SettingsModal({
                   </h3>
                 </div>
               </div>
+
+              {/* List of Configured Providers */}
+              {configuredProviders.length > 0 && (
+                <div className="space-y-2 p-3.5 rounded-xl bg-[#FAF9F5] dark:bg-zinc-900 border border-[#E5E0D6] dark:border-zinc-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center gap-1.5">
+                      <Sparkles className="size-3.5 text-[#2c6e49] dark:text-emerald-400" />
+                      <span>Nhà cung cấp đã liên kết ({configuredProviders.length}):</span>
+                    </span>
+                    <span className="text-[10px] text-[#8a8780] dark:text-zinc-500">Chuyển đổi hoặc quản lý</span>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    {configuredProviders.map((cp) => (
+                      <div
+                        key={cp.id || cp.provider}
+                        className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-3 ${
+                          cp.is_active
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                            : 'bg-white dark:bg-zinc-950 border-[#E5E0D6] dark:border-zinc-800'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-2.5">
+                          <div
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                              cp.is_active
+                                ? 'bg-[#2c6e49] text-white'
+                                : 'bg-[#F5F4ED] dark:bg-zinc-800 text-[#5b5950] dark:text-zinc-400'
+                            }`}
+                          >
+                            <Bot className="size-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-[#141413] dark:text-white truncate">
+                                {cp.provider_name || cp.provider}
+                              </span>
+                              {cp.is_active ? (
+                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-semibold bg-[#2c6e49] text-white">
+                                  Đang dùng
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono text-[#8a8780] bg-[#F5F4ED] dark:bg-zinc-800">
+                                  Đã lưu
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10.5px] text-[#5b5950] dark:text-zinc-400 truncate mt-0.5 flex items-center gap-1.5 font-mono">
+                              <span className="text-[#c96442] font-semibold">{cp.model}</span>
+                              <span>•</span>
+                              <span className="text-[#8a8780] truncate">{cp.api_key_masked || 'Local / No key'}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {!cp.is_active && (
+                            <button
+                              type="button"
+                              onClick={() => handleActivateProvider(cp.provider)}
+                              className="px-2 py-1 rounded-lg text-xs font-medium bg-[#2c6e49] text-white hover:bg-[#245a3c] transition cursor-pointer"
+                            >
+                              Kích hoạt
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedProvider(cp.provider);
+                              setProviderHost(cp.host);
+                              setSavedMaskedKey(cp.api_key_masked);
+                              setHasSavedKey(cp.has_api_key);
+                              setSelectedModel(cp.model);
+                              setFetchedModels(cp.models_cache || []);
+                            }}
+                            className="px-2 py-1 rounded-lg text-xs font-medium text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white border border-[#E5E0D6] dark:border-zinc-800 bg-white dark:bg-zinc-950 transition cursor-pointer"
+                          >
+                            Sửa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProvider(cp.provider)}
+                            className="p-1 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
+                            title="Xóa nhà cung cấp này"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Provider Dropdown Selection */}
               <div className="space-y-2 relative" ref={providerDropdownRef}>

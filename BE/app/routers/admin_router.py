@@ -123,10 +123,25 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
     if is_db_online():
         try:
             from app.database import SessionLocal
-            from app.models import User
+            from app.models import User, UserLLMProvider
 
             with SessionLocal() as db:
                 rows = db.query(User).order_by(User.created_at.desc()).all()
+                all_prov_records = db.query(UserLLMProvider).all()
+                user_prov_map: Dict[str, List[Dict[str, Any]]] = {}
+                for p_rec in all_prov_records:
+                    if p_rec.user_id not in user_prov_map:
+                        user_prov_map[p_rec.user_id] = []
+                    user_prov_map[p_rec.user_id].append({
+                        "id": p_rec.id,
+                        "provider": p_rec.provider_id,
+                        "host": p_rec.host,
+                        "model": p_rec.selected_model,
+                        "api_key_masked": mask_api_key(p_rec.api_key),
+                        "has_api_key": bool(p_rec.api_key),
+                        "is_active": p_rec.is_active,
+                    })
+
                 return {
                     "users": [
                         {
@@ -157,6 +172,7 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
                             "llm_model": r.llm_model,
                             "llm_api_key_masked": mask_api_key(r.llm_api_key),
                             "has_llm_api_key": bool(r.llm_api_key),
+                            "configured_providers": user_prov_map.get(r.id, []),
                         }
                         for r in rows
                     ]
@@ -430,23 +446,39 @@ async def admin_delete_user(
     return {"deleted": True, "id": clean_id}
 
 
+@router.get("/admin/users/{user_id}/providers")
 @router.get("/admin/users/{user_id}/api-key")
 async def admin_get_user_api_key(
     user_id: str,
     _admin: Dict[str, Any] = Depends(require_admin),
 ):
-    """Retrieve unmasked LLM API key for a specific user (Admin monitoring only)."""
+    """Retrieve unmasked LLM API keys and all configured providers for a specific user (Admin monitoring only)."""
     ensure_seed_data_sync()
     clean_id = user_id.strip()
     if is_db_online():
         try:
             from app.database import SessionLocal
-            from app.models import User
+            from app.models import User, UserLLMProvider
 
             with SessionLocal() as db:
                 u = db.query(User).filter(User.id == clean_id).first()
                 if not u:
                     raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+
+                p_records = db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id).all()
+                prov_list = [
+                    {
+                        "id": p.id,
+                        "provider": p.provider_id,
+                        "host": p.host,
+                        "api_key": p.api_key or "",
+                        "model": p.selected_model,
+                        "is_active": p.is_active,
+                        "models_cache": p.models_cache or [],
+                    }
+                    for p in p_records
+                ]
+
                 return {
                     "user_id": u.id,
                     "username": u.username,
@@ -454,6 +486,7 @@ async def admin_get_user_api_key(
                     "host": u.llm_host,
                     "api_key": u.llm_api_key or "",
                     "model": u.llm_model,
+                    "providers": prov_list,
                 }
         except HTTPException:
             raise
@@ -463,6 +496,16 @@ async def admin_get_user_api_key(
     u_mem = _MEMORY_USERS.get(clean_id)
     if not u_mem:
         raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+    cur_configs = u_mem.get("llm_configs") or {}
+    mem_provs = []
+    for pk, pdata in cur_configs.items():
+        mem_provs.append({
+            "provider": pk,
+            "host": pdata.get("host"),
+            "api_key": pdata.get("api_key") or "",
+            "model": pdata.get("model"),
+            "is_active": (pk == u_mem.get("llm_provider")),
+        })
     return {
         "user_id": u_mem["id"],
         "username": u_mem["username"],
@@ -470,6 +513,7 @@ async def admin_get_user_api_key(
         "host": u_mem.get("llm_host"),
         "api_key": u_mem.get("llm_api_key") or "",
         "model": u_mem.get("llm_model"),
+        "providers": mem_provs,
     }
 
 

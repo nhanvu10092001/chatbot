@@ -144,6 +144,19 @@ export interface ProviderModelItem {
   supports_thinking?: boolean;
 }
 
+export interface UserConfiguredProviderItem {
+  id: string;
+  provider: string;
+  provider_name: string;
+  host: string;
+  model: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  is_active: boolean;
+  models_cache?: ProviderModelItem[];
+  updated_at?: string;
+}
+
 export interface UserLLMSettings {
   has_configured: boolean;
   provider: string;
@@ -152,6 +165,7 @@ export interface UserLLMSettings {
   api_key_masked: string;
   has_api_key: boolean;
   models_cache?: ProviderModelItem[];
+  configured_providers?: UserConfiguredProviderItem[];
   supported_providers: SupportedProviderItem[];
 }
 

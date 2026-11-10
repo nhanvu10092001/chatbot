@@ -1,8 +1,9 @@
 """Authentication, RBAC, Session, and Upstream Model ORM definitions."""
 
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
 
 from app.database import Base
 from app.utils.uuid7 import uuid7_str
@@ -35,6 +36,8 @@ class User(Base):
     llm_model = Column(String(200), nullable=True)
     llm_models_cache = Column(JSONB, nullable=True, default=lambda: [])
     llm_configs = Column(JSONB, nullable=True, default=lambda: {})
+
+    user_providers = relationship("UserLLMProvider", back_populates="user", cascade="all, delete-orphan")
 
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
     updated_at = Column(
@@ -149,3 +152,35 @@ class LLMProviderConfig(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+
+
+class UserLLMProvider(Base):
+    """Postgres model linking a User with a configured LLM Provider, API Key, host, and model.
+
+    Allows a single user to configure multiple LLM providers (e.g. OpenAI, Anthropic, Ollama, Gemini),
+    and select/activate one for live chat execution.
+    """
+
+    __tablename__ = "user_llm_providers"
+
+    id = Column(String(36), primary_key=True, default=uuid7_str, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_id = Column(String(50), ForeignKey("llm_providers.id", ondelete="CASCADE"), nullable=False, index=True)
+    api_key = Column(String(500), nullable=True)
+    host = Column(String(500), nullable=True)
+    selected_model = Column(String(200), nullable=True)
+    models_cache = Column(JSONB, nullable=True, default=lambda: [])
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider_id", name="uq_user_provider"),
+    )
+
+    user = relationship("User", back_populates="user_providers")
+

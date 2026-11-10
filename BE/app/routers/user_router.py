@@ -12,11 +12,14 @@ from app.auth.dependencies import get_current_user
 from app.services.llm_provider_service import (
     SUPPORTED_PROVIDERS,
     clear_user_llm_config,
+    delete_user_llm_provider,
     fetch_provider_models,
     get_supported_providers_list,
+    get_user_all_provider_configs,
     get_user_llm_config,
     mask_api_key,
     save_user_llm_config,
+    set_active_provider,
 )
 
 logger = logging.getLogger("BE.routers.user_router")
@@ -36,6 +39,11 @@ class SaveLLMSettingsRequest(BaseModel):
     api_key: Optional[str] = Field(None, description="Provider API key")
     model: str = Field(..., description="Selected model from fetched models list")
     models_cache: Optional[List[Dict[str, Any]]] = Field(None, description="List of fetched models to cache")
+    is_active: bool = Field(True, description="Whether to set this provider as the active provider")
+
+
+class ActivateProviderRequest(BaseModel):
+    provider: str = Field(..., description="Provider identifier to activate")
 
 
 @router.get("/llm-settings/providers")
@@ -50,7 +58,7 @@ async def get_supported_providers_endpoint():
 async def get_user_llm_settings(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Retrieve the current user's personal LLM configuration and supported providers."""
+    """Retrieve the current user's personal LLM configuration, configured providers list, and supported providers."""
     uid = str(current_user["id"])
     cfg = get_user_llm_config(uid) or {}
 
@@ -60,6 +68,8 @@ async def get_user_llm_settings(
     model = cfg.get("model", "")
     models_cache = cfg.get("models_cache", [])
 
+    all_user_providers = get_user_all_provider_configs(uid)
+
     return {
         "has_configured": bool(provider and model),
         "provider": provider,
@@ -68,6 +78,7 @@ async def get_user_llm_settings(
         "api_key_masked": mask_api_key(api_key),
         "has_api_key": bool(api_key),
         "models_cache": models_cache,
+        "configured_providers": all_user_providers,
         "supported_providers": get_supported_providers_list(),
     }
 
@@ -89,11 +100,9 @@ async def fetch_models_for_provider(
     # If api_key was not sent in request, check if user has a saved key for this provider
     api_key = (req.api_key or "").strip()
     if not api_key:
-        cfg = get_user_llm_config(uid)
-        if cfg and cfg.get("provider") == p and cfg.get("api_key"):
+        cfg = get_user_llm_config(uid, provider_id=p)
+        if cfg and cfg.get("api_key"):
             api_key = cfg["api_key"]
-        elif cfg and cfg.get("configs", {}).get(p, {}).get("api_key"):
-            api_key = cfg["configs"][p]["api_key"]
 
     models = await fetch_provider_models(
         provider=p,
@@ -113,7 +122,7 @@ async def update_user_llm_settings(
     req: SaveLLMSettingsRequest,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Save user's chosen provider, host, model, and API key.
+    """Save user's chosen provider, host, model, and API key into user_llm_providers table.
 
     Strict Validation:
     The model name cannot be empty.
@@ -126,6 +135,7 @@ async def update_user_llm_settings(
         api_key=req.api_key,
         model=req.model,
         models_cache=req.models_cache,
+        is_active=req.is_active,
     )
     return {
         "success": True,
@@ -134,14 +144,44 @@ async def update_user_llm_settings(
     }
 
 
+@router.post("/llm-settings/activate")
+async def activate_user_provider_endpoint(
+    req: ActivateProviderRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Switch active LLM provider for the current user."""
+    uid = str(current_user["id"])
+    res = set_active_provider(uid, req.provider)
+    return {
+        "success": True,
+        "message": f"Đã kích hoạt nhà cung cấp {req.provider} thành công!",
+        "active_provider": res["active_provider"],
+    }
+
+
+@router.delete("/llm-settings/{provider}")
+async def delete_user_provider_endpoint(
+    provider: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Delete a specific configured LLM provider for the current user."""
+    uid = str(current_user["id"])
+    res = delete_user_llm_provider(uid, provider)
+    return {
+        "success": True,
+        "message": f"Đã xóa cấu hình nhà cung cấp {provider}.",
+        "deleted_provider": res["deleted_provider"],
+    }
+
+
 @router.delete("/llm-settings")
 async def delete_user_llm_settings(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Remove user's personal LLM configuration."""
+    """Remove all user's personal LLM configurations."""
     uid = str(current_user["id"])
     clear_user_llm_config(uid)
     return {
         "success": True,
-        "message": "Đã xóa cấu hình LLM cá nhân.",
+        "message": "Đã xóa toàn bộ cấu hình LLM cá nhân.",
     }

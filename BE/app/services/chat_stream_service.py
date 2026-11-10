@@ -396,11 +396,12 @@ async def stream_chat_to_ws(
             key_info = None
 
     from app.agent.llm import is_llm_api_key_configured
-    if not is_llm_api_key_configured():
+    if not is_llm_api_key_configured(user_id=user_id):
         await websocket.send_json(
             {
                 "type": "error",
-                "error": "Hệ thống chưa được cấu hình API Key cho nhà cung cấp LLM. Vui lòng liên hệ Quản trị viên (Admin) để cấu hình API Key trong mục Cài đặt trước khi chat.",
+                "error": "Bạn chưa cấu hình Nhà cung cấp LLM (Provider, API Key, Model). Vui lòng vào Cài đặt (Settings) -> mục 'Nhà cung cấp AI' để cấu hình trước khi bắt đầu chat.",
+                "error_code": "LLM_NOT_CONFIGURED",
             }
         )
         return

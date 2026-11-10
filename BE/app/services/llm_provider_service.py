@@ -490,28 +490,64 @@ def build_user_langchain_model(
     return LLMFactory.create_llm(cfg)
 
 
-def get_user_llm_config(user_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve the personal LLM settings for a specific user."""
+def get_user_llm_config(user_id: str, provider_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Retrieve the personal LLM settings for a specific user from user_llm_providers table.
+
+    If provider_id is specified, retrieves that specific provider config.
+    Otherwise retrieves the active (is_active=True) provider config, or most recently updated.
+    """
     from app.services.auth_service import is_db_online, _MEMORY_USERS
 
     clean_id = (user_id or "").strip()
     if not clean_id:
         return None
 
+    target_p = (provider_id or "").strip().lower() if provider_id else None
+
     if is_db_online():
         try:
             from app.database import SessionLocal
-            from app.models import User
+            from app.models.auth import User, UserLLMProvider
 
             with SessionLocal() as db:
+                query = db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id)
+                if target_p:
+                    record = query.filter(UserLLMProvider.provider_id == target_p).first()
+                else:
+                    record = (
+                        query.filter(UserLLMProvider.is_active == True)
+                        .order_by(UserLLMProvider.updated_at.desc())
+                        .first()
+                    )
+                    if not record:
+                        record = query.order_by(UserLLMProvider.updated_at.desc()).first()
+
+                if record and record.provider_id and record.selected_model:
+                    meta = SUPPORTED_PROVIDERS.get(record.provider_id, {})
+                    return {
+                        "id": record.id,
+                        "provider": record.provider_id,
+                        "provider_name": meta.get("name", record.provider_id),
+                        "host": record.host or meta.get("default_host", ""),
+                        "api_key": record.api_key or "",
+                        "model": record.selected_model,
+                        "models_cache": record.models_cache or [],
+                        "is_active": bool(record.is_active),
+                        "configs": {},
+                    }
+
+                # Fallback to User table columns if migration hasn't touched this user yet
                 user = db.query(User).filter(User.id == clean_id).first()
                 if user and user.llm_provider and user.llm_model:
+                    meta = SUPPORTED_PROVIDERS.get(user.llm_provider, {})
                     return {
                         "provider": user.llm_provider,
-                        "host": user.llm_host or SUPPORTED_PROVIDERS.get(user.llm_provider, {}).get("default_host", ""),
+                        "provider_name": meta.get("name", user.llm_provider),
+                        "host": user.llm_host or meta.get("default_host", ""),
                         "api_key": user.llm_api_key or "",
                         "model": user.llm_model,
                         "models_cache": user.llm_models_cache or [],
+                        "is_active": True,
                         "configs": user.llm_configs or {},
                     }
         except Exception as e:
@@ -519,17 +555,94 @@ def get_user_llm_config(user_id: str) -> Optional[Dict[str, Any]]:
 
     # Fallback in-memory
     mem_u = _MEMORY_USERS.get(clean_id)
-    if mem_u and mem_u.get("llm_provider") and mem_u.get("llm_model"):
-        return {
-            "provider": mem_u["llm_provider"],
-            "host": mem_u.get("llm_host") or SUPPORTED_PROVIDERS.get(mem_u["llm_provider"], {}).get("default_host", ""),
-            "api_key": mem_u.get("llm_api_key") or "",
-            "model": mem_u["llm_model"],
-            "models_cache": mem_u.get("llm_models_cache") or [],
-            "configs": mem_u.get("llm_configs") or {},
-        }
+    if mem_u:
+        cur_configs = mem_u.get("llm_configs") or {}
+        if target_p and target_p in cur_configs:
+            saved = cur_configs[target_p]
+            meta = SUPPORTED_PROVIDERS.get(target_p, {})
+            return {
+                "provider": target_p,
+                "provider_name": meta.get("name", target_p),
+                "host": saved.get("host") or meta.get("default_host", ""),
+                "api_key": saved.get("api_key") or "",
+                "model": saved.get("model") or "",
+                "models_cache": saved.get("models") or [],
+                "is_active": True,
+                "configs": cur_configs,
+            }
+        if mem_u.get("llm_provider") and mem_u.get("llm_model"):
+            meta = SUPPORTED_PROVIDERS.get(mem_u["llm_provider"], {})
+            return {
+                "provider": mem_u["llm_provider"],
+                "provider_name": meta.get("name", mem_u["llm_provider"]),
+                "host": mem_u.get("llm_host") or meta.get("default_host", ""),
+                "api_key": mem_u.get("llm_api_key") or "",
+                "model": mem_u["llm_model"],
+                "models_cache": mem_u.get("llm_models_cache") or [],
+                "is_active": True,
+                "configs": cur_configs,
+            }
 
     return None
+
+
+def get_user_all_provider_configs(user_id: str) -> List[Dict[str, Any]]:
+    """Retrieve all configured LLM providers for a user from user_llm_providers table."""
+    from app.services.auth_service import is_db_online, _MEMORY_USERS
+
+    clean_id = (user_id or "").strip()
+    if not clean_id:
+        return []
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models.auth import UserLLMProvider
+
+            with SessionLocal() as db:
+                records = (
+                    db.query(UserLLMProvider)
+                    .filter(UserLLMProvider.user_id == clean_id)
+                    .order_by(UserLLMProvider.is_active.desc(), UserLLMProvider.updated_at.desc())
+                    .all()
+                )
+                res: List[Dict[str, Any]] = []
+                for r in records:
+                    meta = SUPPORTED_PROVIDERS.get(r.provider_id, {})
+                    res.append({
+                        "id": r.id,
+                        "provider": r.provider_id,
+                        "provider_name": meta.get("name", r.provider_id),
+                        "host": r.host or meta.get("default_host", ""),
+                        "model": r.selected_model or "",
+                        "api_key_masked": mask_api_key(r.api_key or ""),
+                        "has_api_key": bool(r.api_key),
+                        "is_active": bool(r.is_active),
+                        "models_cache": r.models_cache or [],
+                        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                    })
+                if res:
+                    return res
+        except Exception as e:
+            logger.warning(f"Error fetching all provider configs for user {clean_id}: {e}")
+
+    # Fallback to active config from User or memory
+    cfg = get_user_llm_config(clean_id)
+    if cfg and cfg.get("provider") and cfg.get("model"):
+        meta = SUPPORTED_PROVIDERS.get(cfg["provider"], {})
+        return [{
+            "id": cfg.get("id") or "default",
+            "provider": cfg["provider"],
+            "provider_name": meta.get("name", cfg["provider"]),
+            "host": cfg.get("host") or meta.get("default_host", ""),
+            "model": cfg["model"],
+            "api_key_masked": mask_api_key(cfg.get("api_key") or ""),
+            "has_api_key": bool(cfg.get("api_key")),
+            "is_active": True,
+            "models_cache": cfg.get("models_cache") or [],
+            "updated_at": None,
+        }]
+    return []
 
 
 def save_user_llm_config(
@@ -539,10 +652,13 @@ def save_user_llm_config(
     api_key: Optional[str],
     model: str,
     models_cache: Optional[List[Dict[str, Any]]] = None,
+    is_active: bool = True,
 ) -> Dict[str, Any]:
-    """Save or update user's personal LLM settings in PostgreSQL and memory."""
+    """Save or update user's provider settings in user_llm_providers table and sync active provider to User."""
+    from datetime import datetime, timezone
     from app.services.auth_service import is_db_online, _MEMORY_USERS
     from app.agent.llm import clear_user_llm_cache
+    from app.utils.uuid7 import uuid7_str
 
     clean_id = (user_id or "").strip()
     clean_p = (provider or "").strip().lower()
@@ -556,61 +672,99 @@ def save_user_llm_config(
         raise HTTPException(status_code=400, detail="Vui lòng chọn một model từ danh sách lấy về từ Provider.")
 
     clean_key = (api_key or "").strip() if api_key is not None else None
+    now = datetime.now(timezone.utc)
+    effective_key = ""
 
     if is_db_online():
         from app.database import SessionLocal
-        from app.models import User
+        from app.models.auth import User, UserLLMProvider
 
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == clean_id).first()
             if not user:
                 raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
 
-            # If api_key was not sent in update, keep existing key for this provider
-            current_configs = dict(user.llm_configs or {})
-            provider_saved = current_configs.get(clean_p, {})
+            # Check existing config in user_llm_providers
+            existing_rec = (
+                db.query(UserLLMProvider)
+                .filter(UserLLMProvider.user_id == clean_id, UserLLMProvider.provider_id == clean_p)
+                .first()
+            )
 
-            effective_key = clean_key if clean_key is not None else (user.llm_api_key or provider_saved.get("api_key", ""))
+            if clean_key is not None and clean_key != "":
+                effective_key = clean_key
+            elif existing_rec and existing_rec.api_key:
+                effective_key = existing_rec.api_key
+            elif user.llm_provider == clean_p and user.llm_api_key:
+                effective_key = user.llm_api_key
+            else:
+                effective_key = ""
+
             if meta["requires_api_key"] and not effective_key:
                 raise HTTPException(status_code=400, detail=f"Vui lòng nhập API Key cho {meta['name']}.")
 
-            # Update provider map memory
-            provider_saved["host"] = clean_host
-            provider_saved["api_key"] = effective_key
-            provider_saved["model"] = clean_model
-            if models_cache:
-                provider_saved["models"] = models_cache
-            current_configs[clean_p] = provider_saved
+            # If this provider is being set as active, deactivate other providers
+            if is_active:
+                db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id).update(
+                    {"is_active": False}
+                )
 
-            user.llm_provider = clean_p
-            user.llm_host = clean_host
-            user.llm_api_key = effective_key
-            user.llm_model = clean_model
-            if models_cache is not None:
-                user.llm_models_cache = models_cache
-            user.llm_configs = current_configs
+            if existing_rec:
+                existing_rec.host = clean_host
+                existing_rec.api_key = effective_key
+                existing_rec.selected_model = clean_model
+                if models_cache is not None:
+                    existing_rec.models_cache = models_cache
+                existing_rec.is_active = is_active
+                existing_rec.updated_at = now
+            else:
+                new_rec = UserLLMProvider(
+                    id=uuid7_str(),
+                    user_id=clean_id,
+                    provider_id=clean_p,
+                    api_key=effective_key,
+                    host=clean_host,
+                    selected_model=clean_model,
+                    models_cache=models_cache or [],
+                    is_active=is_active,
+                    created_at=now,
+                    updated_at=now,
+                )
+                db.add(new_rec)
+
+            # Sync active settings to User model for fast lookups and backwards compatibility
+            if is_active:
+                user.llm_provider = clean_p
+                user.llm_host = clean_host
+                user.llm_api_key = effective_key
+                user.llm_model = clean_model
+                if models_cache is not None:
+                    user.llm_models_cache = models_cache
+
             db.commit()
 
-    # Update memory
+    # Update in-memory fallback
     if clean_id in _MEMORY_USERS:
         u_mem = _MEMORY_USERS[clean_id]
         cur_configs = dict(u_mem.get("llm_configs") or {})
         prov_saved = cur_configs.get(clean_p, {})
-        eff_key = clean_key if clean_key is not None else (u_mem.get("llm_api_key") or prov_saved.get("api_key", ""))
+        if not effective_key:
+            effective_key = clean_key if clean_key else (prov_saved.get("api_key") or u_mem.get("llm_api_key") or "")
 
         prov_saved["host"] = clean_host
-        prov_saved["api_key"] = eff_key
+        prov_saved["api_key"] = effective_key
         prov_saved["model"] = clean_model
         if models_cache:
             prov_saved["models"] = models_cache
         cur_configs[clean_p] = prov_saved
 
-        u_mem["llm_provider"] = clean_p
-        u_mem["llm_host"] = clean_host
-        u_mem["llm_api_key"] = eff_key
-        u_mem["llm_model"] = clean_model
-        if models_cache is not None:
-            u_mem["llm_models_cache"] = models_cache
+        if is_active:
+            u_mem["llm_provider"] = clean_p
+            u_mem["llm_host"] = clean_host
+            u_mem["llm_api_key"] = effective_key
+            u_mem["llm_model"] = clean_model
+            if models_cache is not None:
+                u_mem["llm_models_cache"] = models_cache
         u_mem["llm_configs"] = cur_configs
 
     clear_user_llm_cache(clean_id)
@@ -620,22 +774,141 @@ def save_user_llm_config(
         "provider": clean_p,
         "host": clean_host,
         "model": clean_model,
-        "api_key_masked": mask_api_key(clean_key or ""),
-        "has_api_key": bool(clean_key),
+        "api_key_masked": mask_api_key(effective_key or ""),
+        "has_api_key": bool(effective_key),
+        "is_active": is_active,
     }
 
 
+def set_active_provider(user_id: str, provider: str) -> Dict[str, Any]:
+    """Switch active LLM provider for a user in user_llm_providers table."""
+    from app.services.auth_service import is_db_online, _MEMORY_USERS
+    from app.agent.llm import clear_user_llm_cache
+
+    clean_id = (user_id or "").strip()
+    clean_p = (provider or "").strip().lower()
+
+    if is_db_online():
+        from app.database import SessionLocal
+        from app.models.auth import User, UserLLMProvider
+
+        with SessionLocal() as db:
+            records = db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id).all()
+            target = None
+            for r in records:
+                if r.provider_id == clean_p:
+                    r.is_active = True
+                    target = r
+                else:
+                    r.is_active = False
+
+            if not target:
+                raise HTTPException(status_code=404, detail=f"Cấu hình cho nhà cung cấp '{provider}' chưa được thiết lập.")
+
+            user = db.query(User).filter(User.id == clean_id).first()
+            if user:
+                user.llm_provider = target.provider_id
+                user.llm_host = target.host
+                user.llm_api_key = target.api_key
+                user.llm_model = target.selected_model
+                user.llm_models_cache = target.models_cache or []
+            db.commit()
+
+    if clean_id in _MEMORY_USERS:
+        u_mem = _MEMORY_USERS[clean_id]
+        cur_configs = u_mem.get("llm_configs") or {}
+        if clean_p in cur_configs:
+            saved = cur_configs[clean_p]
+            u_mem["llm_provider"] = clean_p
+            u_mem["llm_host"] = saved.get("host")
+            u_mem["llm_api_key"] = saved.get("api_key")
+            u_mem["llm_model"] = saved.get("model")
+            u_mem["llm_models_cache"] = saved.get("models") or []
+
+    clear_user_llm_cache(clean_id)
+    return {"success": True, "active_provider": clean_p}
+
+
+def delete_user_llm_provider(user_id: str, provider: str) -> Dict[str, Any]:
+    """Delete a specific configured LLM provider for a user."""
+    from app.services.auth_service import is_db_online, _MEMORY_USERS
+    from app.agent.llm import clear_user_llm_cache
+
+    clean_id = (user_id or "").strip()
+    clean_p = (provider or "").strip().lower()
+
+    if is_db_online():
+        from app.database import SessionLocal
+        from app.models.auth import User, UserLLMProvider
+
+        with SessionLocal() as db:
+            rec = (
+                db.query(UserLLMProvider)
+                .filter(UserLLMProvider.user_id == clean_id, UserLLMProvider.provider_id == clean_p)
+                .first()
+            )
+            if rec:
+                was_active = rec.is_active
+                db.delete(rec)
+                db.flush()
+
+                if was_active:
+                    next_p = db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id).first()
+                    user = db.query(User).filter(User.id == clean_id).first()
+                    if next_p:
+                        next_p.is_active = True
+                        if user:
+                            user.llm_provider = next_p.provider_id
+                            user.llm_host = next_p.host
+                            user.llm_api_key = next_p.api_key
+                            user.llm_model = next_p.selected_model
+                            user.llm_models_cache = next_p.models_cache or []
+                    else:
+                        if user:
+                            user.llm_provider = None
+                            user.llm_host = None
+                            user.llm_api_key = None
+                            user.llm_model = None
+                            user.llm_models_cache = []
+                db.commit()
+
+    if clean_id in _MEMORY_USERS:
+        u_mem = _MEMORY_USERS[clean_id]
+        cur_configs = dict(u_mem.get("llm_configs") or {})
+        cur_configs.pop(clean_p, None)
+        u_mem["llm_configs"] = cur_configs
+        if u_mem.get("llm_provider") == clean_p:
+            if cur_configs:
+                first_k = next(iter(cur_configs.keys()))
+                saved = cur_configs[first_k]
+                u_mem["llm_provider"] = first_k
+                u_mem["llm_host"] = saved.get("host")
+                u_mem["llm_api_key"] = saved.get("api_key")
+                u_mem["llm_model"] = saved.get("model")
+                u_mem["llm_models_cache"] = saved.get("models") or []
+            else:
+                u_mem["llm_provider"] = None
+                u_mem["llm_host"] = None
+                u_mem["llm_api_key"] = None
+                u_mem["llm_model"] = None
+                u_mem["llm_models_cache"] = []
+
+    clear_user_llm_cache(clean_id)
+    return {"success": True, "deleted_provider": clean_p}
+
+
 def clear_user_llm_config(user_id: str) -> None:
-    """Clear personal LLM settings for a user."""
+    """Clear all personal LLM settings for a user from user_llm_providers and User table."""
     from app.services.auth_service import is_db_online, _MEMORY_USERS
     from app.agent.llm import clear_user_llm_cache
 
     clean_id = (user_id or "").strip()
     if is_db_online():
         from app.database import SessionLocal
-        from app.models import User
+        from app.models.auth import User, UserLLMProvider
 
         with SessionLocal() as db:
+            db.query(UserLLMProvider).filter(UserLLMProvider.user_id == clean_id).delete()
             user = db.query(User).filter(User.id == clean_id).first()
             if user:
                 user.llm_provider = None
@@ -643,6 +916,7 @@ def clear_user_llm_config(user_id: str) -> None:
                 user.llm_api_key = None
                 user.llm_model = None
                 user.llm_models_cache = []
+                user.llm_configs = {}
                 db.commit()
 
     if clean_id in _MEMORY_USERS:
@@ -652,5 +926,6 @@ def clear_user_llm_config(user_id: str) -> None:
         u_mem["llm_api_key"] = None
         u_mem["llm_model"] = None
         u_mem["llm_models_cache"] = []
+        u_mem["llm_configs"] = {}
 
     clear_user_llm_cache(clean_id)

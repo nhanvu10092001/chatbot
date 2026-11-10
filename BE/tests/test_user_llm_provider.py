@@ -120,3 +120,91 @@ def test_get_supported_providers_list_returns_all_providers():
     assert "groq" in provider_ids
     assert "ollama" in provider_ids
 
+
+def test_user_multiple_providers_linking():
+    """Verify that a user can configure multiple providers in DB, and retrieve/switch them."""
+    from app.services.llm_provider_service import (
+        save_user_llm_config,
+        get_user_llm_config,
+        get_user_all_provider_configs,
+        set_active_provider,
+        delete_user_llm_provider,
+    )
+    from app.services.auth_service import ensure_seed_data_sync
+    ensure_seed_data_sync()
+
+    test_uid = "01940000-0000-7000-8000-000000000099"
+    # Ensure test user exists in DB
+    from app.database import SessionLocal
+    from app.models.auth import User
+    with SessionLocal() as db:
+        u = db.query(User).filter(User.id == test_uid).first()
+        if not u:
+            u = User(
+                id=test_uid,
+                email="multi_provider_test@domain.local",
+                username="multi_test_user",
+                password_hash="argon2id$mock",
+                role="user",
+            )
+            db.add(u)
+            db.commit()
+
+    # 1. User configures OpenAI
+    save_user_llm_config(
+        user_id=test_uid,
+        provider="openai",
+        host="https://api.openai.com/v1",
+        api_key="sk-test-openai-key-12345678",
+        model="gpt-4o",
+        is_active=True,
+    )
+
+    # 2. User configures Anthropic (now user has 2 providers)
+    save_user_llm_config(
+        user_id=test_uid,
+        provider="anthropic",
+        host="https://api.anthropic.com",
+        api_key="sk-ant-test-key-12345678",
+        model="claude-3-5-sonnet",
+        is_active=True,  # sets anthropic as active
+    )
+
+    # 3. User configures Ollama
+    save_user_llm_config(
+        user_id=test_uid,
+        provider="ollama",
+        host="http://localhost:11434",
+        api_key=None,
+        model="llama3.2",
+        is_active=False,  # Ollama configured but not active
+    )
+
+    # Verify all 3 providers are linked to this user
+    all_configs = get_user_all_provider_configs(test_uid)
+    assert len(all_configs) >= 3
+    configured_ids = [c["provider"] for c in all_configs]
+    assert "openai" in configured_ids
+    assert "anthropic" in configured_ids
+    assert "ollama" in configured_ids
+
+    # Active config should be anthropic
+    active_cfg = get_user_llm_config(test_uid)
+    assert active_cfg is not None
+    assert active_cfg["provider"] == "anthropic"
+    assert active_cfg["model"] == "claude-3-5-sonnet"
+
+    # Switch active provider to openai
+    set_active_provider(test_uid, "openai")
+    active_cfg = get_user_llm_config(test_uid)
+    assert active_cfg["provider"] == "openai"
+    assert active_cfg["model"] == "gpt-4o"
+
+    # Delete ollama provider
+    delete_user_llm_provider(test_uid, "ollama")
+    remaining_configs = get_user_all_provider_configs(test_uid)
+    rem_ids = [c["provider"] for c in remaining_configs]
+    assert "ollama" not in rem_ids
+    assert "openai" in rem_ids
+
+

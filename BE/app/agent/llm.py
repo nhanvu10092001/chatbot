@@ -51,9 +51,29 @@ def get_llm_for_model(
             "Yêu cầu xác định người dùng (User ID) để tải cấu hình LLM cá nhân."
         )
 
-    from app.services.llm_provider_service import get_user_llm_config, SUPPORTED_PROVIDERS, build_user_langchain_model
+    from app.services.llm_provider_service import (
+        get_user_llm_config,
+        get_user_all_provider_configs,
+        SUPPORTED_PROVIDERS,
+        build_user_langchain_model,
+    )
 
-    user_cfg = get_user_llm_config(clean_uid)
+    user_cfg = None
+    # If a specific model was requested, check if it belongs to one of user's configured providers
+    if model_id and str(model_id).strip():
+        req_m = str(model_id).strip()
+        all_provs = get_user_all_provider_configs(clean_uid)
+        for p in all_provs:
+            if p.get("model") == req_m or any(
+                (isinstance(m, dict) and (m.get("id") == req_m or m.get("name") == req_m))
+                for m in p.get("models_cache", [])
+            ):
+                user_cfg = get_user_llm_config(clean_uid, provider_id=p.get("provider"))
+                break
+
+    if not user_cfg:
+        user_cfg = get_user_llm_config(clean_uid)
+
     if not user_cfg or not user_cfg.get("provider") or not user_cfg.get("model"):
         raise RuntimeError(
             "Bạn chưa cấu hình Nhà cung cấp LLM (Provider, API Key, Model). "

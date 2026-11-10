@@ -8,6 +8,7 @@ from app.models.auth import (
     SystemTool,
     UpstreamModelConfig,
     User,
+    UserLLMProvider,
 )
 from app.models.memory import DailyTask, UserMemory
 from app.models.storage import Document, SemanticQueryCache, StorageFile
@@ -16,6 +17,7 @@ from app.models.workspace import ChatThread, CustomSkill, ProjectWorkspace
 __all__ = [
     "Base",
     "User",
+    "UserLLMProvider",
     "AuthSessionRecord",
     "ApiKeyRecord",
     "SystemTool",

@@ -67,7 +67,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                     with suppress(asyncio.CancelledError):
                         await existing_task
 
-                user_id = raw.get("user_id")
+                user_id = raw.get("user_id") or websocket.query_params.get("user_id")
                 selected_file_ids = raw.get("selected_file_ids") or []
                 model_id = raw.get("model_id") or raw.get("model")
                 thinking_mode = bool(raw.get("thinking_mode", False))
@@ -77,6 +77,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                 project_id = raw.get("project_id")
                 api_key = (
                     raw.get("access_token")
+                    or raw.get("token")
                     or raw.get("api_key")
                     or websocket.query_params.get("token")
                     or websocket.query_params.get("api_key")
@@ -98,6 +99,22 @@ async def ws_chat(websocket: WebSocket) -> None:
                         err_payload["session_id"] = session_id
                     await websocket.send_json(err_payload)
                     continue
+
+                # Ensure user_id is properly resolved from validated credential
+                if not user_id or not str(user_id).strip():
+                    from app.services.auth_service import verify_token_or_api_key
+                    auth_res = verify_token_or_api_key(api_key, increment_usage=False)
+                    if auth_res.get("valid"):
+                        user_id = str(auth_res.get("id") or auth_res.get("user_id") or "")
+                    else:
+                        err_payload = {
+                            "type": "error",
+                            "error": auth_res.get("error", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn."),
+                        }
+                        if session_id:
+                            err_payload["session_id"] = session_id
+                        await websocket.send_json(err_payload)
+                        continue
 
                 from app.agent.llm import is_llm_api_key_configured
                 if not is_llm_api_key_configured(user_id=user_id):

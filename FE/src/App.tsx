@@ -1243,7 +1243,9 @@ export default function App() {
       JSON.stringify({
         type: 'chat',
         session_id: sessionToUse.id,
+        user_id: authSession?.id || authSession?.user_id || '',
         access_token: getAccessToken() || '',
+        token: getAccessToken() || '',
         api_key: authSession?.api_key || '',
         model_id: selectedModelId,
         thinking_mode: thinkingMode,
