@@ -64,9 +64,7 @@ const API_BASE = '';
 function getWsUrl(): string {
   const loc = window.location;
   const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-  const base = `${protocol}//${loc.host}/ws/chat`;
-  const token = getAccessToken();
-  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+  return `${protocol}//${loc.host}/ws/chat`;
 }
 
 export default function App() {
@@ -159,6 +157,16 @@ export default function App() {
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
+  const authSessionRef = useRef(authSession);
+  const userSessionsStorageKeyRef = useRef(userSessionsStorageKey);
+
+  useEffect(() => {
+    authSessionRef.current = authSession;
+  }, [authSession]);
+
+  useEffect(() => {
+    userSessionsStorageKeyRef.current = userSessionsStorageKey;
+  }, [userSessionsStorageKey]);
 
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -367,6 +375,9 @@ export default function App() {
   }, [authSession, forceExpireToLogin]);
 
   const connectWebSocket = useCallback(() => {
+    // Guard: never connect without a valid access token
+    if (!getAccessToken()) return;
+
     if (
       wsRef.current?.readyState === WebSocket.OPEN ||
       wsRef.current?.readyState === WebSocket.CONNECTING
@@ -379,6 +390,11 @@ export default function App() {
 
     ws.onopen = () => {
       reconnectAttemptRef.current = 0;
+      // Send auth handshake as first message, NOT in URL
+      const token = getAccessToken();
+      if (token) {
+        ws.send(JSON.stringify({ type: 'auth', token }));
+      }
     };
 
     ws.onmessage = (event) => {
@@ -390,7 +406,7 @@ export default function App() {
             const next = prev.map((s) =>
               s.id === data.session_id ? { ...s, title: data.title } : s
             );
-            localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
+            localStorage.setItem(userSessionsStorageKeyRef.current, JSON.stringify(next));
             return next;
           });
           return;
@@ -439,7 +455,7 @@ export default function App() {
               }
               return s;
             });
-            localStorage.setItem(userSessionsStorageKey, JSON.stringify(next));
+            localStorage.setItem(userSessionsStorageKeyRef.current, JSON.stringify(next));
             return next;
           });
         }
@@ -451,7 +467,9 @@ export default function App() {
       if (!event.wasClean) {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttemptRef.current), 30000);
         reconnectAttemptRef.current++;
-        reconnectTimerRef.current = setTimeout(connectWebSocket, delay);
+        reconnectTimerRef.current = setTimeout(() => {
+          if (authSessionRef.current) connectWebSocket();
+        }, delay);
       }
     };
 
@@ -950,7 +968,7 @@ export default function App() {
         }
         return s;
       });
-      localStorage.setItem('openai_chat_sessions', JSON.stringify(next));
+      localStorage.setItem(userSessionsStorageKeyRef.current, JSON.stringify(next));
       return next;
     });
 
