@@ -1,0 +1,2296 @@
+diff --git a/.superpowers/sdd/remove-old-features-plan/progress.md b/.superpowers/sdd/remove-old-features-plan/progress.md
+index deb7536..826a529 100644
+--- a/.superpowers/sdd/remove-old-features-plan/progress.md
++++ b/.superpowers/sdd/remove-old-features-plan/progress.md
+@@ -20,3 +20,5 @@ Branch: feat/remove-old-features
+ - Task 1: fix: remove ServiceBundle.llm=None latent bug, fix inspect_image (commit 1400e2f) — review in progress
+ - Task 1: complete (commit 1400e2f, review clean). Minor: brief files bundled in commit (non-breaking). Minor: defensive getattr(services, "llm") guards added in security.py + agent/__init__.py — noted for T3 follow-up cleanup.
+ - Task 2: fix round 1/5 — docker-compose healthchecks still target deleted /api/config (Important). Ruling: add GET /health to BE/main.py + update both docker-compose files. Cost if wrong: healthcheck still broken, easy to re-fix.
++- Task 2: fix round 1/5 (1 addressed, 0 open — docker-compose healthcheck; commits a91e62e..b92f569)
++- Task 2: complete (commits 1400e2f..b92f569, review clean after fix round 1)
+diff --git a/.superpowers/sdd/remove-old-features-plan/task2-fix1-review-pkg.diff b/.superpowers/sdd/remove-old-features-plan/task2-fix1-review-pkg.diff
+new file mode 100644
+index 0000000..2548641
+--- /dev/null
++++ b/.superpowers/sdd/remove-old-features-plan/task2-fix1-review-pkg.diff
+@@ -0,0 +1,1852 @@
++ .../sdd/remove-old-features-plan/progress.md       |    1 +
++ .../sdd/remove-old-features-plan/task2-report.md   |  115 ++
++ .../remove-old-features-plan/task2-review-pkg.diff | 1573 ++++++++++++++++++++
++ BE/app/main.py                                     |    7 +
++ BE/main.py                                         |    2 +-
++ CLAUDE.md                                          |    1 +
++ docker-compose.mac.yml                             |    2 +-
++ docker-compose.yml                                 |    2 +-
++ 8 files changed, 1700 insertions(+), 3 deletions(-)
++diff --git a/.superpowers/sdd/remove-old-features-plan/progress.md b/.superpowers/sdd/remove-old-features-plan/progress.md
++index 98c5961..deb7536 100644
++--- a/.superpowers/sdd/remove-old-features-plan/progress.md
+++++ b/.superpowers/sdd/remove-old-features-plan/progress.md
++@@ -12,10 +12,11 @@ Branch: feat/remove-old-features
++ 
++ ## Rulings
++ - Ruling: RAG_package excluded entirely per user instruction — cost if wrong: none (user explicitly stated).
++ - Ruling: topP/topK deleted (not implemented in backend) — cost if wrong: minor UX regression if someone wanted to add it later; easy to revert.
++ - Ruling: T3 dispatched AFTER T2 (admin_router touched by both) — cost if wrong: easy merge conflict.
++ - Ruling: T4 dispatched AFTER T3 (langfuse refs to renamed settings) — cost if wrong: import error caught by verification.
++ 
++ ## Task Log
++ - Task 1: fix: remove ServiceBundle.llm=None latent bug, fix inspect_image (commit 1400e2f) — review in progress
++ - Task 1: complete (commit 1400e2f, review clean). Minor: brief files bundled in commit (non-breaking). Minor: defensive getattr(services, "llm") guards added in security.py + agent/__init__.py — noted for T3 follow-up cleanup.
+++- Task 2: fix round 1/5 — docker-compose healthchecks still target deleted /api/config (Important). Ruling: add GET /health to BE/main.py + update both docker-compose files. Cost if wrong: healthcheck still broken, easy to re-fix.
++diff --git a/.superpowers/sdd/remove-old-features-plan/task2-report.md b/.superpowers/sdd/remove-old-features-plan/task2-report.md
++new file mode 100644
++index 0000000..6cc8f17
++--- /dev/null
+++++ b/.superpowers/sdd/remove-old-features-plan/task2-report.md
++@@ -0,0 +1,115 @@
+++# Task 2 Report: Remove Legacy Config Router + FE Cleanup
+++
+++## Status
+++DONE
+++
+++## Commit Hash
+++`a91e62e09b00dece9473dcc3a6ab81d8e7c5d029`
+++
+++## Summary of Changes
+++1. **Deleted `BE/app/routers/config_router.py`**:
+++   - Removed legacy endpoints: `GET /api/config`, `GET /v1/models`, `GET /models`, `POST /api/verify-key`.
+++2. **Deleted `BE/app/schemas/config.py`**:
+++   - Removed unused schemas: `ConfigStatusResponse`, `VerifyKeyRequest`, `ModelInfo`, `ModelListResponse`.
+++3. **Updated `BE/app/routers/__init__.py`**:
+++   - Removed import and registration of `config_router`.
+++4. **Updated `BE/app/schemas/__init__.py`**:
+++   - Removed imports and `__all__` exports for `ConfigStatusResponse`, `VerifyKeyRequest`, `ModelInfo`, `ModelListResponse`.
+++5. **Updated `FE/server.ts`**:
+++   - Removed proxy handler Block 1 (`GET /api/config`).
+++   - Removed proxy handler Block 2 (`POST /api/verify-key`).
+++   - Renumbered remaining proxy comments (1: WebSocket, 2: Files & Documents, 3: Daily Agent Memories, Tasks, Auth, Admin...).
+++6. **Updated `FE/src/authClient.ts`**:
+++   - Removed `urlStr.includes('/api/verify-key')` from `isExternalValidationEndpoint`.
+++7. **Updated `CLAUDE.md`**:
+++   - Removed mentions of `config_router.py` and `schemas/config.py` in accordance with repository maintenance rules.
+++
+++## Verification Output
+++
+++### 1. Deleted Files Check
+++```bash
+++test ! -f BE/app/routers/config_router.py && echo 'config_router.py DELETED OK'
+++test ! -f BE/app/schemas/config.py && echo 'schemas/config.py DELETED OK'
+++```
+++**Output:**
+++```
+++config_router.py DELETED OK
+++schemas/config.py DELETED OK
+++```
+++
+++### 2. Python Router Imports & Registration
+++```bash
+++uv run --directory BE python -c "
+++from app.routers import router
+++print('Router imports OK:', [r.original_router.prefix for r in router.routes[:3]])
+++"
+++```
+++*(Note: in FastAPI >= 0.115, router inclusions wrap subrouters in `_IncludedRouter` with `original_router.prefix`)*
+++**Output:**
+++```
+++Router imports OK: ['/api', '/api', '/api']
+++```
+++
+++### 3. Frontend Compilation & Server Script
+++```bash
+++cd FE && node -e "require('fs').readFileSync('server.ts', 'utf8')" && echo 'server.ts readable OK'
+++npm run build
+++```
+++**Output:**
+++```
+++server.ts readable OK
+++✓ built in 1.93s
+++dist/server.cjs 8.1kb
+++dist/server.cjs.map 12.9kb
+++⚡ Done in 8ms
+++```
+++
+++### 4. Unit Tests Verification
+++```bash
+++uv run --directory BE pytest tests/test_user_llm_provider.py -k "not test_user_multiple_providers_linking"
+++```
+++**Output:**
+++```
+++7 passed, 1 deselected, 3 warnings in 78.46s (0:01:18)
+++```
+++
+++## Concerns & Observations
+++- Resolved in Fix Round 1: `docker-compose.yml` and `docker-compose.mac.yml` healthcheck commands targeting `/api/config` have been migrated to the dedicated `/health` endpoint.
+++
+++## Fix Round 1: Healthcheck Endpoint & Docker Compose Update
+++
+++### Commit
+++`8ac5c2c8a5927e2ef036366f3282deee863fbcf4`
+++
+++### Changes Made
+++1. **Added `GET /health` to `BE/app/main.py`**:
+++   - Registered direct liveness endpoint on FastAPI `app`:
+++     ```python
+++     @app.get("/health", tags=["health"])
+++     async def health_check():
+++         """Simple liveness probe — returns 200 when the server is running."""
+++         return {"status": "ok"}
+++     ```
+++   - Inserted after CORS middleware and before `app.include_router(router)`.
+++2. **Updated `BE/main.py`**:
+++   - Re-exported `health_check` from `app.main` for bootstrapper entrypoint.
+++3. **Updated `docker-compose.yml`**:
+++   - Backend healthcheck changed from `curl -f http://backend:8000/api/config || exit 1` to `curl -f http://backend:8000/health || exit 1`.
+++4. **Updated `docker-compose.mac.yml`**:
+++   - Backend healthcheck changed from `curl -f http://backend:8000/api/config || exit 1` to `curl -f http://backend:8000/health || exit 1`.
+++
+++### Verification Output
+++1. **Health endpoint grep**:
+++   ```
+++   BE/main.py:7:from app.main import app, health_check  # Expose /health check endpoint
+++   BE/app/main.py:55:@app.get("/health", tags=["health"])
+++   BE/app/main.py:56:async def health_check():
+++   ```
+++2. **Docker Compose files verification**:
+++   - `docker-compose.yml:261`: `curl -f http://backend:8000/health || exit 1`
+++   - `docker-compose.mac.yml:180`: `curl -f http://backend:8000/health || exit 1`
+++   - `grep -rn "api/config" docker-compose.yml docker-compose.mac.yml`: No api/config in docker-compose — OK
+++3. **Router import check**:
+++   - `uv run --directory BE python -c "from app.routers import router; print('Router OK')"` -> `Router OK`
+++4. **FastAPI TestClient verification**:
+++   - `GET /health` -> 200 OK `{"status": "ok"}`
++diff --git a/.superpowers/sdd/remove-old-features-plan/task2-review-pkg.diff b/.superpowers/sdd/remove-old-features-plan/task2-review-pkg.diff
++new file mode 100644
++index 0000000..32d1fbc
++--- /dev/null
+++++ b/.superpowers/sdd/remove-old-features-plan/task2-review-pkg.diff
++@@ -0,0 +1,1573 @@
+++ .../sdd/remove-old-features-plan/progress.md       |   15 +
+++ .../sdd/remove-old-features-plan/task1-report.md   |   93 ++
+++ .../remove-old-features-plan/task1-review-pkg.diff | 1104 ++++++++++++++++++++
+++ BE/app/routers/__init__.py                         |    2 -
+++ BE/app/routers/config_router.py                    |   42 -
+++ BE/app/schemas/__init__.py                         |   10 -
+++ BE/app/schemas/config.py                           |   24 -
+++ CLAUDE.md                                          |    6 +-
+++ FE/server.ts                                       |   41 +-
+++ FE/src/authClient.ts                               |    1 -
+++ 10 files changed, 1218 insertions(+), 120 deletions(-)
+++diff --git a/.superpowers/sdd/remove-old-features-plan/progress.md b/.superpowers/sdd/remove-old-features-plan/progress.md
+++index 522058a..98c5961 100644
+++--- a/.superpowers/sdd/remove-old-features-plan/progress.md
++++++ b/.superpowers/sdd/remove-old-features-plan/progress.md
+++@@ -1,6 +1,21 @@
+++ # SDD ledger — plan: /Users/si/.gemini/antigravity/brain/3c01aab3-85e8-4a0b-91d4-1a8a16c625f8/remove-old-features-plan.md
+++ 
+++ BASE commit: 99d58b6240587ebb16af524e49addaea042fde30
+++ Branch: feat/remove-old-features
+++ 
+++ ## Pre-flight conflict scan
++++
++++| Task | T1 ↔ T3 | registry.py + config.py | Independent — registry removes field, config renames. Clean. |
++++| Task | T2 ↔ T3 | admin_router.py | Group 2 touches admin_router for clear_llm_cache; Group 3 also updates admin_router for settings rename. **Ruling: T3 runs AFTER T2 completes to avoid conflicts.** Cost if wrong: merge conflict, easy to fix. |
++++| Task | T4 ↔ T3 | langfuse_service.py | T4 removes settings.llm_model refs; T3 renames fields. T4 runs AFTER T3. Clean. |
++++| Task | T5 FE | types.ts ↔ SettingsModal.tsx ↔ App.tsx | All FE changes in one task — batched correctly. Clean. |
++++
++++## Rulings
++++- Ruling: RAG_package excluded entirely per user instruction — cost if wrong: none (user explicitly stated).
++++- Ruling: topP/topK deleted (not implemented in backend) — cost if wrong: minor UX regression if someone wanted to add it later; easy to revert.
++++- Ruling: T3 dispatched AFTER T2 (admin_router touched by both) — cost if wrong: easy merge conflict.
++++- Ruling: T4 dispatched AFTER T3 (langfuse refs to renamed settings) — cost if wrong: import error caught by verification.
++++
++++## Task Log
++++- Task 1: fix: remove ServiceBundle.llm=None latent bug, fix inspect_image (commit 1400e2f) — review in progress
++++- Task 1: complete (commit 1400e2f, review clean). Minor: brief files bundled in commit (non-breaking). Minor: defensive getattr(services, "llm") guards added in security.py + agent/__init__.py — noted for T3 follow-up cleanup.
+++diff --git a/.superpowers/sdd/remove-old-features-plan/task1-report.md b/.superpowers/sdd/remove-old-features-plan/task1-report.md
+++new file mode 100644
+++index 0000000..a76b9bc
+++--- /dev/null
++++++ b/.superpowers/sdd/remove-old-features-plan/task1-report.md
+++@@ -0,0 +1,93 @@
++++# Task 1 Report: Fix Latent Bug — `ServiceBundle.llm = None`
++++
++++## Status
++++DONE
++++
++++## Commit
++++`1400e2f2e36eb614e1ab2e300932b1992f0396fe`
++++
++++## Files Changed
++++- `BE/app/services/registry.py`:
++++  - Removed `llm: object` parameter and `self.llm = llm` assignment in `ServiceBundle.__init__`.
++++  - Removed `llm=None` argument when instantiating `ServiceBundle` in `_initialize_services()`.
++++  - Updated `ServiceBundle.reranker` property to call `RerankerFactory.create_reranker(self.rag_config)` instead of passing non-existent `llm=self.llm`.
++++- `BE/app/agent/tools/image_tools.py`:
++++  - Removed top-level `from app.services.registry import get_services`.
++++  - Updated `inspect_image` (sync) and `inspect_image_async` (async) to dynamically resolve user LLM using `get_llm_for_model(user_id=uid)` and `get_turn_user_id(config)`.
++++- `BE/app/agent/tools/scope.py`:
++++  - Added public alias `get_turn_user_id = _get_turn_user_id` to prevent `ImportError` when accessed without leading underscore.
++++- `BE/app/agent/tools/__init__.py`:
++++  - Exported `get_turn_user_id` in `__all__`.
++++- `BE/app/agent/security.py`:
++++  - Safely used `getattr(services, "llm", None)` to guard against `AttributeError` when `services` has no `llm` attribute.
++++- `BE/app/agent/__init__.py`:
++++  - Safely used `getattr(get_services(), "llm", None)` when `app.agent.llm` is accessed via module `__getattr__`.
++++
++++## Verification Commands & Output
++++
++++### 1. Import Verification (from brief)
++++```bash
++++cd /Users/si/Documents/Self_Project/chatbot/BE
++++uv run python -c "
++++from app.services.registry import get_services, ServiceBundle
++++svc = get_services()
++++assert not hasattr(svc, 'llm'), 'llm field must be removed'
++++print('registry OK — llm field removed')
++++
++++from app.agent.tools.image_tools import inspect_image, inspect_image_async
++++print('image_tools imports OK')
++++"
++++```
++++**Output:**
++++```
++++registry OK — llm field removed
++++image_tools imports OK
++++```
++++
++++### 2. Runtime Behavior & Mock Verification
++++```bash
++++cd /Users/si/Documents/Self_Project/chatbot/BE && uv run python -c "
++++from unittest.mock import patch, MagicMock, AsyncMock
++++import asyncio
++++from app.agent.tools.image_tools import inspect_image, inspect_image_async
++++from langchain_core.messages import AIMessage
++++
++++mock_llm = MagicMock()
++++mock_llm.invoke.return_value = AIMessage(content='Test vision response')
++++mock_llm.ainvoke = AsyncMock(return_value=AIMessage(content='Test async vision response'))
++++
++++with patch('app.agent.tools.image_tools._is_storage_ref_allowed', return_value=True), \
++++     patch('app.agent.tools.image_tools._load_image_bytes_and_record', return_value=(b'fake_bytes', {'id': '123', 'filename': 'pic.jpg', 'width': 100, 'height': 100}, 'image/jpeg')), \
++++     patch('app.agent.llm.get_llm_for_model', return_value=mock_llm):
++++    
++++    config = {'configurable': {'user_id': 'test_user'}}
++++    res_sync = inspect_image('123', config=config)
++++    assert 'Test vision response' in res_sync
++++    mock_llm.invoke.assert_called_once()
++++    
++++    res_async = asyncio.run(inspect_image_async('123', config=config))
++++    assert 'Test async vision response' in res_async
++++    mock_llm.ainvoke.assert_awaited_once()
++++
++++print('ALL RUNTIME TESTS PASSED!')
++++"
++++```
++++**Output:**
++++```
++++Sync result: [Vision Analysis | file_id: '123' | Filename: 'pic.jpg' | Di
++++Async result: [Vision Analysis | file_id: '123' | Filename: 'pic.jpg' | Di
++++ALL RUNTIME TESTS PASSED!
++++```
++++
++++### 3. Prompt Injection Security Guardrail Unit Tests
++++```bash
++++cd /Users/si/Documents/Self_Project/chatbot/BE && uv run pytest tests/test_prompt_injection_guard.py
++++```
++++**Output:**
++++```
++++tests/test_prompt_injection_guard.py ....                                [100%]
++++4 passed in 1.44s
++++```
++++
++++## Concerns and Edge Cases
++++- When using `inspect_image` or `inspect_image_async` in MCP local fallback mode, the tool call must have `user_id` present in `config["configurable"]["user_id"]` and the user must have their personal LLM provider configured; otherwise, `get_llm_for_model` correctly raises `RuntimeError` as mandated by the project's Strict No-Fallback rule.
+++diff --git a/.superpowers/sdd/remove-old-features-plan/task1-review-pkg.diff b/.superpowers/sdd/remove-old-features-plan/task1-review-pkg.diff
+++new file mode 100644
+++index 0000000..302ac45
+++--- /dev/null
++++++ b/.superpowers/sdd/remove-old-features-plan/task1-review-pkg.diff
+++@@ -0,0 +1,1104 @@
++++ .../sdd/remove-old-features-plan/progress.md       |   6 +
++++ .../sdd/remove-old-features-plan/task1-brief.md    |  90 +++++++
++++ .../sdd/remove-old-features-plan/task2-brief.md    | 116 +++++++++
++++ .../sdd/remove-old-features-plan/task3-brief.md    | 269 +++++++++++++++++++++
++++ .../sdd/remove-old-features-plan/task4-brief.md    | 105 ++++++++
++++ .../sdd/remove-old-features-plan/task5-brief.md    | 140 +++++++++++
++++ BE/app/agent/__init__.py                           |   2 +-
++++ BE/app/agent/security.py                           |   2 +-
++++ BE/app/agent/tools/__init__.py                     |   2 +
++++ BE/app/agent/tools/image_tools.py                  |  21 +-
++++ BE/app/agent/tools/scope.py                        |   4 +
++++ BE/app/services/registry.py                        |   5 +-
++++ 12 files changed, 749 insertions(+), 13 deletions(-)
++++diff --git a/.superpowers/sdd/remove-old-features-plan/progress.md b/.superpowers/sdd/remove-old-features-plan/progress.md
++++new file mode 100644
++++index 0000000..522058a
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/progress.md
++++@@ -0,0 +1,6 @@
+++++# SDD ledger — plan: /Users/si/.gemini/antigravity/brain/3c01aab3-85e8-4a0b-91d4-1a8a16c625f8/remove-old-features-plan.md
+++++
+++++BASE commit: 99d58b6240587ebb16af524e49addaea042fde30
+++++Branch: feat/remove-old-features
+++++
+++++## Pre-flight conflict scan
++++diff --git a/.superpowers/sdd/remove-old-features-plan/task1-brief.md b/.superpowers/sdd/remove-old-features-plan/task1-brief.md
++++new file mode 100644
++++index 0000000..def3dcd
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/task1-brief.md
++++@@ -0,0 +1,90 @@
+++++# Task 1 Brief: Fix Latent Bug — `ServiceBundle.llm = None`
+++++
+++++## Context
+++++This is a cleanup/refactor task on a FastAPI + LangGraph chatbot project. The project uses a **per-user dynamic LLM** architecture — there is NO global system LLM. The `ServiceBundle` in `registry.py` has a `self.llm` field that is always initialized as `None` (the global LLM was removed when per-user architecture was adopted). This causes a **latent crash** when `inspect_image` / `inspect_image_async` are called in MCP local fallback mode.
+++++
+++++## Requirement
+++++
+++++### File 1: `BE/app/services/registry.py`
+++++
+++++Remove the `llm` parameter and field from `ServiceBundle`:
+++++
+++++1. In `ServiceBundle.__init__`, remove `llm: object` from the signature and remove `self.llm = llm`
+++++2. In `_initialize_services()`, remove `llm=None` from the `ServiceBundle(...)` constructor call
+++++3. Keep all other fields (`embeddings`, `rag_config`, `_rag_plugin`, `_indexing_service`, `_query_service`, `_deletion_service`, `_reranker`) exactly as they are
+++++
+++++### File 2: `BE/app/agent/tools/image_tools.py`
+++++
+++++Fix `inspect_image` (sync) and `inspect_image_async` to use `get_llm_for_model` instead of `services.llm`.
+++++
+++++**Current code (sync, around line 365-390):**
+++++```python
+++++def inspect_image(...):
+++++    ...
+++++    services = get_services()
+++++    ...
+++++    resp = services.llm.invoke([msg])
+++++```
+++++
+++++**New code (sync):**
+++++```python
+++++def inspect_image(..., config: Optional[RunnableConfig] = None):
+++++    ...
+++++    from app.agent.llm import get_llm_for_model
+++++    from app.agent.tools.scope import get_turn_user_id
+++++    uid = get_turn_user_id(config)
+++++    llm = get_llm_for_model(user_id=uid)
+++++    resp = llm.invoke([msg])
+++++```
+++++
+++++**Current code (async, around line 420-445):**
+++++```python
+++++async def inspect_image_async(...):
+++++    ...
+++++    services = get_services()
+++++    ...
+++++    resp = await services.llm.ainvoke([msg], config=config)
+++++```
+++++
+++++**New code (async):**
+++++```python
+++++async def inspect_image_async(..., config: Optional[RunnableConfig] = None):
+++++    ...
+++++    from app.agent.llm import get_llm_for_model
+++++    from app.agent.tools.scope import get_turn_user_id
+++++    uid = get_turn_user_id(config)
+++++    llm = get_llm_for_model(user_id=uid)
+++++    resp = await llm.ainvoke([msg], config=config)
+++++```
+++++
+++++**Important**: 
+++++- If `services = get_services()` is imported/used **only** for `services.llm` in the inspect functions, remove that call entirely. If `get_services()` is used for other purposes in the same function (e.g., embeddings), keep it.
+++++- Check carefully whether `get_services` import can be removed from the file entirely after this change, or if it's used elsewhere in `image_tools.py`.
+++++- Do NOT change function signatures visible to callers (StructuredTool definitions in catalog.py). The `config: Optional[RunnableConfig]` parameter should already exist via the LangChain tool injection mechanism.
+++++
+++++## Verification
+++++After making changes, run:
+++++```bash
+++++cd /Users/si/Documents/Self_Project/chatbot/BE
+++++uv run python -c "
+++++from app.services.registry import get_services, ServiceBundle
+++++svc = get_services()
+++++assert not hasattr(svc, 'llm'), 'llm field must be removed'
+++++print('registry OK — llm field removed')
+++++
+++++from app.agent.tools.image_tools import inspect_image, inspect_image_async
+++++print('image_tools imports OK')
+++++"
+++++```
+++++
+++++## Commit
+++++Commit with message: `fix: remove ServiceBundle.llm=None latent bug, fix inspect_image to use per-user LLM`
+++++
+++++## Report
+++++Write your full report to: `/Users/si/Documents/Self_Project/chatbot/.superpowers/sdd/remove-old-features-plan/task1-report.md`
+++++
+++++Report must include:
+++++- Status: DONE / DONE_WITH_CONCERNS / BLOCKED
+++++- Files changed
+++++- Exact verification command run and its output
+++++- Any concerns or edge cases noted
++++diff --git a/.superpowers/sdd/remove-old-features-plan/task2-brief.md b/.superpowers/sdd/remove-old-features-plan/task2-brief.md
++++new file mode 100644
++++index 0000000..a619582
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/task2-brief.md
++++@@ -0,0 +1,116 @@
+++++# Task 2 Brief: Delete Legacy Config Router + FE Cleanup
+++++
+++++## Context
+++++This task removes the legacy `/api/config`, `/api/verify-key`, and `/v1/models` endpoints that were created for a global-API-key architecture. The app now uses per-user dynamic LLM. No React component in `FE/src/` calls these endpoints directly.
+++++
+++++## Changes Required
+++++
+++++### 1. DELETE `BE/app/routers/config_router.py`
+++++Delete this entire file. It contains 3 endpoints that are no longer needed:
+++++- `GET /api/config` → hardcodes `hasSystemKey=True`
+++++- `GET /v1/models` and `GET /models` → expose model list without auth
+++++- `POST /api/verify-key` → calls `settings.validate()` which is an empty `pass`
+++++
+++++### 2. DELETE `BE/app/schemas/config.py`
+++++Delete this entire file. It only contains schemas for the deleted config_router:
+++++- `ConfigStatusResponse`, `VerifyKeyRequest`, `ModelInfo`, `ModelListResponse`
+++++
+++++### 3. MODIFY `BE/app/routers/__init__.py`
+++++Remove config_router import and registration:
+++++
+++++```diff
+++++- from app.routers.config_router import router as config_router
+++++  from app.routers.auth_router import router as auth_router
+++++  ...
+++++  router = APIRouter()
+++++  
+++++- router.include_router(config_router)
+++++  router.include_router(auth_router)
+++++  ...
+++++```
+++++
+++++### 4. MODIFY `BE/app/schemas/__init__.py`
+++++If this file imports from `config.py`, remove those imports. Read the file first to check.
+++++
+++++### 5. MODIFY `FE/server.ts`
+++++Remove 2 proxy handler blocks. Find and remove:
+++++
+++++**Block 1** — the entire `app.get("/api/config", ...)` handler (approximately lines 84-98):
+++++```
+++++// 1. API: Check configuration status
+++++app.get("/api/config", async (req, res) => {
+++++  if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) {
+++++    return res.json({ hasSystemKey: true });
+++++  }
+++++  try {
+++++    const response = await fetch(`${BACKEND_URL}/api/config`);
+++++    const data = await response.json();
+++++    res.json(data);
+++++  } catch (e) {
+++++    res.json({ hasSystemKey: false });
+++++  }
+++++});
+++++```
+++++
+++++**Block 2** — the entire `app.post("/api/verify-key", ...)` handler (approximately lines 100-114):
+++++```
+++++// 2. API: Verify custom or system API key (delegate to backend)
+++++app.post("/api/verify-key", async (req, res) => {
+++++  try {
+++++    const response = await fetch(`${BACKEND_URL}/api/verify-key`, {
+++++      method: "POST",
+++++      headers: forwardAuthAndCookies(req, { "Content-Type": "application/json" }),
+++++      body: JSON.stringify(req.body),
+++++    });
+++++    const data = await response.json();
+++++    return res.json(data);
+++++  } catch (e: any) {
+++++    console.error("API Key validation error:", e);
+++++    return res.status(400).json({
+++++      valid: false,
+++++      message: `Backend connection error: ${e.message}`,
+++++    });
+++++  }
+++++});
+++++```
+++++
+++++**IMPORTANT**: After removing these blocks, renumber any comments like `// 1.`, `// 2.`, `// 3.`... so they remain sequential (e.g., `// 1. WebSocket proxy for chat streaming` → `// 1. WebSocket proxy for chat streaming`). Just remove the deleted blocks and let the remaining comment numbers stand or renumber from 1 as needed for clarity.
+++++
+++++### 6. MODIFY `FE/src/authClient.ts`
+++++Remove the `/api/verify-key` whitelist entry:
+++++
+++++Find the `isExternalValidationEndpoint` check and remove one line:
+++++```diff
+++++  const isExternalValidationEndpoint =
+++++    urlStr.includes('/api/user/llm-settings/models') ||
+++++-   urlStr.includes('/api/verify-key') ||
+++++    urlStr.includes('/api/admin/models/sync');
+++++```
+++++
+++++## Verification
+++++```bash
+++++cd /Users/si/Documents/Self_Project/chatbot
+++++
+++++# Check Python imports still work after deletion
+++++uv run --directory BE python -c "
+++++from app.routers import router
+++++print('Router imports OK:', [r.prefix for r in router.routes[:3]])
+++++"
+++++
+++++# Check the deleted files are gone
+++++test ! -f BE/app/routers/config_router.py && echo 'config_router.py DELETED OK' || echo 'ERROR: file still exists'
+++++test ! -f BE/app/schemas/config.py && echo 'schemas/config.py DELETED OK' || echo 'ERROR: file still exists'
+++++
+++++# Check FE TypeScript compiles (just check for obvious syntax errors — no need for full build)
+++++cd FE && node -e "require('fs').readFileSync('server.ts', 'utf8')" && echo 'server.ts readable OK'
+++++```
+++++
+++++## Commit
+++++```
+++++git add -A && git commit -m "feat: remove legacy config router (/api/config, /v1/models, /api/verify-key) and FE proxy handlers"
+++++```
+++++
+++++## Report
+++++Write full report to: `/Users/si/Documents/Self_Project/chatbot/.superpowers/sdd/remove-old-features-plan/task2-report.md`
+++++
+++++Include: Status, files changed, verification output, concerns.
++++diff --git a/.superpowers/sdd/remove-old-features-plan/task3-brief.md b/.superpowers/sdd/remove-old-features-plan/task3-brief.md
++++new file mode 100644
++++index 0000000..874bdd1
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/task3-brief.md
++++@@ -0,0 +1,269 @@
+++++# Task 3 Brief: Rename Stale Global-LLM Settings to `upstream_*` + Fix Callers
+++++
+++++## Context
+++++`Settings` class in `config.py` has fields `llm_provider`, `llm_model`, `llm_temperature`, `anthropic_api_key`, `anthropic_api_url`, `openai_api_key`, `openai_api_base` — all initialized to `""`. These were left over from the old global-LLM architecture. They now only serve the **upstream proxy** (for model catalog discovery), NOT the per-user chat LLM. We rename them to `upstream_*` to clarify their actual role, and clean up all callers.
+++++
+++++Also in this task:
+++++- Remove `clear_llm_cache()` backward-compat alias from `agent/llm.py`
+++++- Remove `_compiled_graph = None` dead variable from `agent/graph.py`
+++++- Remove `DEFAULT_UPSTREAM_MODELS` dead import from `auth_service.py`
+++++
+++++## Changes Required
+++++
+++++### 1. MODIFY `BE/app/config.py`
+++++
+++++**A. Rename the stale LLM fields in `Settings.__init__`:**
+++++```diff
+++++-        # LLM Config: Global default LLM removed. All models are dynamically resolved per-user.
+++++-        self.llm_provider = ""
+++++-        self.llm_model = ""
+++++-        self.llm_temperature = 0.7
+++++-        self.llm_max_tokens = 4096
+++++-        self.anthropic_api_key = ""
+++++-        self.anthropic_api_url = ""
+++++-        self.openai_api_key = ""
+++++-        self.openai_api_base = ""
++++++        # Upstream Proxy Config — used ONLY for model catalog discovery (admin model sync).
++++++        # NOT the per-user chat LLM. All chat LLMs are configured per-user via llm_provider_service.
++++++        self.upstream_provider = ""         # proxy type hint: "claude" | "openai"
++++++        self.upstream_default_model = ""    # reference model for admin display only
++++++        self.upstream_temperature = 0.7     # admin-managed default temperature
++++++        self.upstream_api_key = ""          # API key for upstream proxy
++++++        self.upstream_url = ""              # e.g. http://host.docker.internal:8080
+++++```
+++++
+++++**B. In `get_rag_config()`, remove the dead `llm_config` block and the `"llm"` key:**
+++++
+++++The current `get_rag_config()` builds an `llm_config` dict from these empty fields and passes it as `"llm"` key. Remove it entirely:
+++++
+++++```diff
+++++  def get_rag_config(self) -> Dict[str, Any]:
+++++-     openai_key = os.getenv("OPENAI_API_KEY") or self.openai_api_key
+++++-
+++++-     llm_config: Dict[str, Any] = {
+++++-         "provider": self.llm_provider,
+++++-         "model": self.llm_model,
+++++-         "temperature": self.llm_temperature,
+++++-     }
+++++-     if self.llm_provider == "claude":
+++++-         llm_config["anthropic_api_key"] = self.anthropic_api_key or None
+++++-         llm_config["anthropic_api_url"] = self.anthropic_api_url or None
+++++-         llm_config["max_tokens"] = self.llm_max_tokens
+++++-     else:
+++++-         llm_config["openai_api_key"] = self.openai_api_key or None
+++++-         llm_config["openai_api_base"] = self.openai_api_base or None
+++++-         llm_config["openai"] = {
+++++-             "model": self.llm_model,
+++++-             "temperature": self.llm_temperature,
+++++-             "openai_api_key": self.openai_api_key or None,
+++++-             "openai_api_base": self.openai_api_base or None,
+++++-         }
+++++
+++++      # Extraction / OCR config overrides
+++++      extraction_cfg = copy.deepcopy(self.raw.get("extraction", {}))
+++++      ...
+++++      return {
+++++          "vector_store": { ... },
+++++-         "llm": llm_config,
+++++          "embeddings": { ... },
+++++          ...
+++++      }
+++++```
+++++
+++++**IMPORTANT**: Read the full `get_rag_config()` method carefully. Only remove the `llm_config` construction block and the `"llm": llm_config` line from the return dict. Leave all other keys (`vector_store`, `embeddings`, `retriever`, `query_transform`, `adaptive`, `reranking`, `extraction`, `subagents`, `chunking`, `agent`) intact.
+++++
+++++Also remove the now-unused `openai_key` variable line (`openai_key = os.getenv("OPENAI_API_KEY") or self.openai_api_key`) if it was only used in the llm_config block.
+++++
+++++### 2. MODIFY `BE/app/services/auth_service.py`
+++++
+++++**A. Remove dead import:**
+++++```diff
+++++  from app.const import (
+++++-     DEFAULT_UPSTREAM_MODELS,
+++++      DEFAULT_SEED_KEYS,
+++++      DEFAULT_SEED_USERS,
+++++  )
+++++```
+++++
+++++**B. Update `get_upstream_base_url()` to use renamed field:**
+++++```diff
+++++  def get_upstream_base_url() -> str:
+++++      raw = (
+++++          os.getenv("UPSTREAM_PROXY_URL")
+++++-         or settings.anthropic_api_url
+++++-         or settings.openai_api_base
++++++         or settings.upstream_url
+++++          or "http://localhost:8080"
+++++      )
+++++```
+++++
+++++### 3. MODIFY `BE/app/routers/admin_router.py`
+++++
+++++**A. Update import of `clear_llm_cache` → `clear_user_llm_cache`:**
+++++Find the import of `clear_llm_cache` from `app.agent.llm` and change it to `clear_user_llm_cache`.
+++++
+++++**B. Update `admin_get_settings()` return dict** (around lines 900-915):
+++++```diff
+++++      return {
+++++          "upstream_url": get_upstream_base_url(),
+++++-         "provider": settings.llm_provider,
+++++-         "default_model": settings.llm_model,
+++++-         "temperature": settings.llm_temperature,
++++++         "provider": settings.upstream_provider,
++++++         "default_model": settings.upstream_default_model,
++++++         "temperature": settings.upstream_temperature,
+++++          "recursion_limit": settings.recursion_limit,
+++++          "has_api_key": has_key,
+++++          "api_key_masked": masked_key,
+++++      }
+++++```
+++++
+++++**C. Update `admin_update_settings()` body** (around lines 915-962):
+++++Replace all references to old settings fields:
+++++```diff
+++++-     settings.anthropic_api_url = clean_url
+++++-     settings.openai_api_base = (
+++++-         f"{clean_url.rstrip('/')}/v1" if not clean_url.endswith("/v1") else clean_url
+++++-     )
++++++     settings.upstream_url = clean_url
+++++      os.environ["UPSTREAM_PROXY_URL"] = clean_url
+++++
+++++      if req.provider is not None and req.provider.strip():
+++++          p = req.provider.strip().lower()
+++++          if p in ("claude", "openai"):
+++++-             settings.llm_provider = p
++++++             settings.upstream_provider = p
+++++              os.environ["LLM_PROVIDER"] = p
+++++
+++++      if req.default_model is not None and req.default_model.strip():
+++++-         settings.llm_model = req.default_model.strip()
++++++         settings.upstream_default_model = req.default_model.strip()
+++++          os.environ["LLM_MODEL"] = req.default_model.strip()
+++++
+++++      if req.temperature is not None:
+++++-         settings.llm_temperature = float(req.temperature)
++++++         settings.upstream_temperature = float(req.temperature)
+++++          os.environ["LLM_TEMPERATURE"] = str(req.temperature)
+++++
+++++      if req.clear_api_key:
+++++-         settings.anthropic_api_key = ""
+++++-         settings.openai_api_key = ""
++++++         settings.upstream_api_key = ""
+++++          os.environ["UPSTREAM_API_KEY"] = ""
+++++-         os.environ["ANTHROPIC_API_KEY"] = ""
+++++-         os.environ["OPENAI_API_KEY"] = ""
+++++      elif req.api_key is not None and req.api_key.strip():
+++++          clean_key = req.api_key.strip()
+++++-         settings.anthropic_api_key = clean_key
+++++-         settings.openai_api_key = clean_key
++++++         settings.upstream_api_key = clean_key
+++++          os.environ["UPSTREAM_API_KEY"] = clean_key
+++++-         os.environ["ANTHROPIC_API_KEY"] = clean_key
+++++-         os.environ["OPENAI_API_KEY"] = clean_key
+++++
+++++-     clear_llm_cache()
++++++     clear_user_llm_cache(None)
+++++```
+++++
+++++**D. Also update `admin_get_settings()` line ~100** that references `settings.llm_model`:
+++++```diff
+++++-         "default_model": settings.llm_model,
++++++         "default_model": settings.upstream_default_model,
+++++```
+++++
+++++**E. Also update `admin_get_settings()` line ~906-908**:
+++++```diff
+++++-         "provider": settings.llm_provider,
+++++-         "default_model": settings.llm_model,
+++++-         "temperature": settings.llm_temperature,
++++++         "provider": settings.upstream_provider,
++++++         "default_model": settings.upstream_default_model,
++++++         "temperature": settings.upstream_temperature,
+++++```
+++++
+++++**IMPORTANT**: Read the full `admin_router.py` file and update ALL occurrences of the old field names. Run a search for `settings.llm_`, `settings.anthropic_`, `settings.openai_api_key`, `settings.openai_api_base` before committing.
+++++
+++++### 4. MODIFY `BE/app/agent/llm.py`
+++++
+++++Remove the `clear_llm_cache()` backward-compat alias at the end of the file:
+++++```diff
+++++- def clear_llm_cache() -> None:
+++++-     """Backward compatibility alias."""
+++++-     clear_user_llm_cache(None)
+++++```
+++++
+++++### 5. MODIFY `BE/app/agent/graph.py`
+++++
+++++**A. Remove dead variable:**
+++++```diff
+++++  _compiled_graph = None    # DELETE THIS LINE
+++++  _dynamic_graphs: Dict[tuple, Any] = {}
+++++  _lock = threading.Lock()
+++++```
+++++
+++++**B. Fix stale log message** (search for `settings.llm_model` in graph.py):
+++++```diff
+++++-     f"Creating LangGraph Daily Agent with LLM model: {model_id or settings.llm_model} "
++++++     f"Creating LangGraph Daily Agent with LLM model: {model_id or '(user-configured)'} "
+++++```
+++++
+++++### 6. MODIFY `BE/app/services/chat_stream_service.py`
+++++
+++++Fix 2 occurrences of `settings.llm_model`:
+++++```diff
+++++- f"(model={effective_model_id or settings.llm_model}, ..."
++++++ f"(model={effective_model_id or '(user-configured)'}, ..."
+++++
+++++- "model_id": effective_model_id or settings.llm_model,
++++++ "model_id": effective_model_id or "",
+++++```
+++++
+++++## Verification
+++++```bash
+++++cd /Users/si/Documents/Self_Project/chatbot
+++++
+++++# Full Python import check
+++++uv run --directory BE python -c "
+++++from app.config import settings
+++++# Check old fields are gone
+++++assert not hasattr(settings, 'llm_provider'), 'old field llm_provider still present'
+++++assert not hasattr(settings, 'llm_model'), 'old field llm_model still present'
+++++assert not hasattr(settings, 'anthropic_api_key'), 'old field anthropic_api_key still present'
+++++assert not hasattr(settings, 'openai_api_key'), 'old field openai_api_key still present'
+++++# Check new fields exist
+++++assert hasattr(settings, 'upstream_provider'), 'new field upstream_provider missing'
+++++assert hasattr(settings, 'upstream_url'), 'new field upstream_url missing'
+++++assert hasattr(settings, 'upstream_api_key'), 'new field upstream_api_key missing'
+++++print('Settings fields OK')
+++++
+++++from app.services.auth_service import get_upstream_base_url
+++++url = get_upstream_base_url()
+++++print('get_upstream_base_url() =', url)
+++++
+++++from app.agent.llm import get_llm_for_model, clear_user_llm_cache
+++++# Verify clear_llm_cache is gone
+++++try:
+++++    from app.agent.llm import clear_llm_cache
+++++    print('ERROR: clear_llm_cache should be deleted')
+++++except ImportError:
+++++    print('clear_llm_cache alias removed OK')
+++++
+++++from app.agent.graph import _dynamic_graphs
+++++try:
+++++    from app.agent.graph import _compiled_graph
+++++    print('ERROR: _compiled_graph should be deleted')
+++++except ImportError:
+++++    print('_compiled_graph removed OK')
+++++"
+++++
+++++# Search for any remaining old field references
+++++grep -rn "settings\.llm_provider\|settings\.llm_model\|settings\.anthropic_api_key\|settings\.openai_api_key\|settings\.openai_api_base\|settings\.anthropic_api_url" BE/app/ --include="*.py" | grep -v "__pycache__" || echo "No old field references found"
+++++```
+++++
+++++## Commit
+++++```
+++++git add -A && git commit -m "refactor: rename stale global-LLM settings to upstream_*, remove dead aliases and variables"
+++++```
+++++
+++++## Report
+++++Write full report to: `/Users/si/Documents/Self_Project/chatbot/.superpowers/sdd/remove-old-features-plan/task3-report.md`
++++diff --git a/.superpowers/sdd/remove-old-features-plan/task4-brief.md b/.superpowers/sdd/remove-old-features-plan/task4-brief.md
++++new file mode 100644
++++index 0000000..e693cf3
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/task4-brief.md
++++@@ -0,0 +1,105 @@
+++++# Task 4 Brief: Remove Dead Aliases + Fix Langfuse Tags
+++++
+++++## Context
+++++This task is a batch of small, independent cleanups across 3 files. Each change is mechanical.
+++++
+++++## Changes Required
+++++
+++++### 1. MODIFY `BE/app/services/chat_stream_service.py`
+++++
+++++**A. Remove `_ThinkingTagSplitter` alias** (line ~320):
+++++```diff
+++++- _ThinkingTagSplitter = ThinkingTagSplitter
+++++```
+++++
+++++**B. Remove `_stream_to_ws` alias** (line ~886, near end of file):
+++++```diff
+++++- _stream_to_ws = stream_chat_to_ws
+++++```
+++++
+++++### 2. MODIFY `BE/app/routers/chat_router.py`
+++++
+++++Update imports and `__all__` to remove the underscore-prefixed aliases:
+++++
+++++```diff
+++++  from app.services.chat_stream_service import (
+++++-     _ThinkingTagSplitter,
++++++     ThinkingTagSplitter,
+++++      stream_chat_to_ws,
+++++-     _stream_to_ws,
+++++  )
+++++```
+++++
+++++Also find `__all__` and update:
+++++```diff
+++++  __all__ = [
+++++      "stream_chat_to_ws",
+++++-     "_stream_to_ws",
+++++-     "_ThinkingTagSplitter",
++++++     "ThinkingTagSplitter",
+++++  ]
+++++```
+++++
+++++**IMPORTANT**: After removing `_ThinkingTagSplitter` and `_stream_to_ws` from `chat_router.py`, search the entire file for any internal usages of `_ThinkingTagSplitter` or `_stream_to_ws` and replace them with `ThinkingTagSplitter` and `stream_chat_to_ws` respectively.
+++++
+++++### 3. MODIFY `BE/app/services/langfuse_service.py`
+++++
+++++**A. Remove `"graph-rag"` stale tag and the empty `settings.llm_provider` from default tags:**
+++++```diff
+++++- default_tags = ["graph-rag", "agentic-retrieval", settings.llm_provider]
++++++ default_tags = ["agentic-retrieval"]
+++++```
+++++
+++++**B. Remove stale metadata fields that reference always-empty settings:**
+++++```diff
+++++  base_metadata: Dict[str, Any] = {
+++++-     "llm_model": settings.llm_model,
+++++-     "llm_provider": settings.llm_provider,
+++++      "embeddings_model": settings.embeddings_model,
+++++      "recursion_limit": settings.recursion_limit,
+++++  }
+++++```
+++++
+++++**IMPORTANT**: After Task 3, `settings.llm_model` and `settings.llm_provider` no longer exist. This task removes those references from `langfuse_service.py`. If there are any `from app.config import settings` imports in `langfuse_service.py`, they should remain (since `settings.embeddings_model` and `settings.recursion_limit` are still valid).
+++++
+++++## Verification
+++++```bash
+++++cd /Users/si/Documents/Self_Project/chatbot
+++++
+++++uv run --directory BE python -c "
+++++# Test chat_router imports work with renamed exports
+++++from app.routers.chat_router import ThinkingTagSplitter, stream_chat_to_ws
+++++print('chat_router exports OK:', ThinkingTagSplitter.__name__, stream_chat_to_ws.__name__)
+++++
+++++# Test _stream_to_ws and _ThinkingTagSplitter are gone
+++++try:
+++++    from app.routers.chat_router import _stream_to_ws
+++++    print('ERROR: _stream_to_ws should be removed')
+++++except ImportError:
+++++    print('_stream_to_ws removed OK')
+++++
+++++try:
+++++    from app.services.chat_stream_service import _ThinkingTagSplitter
+++++    print('ERROR: _ThinkingTagSplitter should be removed')  
+++++except ImportError:
+++++    print('_ThinkingTagSplitter removed OK')
+++++
+++++# Test langfuse service imports OK
+++++from app.services.langfuse_service import get_langfuse_callback_handler, is_langfuse_enabled
+++++print('langfuse_service OK')
+++++"
+++++
+++++# Check no remaining references to old aliases
+++++grep -n "_ThinkingTagSplitter\|_stream_to_ws" BE/app/routers/chat_router.py BE/app/services/chat_stream_service.py || echo "No old alias references found"
+++++
+++++# Check no remaining stale langfuse metadata
+++++grep -n '"graph-rag"\|settings\.llm_model\|settings\.llm_provider' BE/app/services/langfuse_service.py || echo "No stale langfuse refs found"
+++++```
+++++
+++++## Commit
+++++```
+++++git add -A && git commit -m "chore: remove dead aliases (_stream_to_ws, _ThinkingTagSplitter) and fix stale Langfuse tags"
+++++```
+++++
+++++## Report
+++++Write full report to: `/Users/si/Documents/Self_Project/chatbot/.superpowers/sdd/remove-old-features-plan/task4-report.md`
++++diff --git a/.superpowers/sdd/remove-old-features-plan/task5-brief.md b/.superpowers/sdd/remove-old-features-plan/task5-brief.md
++++new file mode 100644
++++index 0000000..49140a3
++++--- /dev/null
+++++++ b/.superpowers/sdd/remove-old-features-plan/task5-brief.md
++++@@ -0,0 +1,140 @@
+++++# Task 5 Brief: FE Cleanup — Remove topP/topK Dead UI + Legacy Citation Parser + Cosmetic Cleanups
+++++
+++++## Context
+++++This task handles all Frontend changes plus two backend cosmetic cleanups. All changes are independent of each other.
+++++
+++++## Changes Required
+++++
+++++### 1. MODIFY `FE/src/types.ts`
+++++Remove `topP` and `topK` from `ModelConfig` interface (or wherever they appear):
+++++```diff
+++++- topP?: number;
+++++- topK?: number;
+++++```
+++++Read the file to find exact location(s).
+++++
+++++### 2. MODIFY `FE/src/App.tsx`
+++++
+++++**A. Remove from `DEFAULT_CONFIG`:**
+++++```diff
+++++  const DEFAULT_CONFIG: ModelConfig = {
+++++    systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
+++++    temperature: 0.7,
+++++-   topP: 0.95,
+++++  };
+++++```
+++++
+++++**B. Remove from the WebSocket message payload** (search for `topP` and `topK` in the file):
+++++```diff
+++++-         topP: config.topP,
+++++-         topK: config.topK,  // if present
+++++```
+++++
+++++**C. Rename localStorage key with migration fallback** (around line 591, 669):
+++++```diff
+++++- const savedConfig = localStorage.getItem('openai_chat_config');
++++++ const savedConfig = localStorage.getItem('chat_config') || localStorage.getItem('openai_chat_config');
+++++```
+++++
+++++And when saving:
+++++```diff
+++++- localStorage.setItem('openai_chat_config', JSON.stringify(...));
++++++ localStorage.setItem('chat_config', JSON.stringify(...));
+++++```
+++++
+++++**IMPORTANT**: Read the full App.tsx around localStorage usage. There may be more than one occurrence. Find ALL places where `'openai_chat_config'` is referenced and update them. The read should use fallback (new key OR old key), but the write should ONLY use the new key `'chat_config'`.
+++++
+++++### 3. MODIFY `FE/src/components/SettingsModal.tsx`
+++++
+++++Remove all `topP` and `topK` state, sync effects, callbacks, and JSX:
+++++
+++++**A. Remove state declarations** (around lines 111-112):
+++++```diff
+++++- const [topP, setTopP] = useState(config.topP || 0.95);
+++++- const [topK, setTopK] = useState(config.topK || 40);
+++++```
+++++
+++++**B. Remove from `useEffect` sync** (around lines 229-230):
+++++```diff
+++++- setTopP(config.topP || 0.95);
+++++- setTopK(config.topK || 40);
+++++```
+++++
+++++**C. Remove from onChange callback output** (around lines 287-288):
+++++```diff
+++++- topP,
+++++- topK,
+++++```
+++++
+++++**D. Remove JSX slider sections** — find and remove the two slider elements labeled "Top P:" and "Top K:" (around lines 1212-1240). These are the entire sections with their container divs, labels, and `<input type="range">` elements.
+++++
+++++**IMPORTANT**: Read the full SettingsModal.tsx before editing. After removing topP and topK from the onChange output, make sure the TypeScript type still matches — i.e., the callback's argument type must no longer include these fields (which should be fine since we're removing them from `ModelConfig` in types.ts).
+++++
+++++### 4. MODIFY `BE/app/services/chat_stream_service.py` — Remove Legacy Citation Parser
+++++
+++++Find and remove the `legacy_pattern` regex block. It starts with:
+++++```python
+++++legacy_pattern = re.compile(
+++++    r"\[Passage\s+(\d+)\s+\|..."
+++++```
+++++
+++++And ends after the loop that uses it. The block processes old-format `[Passage N | File: ...| Chunk #N]` citations. After removal, the function should only use the XML-based `<passage ...>` format parser.
+++++
+++++**IMPORTANT**: Read the full citation parsing section carefully (around lines 75-115 of chat_stream_service.py). Remove ONLY the `legacy_pattern` regex and its associated `for match in legacy_pattern.finditer(...)` loop. Leave the XML-format parser (`<passage id=...>`) intact.
+++++
+++++### 5. MODIFY `BE/app/services/auth_service.py` — Remove `known_fake_ids` migration block
+++++
+++++Find and remove the hardcoded `known_fake_ids` set and the DB delete query that uses it (around lines 349-363):
+++++```diff
+++++- known_fake_ids = {
+++++-     "gemini-4-argon-high",
+++++-     "gemini-4-argon-medium",
+++++-     "gemini-4-argon-low",
+++++-     "gemini-3.1-pro-high",
+++++-     "claude-opus-4-7",
+++++-     "claude-opus-4-8",
+++++-     "claude-opus-4-6",
+++++-     "claude-haiku-1",
+++++-     "claude-haiku-2",
+++++-     "claude-haiku-3",
+++++-     "Fable 5 argon",
+++++-     "Opus 5 - 3.8 flash",
+++++- }
+++++- db.query(UpstreamModelConfig).filter(UpstreamModelConfig.id.in_(known_fake_ids)).delete(synchronize_session=False)
+++++```
+++++
+++++This block is inside the `ensure_seed_data_sync()` function. Remove just these lines, not the entire function.
+++++
+++++## Verification
+++++```bash
+++++cd /Users/si/Documents/Self_Project/chatbot
+++++
+++++# Backend: Check auth_service imports and no known_fake_ids
+++++uv run --directory BE python -c "
+++++from app.services.auth_service import ensure_seed_data_sync
+++++print('auth_service imports OK')
+++++"
+++++
+++++# Backend: Check chat_stream_service has no legacy_pattern
+++++grep -n "legacy_pattern\|Passage.*File.*Chunk" BE/app/services/chat_stream_service.py || echo "No legacy citation pattern found — OK"
+++++
+++++# Frontend: Check types.ts has no topP/topK
+++++grep -n "topP\|topK" FE/src/types.ts || echo "No topP/topK in types.ts — OK"
+++++
+++++# Frontend: Check SettingsModal has no topP/topK state
+++++grep -n "topP\|topK" FE/src/components/SettingsModal.tsx || echo "No topP/topK in SettingsModal — OK"  
+++++
+++++# Frontend: Check App.tsx uses new localStorage key
+++++grep -n "openai_chat_config\|chat_config" FE/src/App.tsx
+++++
+++++# Frontend: TypeScript check (basic syntax)
+++++cd FE && npx tsc --noEmit 2>&1 | head -30 || echo "TS check done"
+++++```
+++++
+++++## Commit
+++++```
+++++git add -A && git commit -m "chore: remove topP/topK dead FE UI, legacy citation parser, known_fake_ids block, rename localStorage key"
+++++```
+++++
+++++## Report
+++++Write full report to: `/Users/si/Documents/Self_Project/chatbot/.superpowers/sdd/remove-old-features-plan/task5-report.md`
++++diff --git a/BE/app/agent/__init__.py b/BE/app/agent/__init__.py
++++index 5396098..7eaf456 100644
++++--- a/BE/app/agent/__init__.py
+++++++ b/BE/app/agent/__init__.py
++++@@ -7,12 +7,12 @@ from app.services.registry import get_services
++++ def __getattr__(name):
++++     if name == "compiled_graph":
++++         return get_compiled_graph()
++++     if name == "indexing_service":
++++         return get_services().indexing_service
++++     if name == "query_service":
++++         return get_services().query_service
++++     if name == "deletion_service":
++++         return get_services().deletion_service
++++     if name == "llm":
++++-        return get_services().llm
+++++        return getattr(get_services(), "llm", None)
++++     raise AttributeError(f"module 'app.agent' has no attribute '{name}'")
++++diff --git a/BE/app/agent/security.py b/BE/app/agent/security.py
++++index 5f2e307..bc69a85 100644
++++--- a/BE/app/agent/security.py
+++++++ b/BE/app/agent/security.py
++++@@ -34,21 +34,21 @@ class SecurityGuardResult(BaseModel):
++++             return str(v)
++++         if v is None:
++++             return ""
++++         return str(v)
++++ 
++++ 
++++ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -> dict[str, Any]:
++++     """Scans the latest user message for potential prompt injection, jailbreaking, or leaks."""
++++     if llm is None:
++++         services = get_services()
++++-        llm = services.llm
+++++        llm = getattr(services, "llm", None)
++++ 
++++     if llm is None:
++++         raise RuntimeError("Không tìm thấy mô hình LLM để thực hiện kiểm tra bảo mật (prompt injection guardrail).")
++++ 
++++     messages = state.get("messages", [])
++++ 
++++     user_content = ""
++++     for msg in reversed(messages):
++++         if isinstance(msg, HumanMessage):
++++             content = msg.content
++++diff --git a/BE/app/agent/tools/__init__.py b/BE/app/agent/tools/__init__.py
++++index 11cab1a..610447d 100644
++++--- a/BE/app/agent/tools/__init__.py
+++++++ b/BE/app/agent/tools/__init__.py
++++@@ -71,20 +71,21 @@ from app.agent.tools.personal_tools import (
++++     save_memory_tool_fn,
++++     search_memories_tool_async,
++++     search_memories_tool_fn,
++++ )
++++ from app.agent.tools.scope import (
++++     _extract_text_from_llm_content,
++++     _get_turn_scope,
++++     _get_turn_user_id,
++++     _is_storage_ref_allowed,
++++     _resolve_effective_file_ids,
+++++    get_turn_user_id,
++++ )
++++ from app.agent.tools.web_tools import (
++++     GetCurrentTimeInput,
++++     GetWeatherInput,
++++     ReadWebpageInput,
++++     SearchWebInput,
++++     YouTubeTranscriptInput,
++++     _extract_youtube_id,
++++     _fetch_weather_async,
++++     _search_web_async,
++++@@ -102,20 +103,21 @@ from app.agent.tools.web_tools import (
++++ from app.services.registry import get_services
++++ 
++++ __all__ = [
++++     "TOOLS_CATALOG",
++++     "get_tools_catalog",
++++     "get_agent_tools",
++++     "get_daily_agent_tools",
++++     "get_services",
++++     "_extract_text_from_llm_content",
++++     "_get_turn_user_id",
+++++    "get_turn_user_id",
++++     "_get_turn_scope",
++++     "_resolve_effective_file_ids",
++++     "_is_storage_ref_allowed",
++++     "ListDocumentsInput",
++++     "SearchDocumentsInput",
++++     "GetDocumentChunksInput",
++++     "list_indexed_documents",
++++     "list_indexed_documents_async",
++++     "_fallback_search_storage_files",
++++     "_format_search_documents_result",
++++diff --git a/BE/app/agent/tools/image_tools.py b/BE/app/agent/tools/image_tools.py
++++index 7dc012e..1f5d309 100644
++++--- a/BE/app/agent/tools/image_tools.py
+++++++ b/BE/app/agent/tools/image_tools.py
++++@@ -8,21 +8,20 @@ from typing import List, Optional
++++ 
++++ from langchain_core.messages import HumanMessage
++++ from langchain_core.runnables import RunnableConfig
++++ from pydantic import BaseModel, Field
++++ 
++++ from app.agent.tools.scope import (
++++     _extract_text_from_llm_content,
++++     _is_storage_ref_allowed,
++++     _resolve_effective_file_ids,
++++ )
++++-from app.services.registry import get_services
++++ 
++++ logger = logging.getLogger(__name__)
++++ 
++++ 
++++ class SearchSimilarImagesInput(BaseModel):
++++     """Input schema for image-to-image visual similarity search via CLIP ViT-L-14."""
++++ 
++++     reference_image_id_or_key: str = Field(
++++         description=(
++++             "Either the UUIDv7 `file_id` of an indexed image in storage, OR the temporary MinIO key "
++++@@ -348,45 +347,49 @@ async def search_images_by_text_async(
++++ ) -> str:
++++     """Async wrapper for search_images_by_text to avoid blocking the event loop."""
++++     return await asyncio.to_thread(
++++         search_images_by_text, query, file_ids, top_k, config
++++     )
++++ 
++++ 
++++ def inspect_image(
++++     image_id_or_key: str,
++++     question: str = "Describe everything visible in this image in detail.",
++++-    config: RunnableConfig = None,
+++++    config: Optional[RunnableConfig] = None,
++++ ) -> str:
++++     """Directly read and analyze an image (from storage UUIDv7 file_id or chat attachment key) using the Vision LLM."""
++++     if not _is_storage_ref_allowed(image_id_or_key, config):
++++         return (
++++             f"Access denied: Image '{image_id_or_key}' is not accessible in the current conversation turn. "
++++             "Call `list_indexed_documents` to check available `file_id`s."
++++         )
++++ 
++++     logger.info(f"Agent inspecting image '{image_id_or_key}' with question: '{question}'")
++++     try:
++++         img_bytes, rec, mime_type = _load_image_bytes_and_record(image_id_or_key)
++++         b64_img = base64.b64encode(img_bytes).decode("utf-8")
++++ 
++++-        services = get_services()
+++++        from app.agent.llm import get_llm_for_model
+++++        from app.agent.tools.scope import get_turn_user_id
+++++
+++++        uid = get_turn_user_id(config)
+++++        llm = get_llm_for_model(user_id=uid)
++++         msg = HumanMessage(
++++             content=[
++++                 {"type": "text", "text": question},
++++                 {
++++                     "type": "image_url",
++++                     "image_url": {"url": f"data:{mime_type};base64,{b64_img}"},
++++                 },
++++             ]
++++         )
++++-        resp = services.llm.invoke([msg])
+++++        resp = llm.invoke([msg])
++++         vision_answer = _extract_text_from_llm_content(resp.content)
++++ 
++++         header = f"[Vision Analysis for '{image_id_or_key}']"
++++         if rec:
++++             header = (
++++                 f"[Vision Analysis | file_id: '{rec['id']}' | Filename: '{rec['filename']}' | "
++++                 f"Dimensions: {rec.get('width')}x{rec.get('height')} | "
++++                 f"Image Link: ![{rec['filename']}](/api/files/{rec['id']}/content)]"
++++             )
++++         return f"{header}\n\n{vision_answer}"
++++@@ -403,47 +406,51 @@ def inspect_image(
++++                     f"OCR Text: {rec.get('ocr_text') or 'N/A'}"
++++                 )
++++         except Exception:
++++             pass
++++         return f"Error inspecting image '{image_id_or_key}': {str(e)}"
++++ 
++++ 
++++ async def inspect_image_async(
++++     image_id_or_key: str,
++++     question: str = "Describe everything visible in this image in detail.",
++++-    config: RunnableConfig = None,
+++++    config: Optional[RunnableConfig] = None,
++++ ) -> str:
++++     """Asynchronously read and analyze an image using the Vision LLM on the active event loop."""
++++     if not _is_storage_ref_allowed(image_id_or_key, config):
++++         return (
++++             f"Access denied: Image '{image_id_or_key}' is not accessible in the current conversation turn. "
++++             "Call `list_indexed_documents` to check available `file_id`s."
++++         )
++++ 
++++     logger.info(f"Agent inspecting image (async) '{image_id_or_key}' with question: '{question}'")
++++     try:
++++         img_bytes, rec, mime_type = await asyncio.to_thread(
++++             _load_image_bytes_and_record, image_id_or_key
++++         )
++++         b64_img = base64.b64encode(img_bytes).decode("utf-8")
++++ 
++++-        services = get_services()
+++++        from app.agent.llm import get_llm_for_model
+++++        from app.agent.tools.scope import get_turn_user_id
+++++
+++++        uid = get_turn_user_id(config)
+++++        llm = get_llm_for_model(user_id=uid)
++++         msg = HumanMessage(
++++             content=[
++++                 {"type": "text", "text": question},
++++                 {
++++                     "type": "image_url",
++++                     "image_url": {"url": f"data:{mime_type};base64,{b64_img}"},
++++                 },
++++             ]
++++         )
++++-        resp = await services.llm.ainvoke([msg], config=config)
+++++        resp = await llm.ainvoke([msg], config=config)
++++         vision_answer = _extract_text_from_llm_content(resp.content)
++++ 
++++         header = f"[Vision Analysis for '{image_id_or_key}']"
++++         if rec:
++++             header = (
++++                 f"[Vision Analysis | file_id: '{rec['id']}' | Filename: '{rec['filename']}' | "
++++                 f"Dimensions: {rec.get('width')}x{rec.get('height')} | "
++++                 f"Image Link: ![{rec['filename']}](/api/files/{rec['id']}/content)]"
++++             )
++++         return f"{header}\n\n{vision_answer}"
++++diff --git a/BE/app/agent/tools/scope.py b/BE/app/agent/tools/scope.py
++++index 8bc8e4e..ed62321 100644
++++--- a/BE/app/agent/tools/scope.py
+++++++ b/BE/app/agent/tools/scope.py
++++@@ -23,20 +23,24 @@ def _extract_text_from_llm_content(content: object) -> str:
++++     return str(content or "")
++++ 
++++ 
++++ def _get_turn_user_id(config: Optional[RunnableConfig]) -> Optional[str]:
++++     """Extract the authenticated user_id for the current turn from RunnableConfig."""
++++     cfg_dict = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
++++     uid = cfg_dict.get("user_id")
++++     return str(uid).strip() if uid else None
++++ 
++++ 
+++++# Public alias for tool implementations
+++++get_turn_user_id = _get_turn_user_id
+++++
+++++
++++ def _get_turn_scope(config: Optional[RunnableConfig]) -> tuple[bool, List[str]]:
++++     """Extract the active per-turn file scope from RunnableConfig.
++++ 
++++     Returns `(is_scoped, allowed_file_ids)`:
++++     - When `selected_file_ids` is non-empty: `(True, clean_ids)`
++++     - When `selected_file_ids` is empty or omitted:
++++       - If `strict_empty_file_scope` is True: `(True, [])` (0 files accessible in this turn)
++++       - Otherwise (`strict_empty_file_scope` is False): `(False, [])` (all indexed files accessible)
++++     """
++++     from app.config import settings
++++diff --git a/BE/app/services/registry.py b/BE/app/services/registry.py
++++index b7883cf..9bc6f8c 100644
++++--- a/BE/app/services/registry.py
+++++++ b/BE/app/services/registry.py
++++@@ -13,30 +13,28 @@ logger = logging.getLogger(__name__)
++++ 
++++ _lock = threading.Lock()
++++ _instance: Optional["ServiceBundle"] = None
++++ 
++++ 
++++ class ServiceBundle:
++++     """Lazy service bundle so the API process only loads heavy RAG/Reranker components if accessed directly."""
++++ 
++++     def __init__(
++++         self,
++++-        llm: object,
++++         embeddings: object,
++++         rag_config: dict,
++++         rag_plugin: Optional[object] = None,
++++         indexing_service: Optional[object] = None,
++++         query_service: Optional[object] = None,
++++         deletion_service: Optional[object] = None,
++++         reranker: Optional[object] = None,
++++     ):
++++-        self.llm = llm
++++         self.embeddings = embeddings
++++         self.rag_config = rag_config
++++         self._rag_plugin = rag_plugin
++++         self._indexing_service = indexing_service
++++         self._query_service = query_service
++++         self._deletion_service = deletion_service
++++         self._reranker = reranker
++++         self._lazy_lock = threading.Lock()
++++ 
++++     @property
++++@@ -95,21 +93,21 @@ class ServiceBundle:
++++     def deletion_service(self, value: object) -> None:
++++         self._deletion_service = value
++++ 
++++     @property
++++     def reranker(self) -> object:
++++         if self._reranker is None:
++++             with self._lazy_lock:
++++                 if self._reranker is None:
++++                     from llm_utils_reranker import RerankerFactory
++++ 
++++-                    self._reranker = RerankerFactory.create_reranker(self.rag_config, llm=self.llm)
+++++                    self._reranker = RerankerFactory.create_reranker(self.rag_config)
++++         return self._reranker
++++ 
++++     @reranker.setter
++++     def reranker(self, value: object) -> None:
++++         self._reranker = value
++++ 
++++ 
++++ def get_services() -> ServiceBundle:
++++     global _instance
++++     if _instance is not None:
++++@@ -125,14 +123,13 @@ def _initialize_services() -> ServiceBundle:
++++     from app.config import settings
++++     from llm_utils_llm import EmbeddingsFactory
++++ 
++++     rag_cfg = settings.get_rag_config()
++++ 
++++     embeddings = EmbeddingsFactory.create_embeddings(rag_cfg["embeddings"])
++++ 
++++     logger.info("Core Embeddings initialized (LLMs are dynamically created per-user from user settings).")
++++ 
++++     return ServiceBundle(
++++-        llm=None,
++++         embeddings=embeddings,
++++         rag_config=rag_cfg,
++++     )
+++diff --git a/BE/app/routers/__init__.py b/BE/app/routers/__init__.py
+++index dbb01dc..420ac9a 100644
+++--- a/BE/app/routers/__init__.py
++++++ b/BE/app/routers/__init__.py
+++@@ -1,25 +1,23 @@
+++ """Router package aggregator grouping sub-routers."""
+++ 
+++ from fastapi import APIRouter
+++-from app.routers.config_router import router as config_router
+++ from app.routers.auth_router import router as auth_router
+++ from app.routers.admin_router import router as admin_router
+++ from app.routers.workspace_router import router as workspace_router
+++ from app.routers.chat_router import router as chat_router
+++ from app.routers.document_router import router as document_router
+++ from app.routers.webhook_router import router as webhook_router
+++ from app.routers.memory_router import router as memory_router
+++ from app.routers.user_router import router as user_router
+++ 
+++ router = APIRouter()
+++ 
+++ # Include sub-routers
+++-router.include_router(config_router)
+++ router.include_router(auth_router)
+++ router.include_router(admin_router)
+++ router.include_router(workspace_router)
+++ router.include_router(chat_router)
+++ router.include_router(document_router)
+++ router.include_router(webhook_router)
+++ router.include_router(memory_router)
+++ router.include_router(user_router)
+++diff --git a/BE/app/routers/config_router.py b/BE/app/routers/config_router.py
+++deleted file mode 100644
+++index 2d02b77..0000000
+++--- a/BE/app/routers/config_router.py
++++++ /dev/null
+++@@ -1,42 +0,0 @@
+++-"""FastAPI router endpoints for configuration settings."""
+++-
+++-import logging
+++-from fastapi import APIRouter
+++-
+++-from app.config import settings
+++-from app.schemas.config import (
+++-    ConfigStatusResponse,
+++-    ModelListResponse,
+++-    ModelInfo,
+++-    VerifyKeyRequest,
+++-)
+++-from app.services.auth_service import list_all_models_sync
+++-
+++-logger = logging.getLogger("BE.routers.config_router")
+++-
+++-router = APIRouter()
+++-
+++-
+++-@router.get("/api/config", response_model=ConfigStatusResponse)
+++-async def get_config():
+++-    # Per-user dynamic LLM architecture: system key is no longer used
+++-    return ConfigStatusResponse(hasSystemKey=True)
+++-
+++-
+++-@router.get("/v1/models", response_model=ModelListResponse)
+++-@router.get("/models", response_model=ModelListResponse)
+++-async def list_models():
+++-    """Return enabled models directly from the system. Strict no-fallback policy."""
+++-    models = list_all_models_sync(include_disabled=False)
+++-    return ModelListResponse(data=[ModelInfo(id=m["id"]) for m in models])
+++-
+++-
+++-@router.post("/api/verify-key")
+++-async def verify_key(req: VerifyKeyRequest):
+++-    logger.info("Verifying configuration and database connectivity...")
+++-    try:
+++-        settings.validate()
+++-        return {"valid": True, "message": "Server configuration is valid and active!"}
+++-    except Exception as e:
+++-        logger.error(f"Validation failed: {e}")
+++-        return {"valid": False, "message": f"Configuration error: {str(e)}"}
+++diff --git a/BE/app/schemas/__init__.py b/BE/app/schemas/__init__.py
+++index 59bdb70..46b9d55 100644
+++--- a/BE/app/schemas/__init__.py
++++++ b/BE/app/schemas/__init__.py
+++@@ -8,26 +8,20 @@ from app.schemas.admin import (
+++     UpdateModelConfigRequest,
+++     UpdateUpstreamSettingsRequest,
+++ )
+++ from app.schemas.auth import (
+++     ChangePasswordRequest,
+++     LoginRequest,
+++     RefreshTokenRequest,
+++     RegisterRequest,
+++ )
+++ from app.schemas.chat import ChatStreamRequest, Message
+++-from app.schemas.config import (
+++-    ConfigStatusResponse,
+++-    ModelInfo,
+++-    ModelListResponse,
+++-    VerifyKeyRequest,
+++-)
+++ from app.schemas.document import (
+++     DocumentDeleteResponse,
+++     DocumentResponse,
+++     DocumentUploadResponse,
+++ )
+++ from app.schemas.memory import CreateMemoryRequest, CreateOrUpdateTaskRequest
+++ from app.schemas.workspace import (
+++     CreateOrUpdateProjectRequest,
+++     CreateSkillRequest,
+++     EnhancePromptRequest,
+++@@ -51,15 +45,11 @@ __all__ = [
+++     "UpsertChatThreadRequest",
+++     "GenerateTitleRequest",
+++     "EnhancePromptRequest",
+++     "CreateMemoryRequest",
+++     "CreateOrUpdateTaskRequest",
+++     "DocumentResponse",
+++     "DocumentUploadResponse",
+++     "DocumentDeleteResponse",
+++     "Message",
+++     "ChatStreamRequest",
+++-    "ConfigStatusResponse",
+++-    "VerifyKeyRequest",
+++-    "ModelInfo",
+++-    "ModelListResponse",
+++ ]
+++diff --git a/BE/app/schemas/config.py b/BE/app/schemas/config.py
+++deleted file mode 100644
+++index 7b54731..0000000
+++--- a/BE/app/schemas/config.py
++++++ /dev/null
+++@@ -1,24 +0,0 @@
+++-"""Schemas for config endpoints."""
+++-
+++-from typing import List, Optional
+++-from pydantic import BaseModel
+++-
+++-
+++-class ConfigStatusResponse(BaseModel):
+++-    hasSystemKey: bool
+++-
+++-
+++-class VerifyKeyRequest(BaseModel):
+++-    apiKey: Optional[str] = None
+++-
+++-
+++-class ModelInfo(BaseModel):
+++-    id: str
+++-    object: str = "model"
+++-    created: int = 1700000000
+++-    owned_by: str = "system"
+++-
+++-
+++-class ModelListResponse(BaseModel):
+++-    object: str = "list"
+++-    data: List[ModelInfo]
+++diff --git a/CLAUDE.md b/CLAUDE.md
+++index d21b09d..c065c05 100644
+++--- a/CLAUDE.md
++++++ b/CLAUDE.md
+++@@ -186,21 +186,21 @@ The system uses an **event-driven and out-of-process microservice architecture**
+++     - `chat_stream_service.py`: WebSocket/SSE LangGraph execution with per-user dynamic graph compilation and LLM resolution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
+++     - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
+++   - **Routers (`BE/app/routers/`)**:
+++     - `user_router.py`: User-facing LLM Provider & Model settings endpoints (`GET /api/user/llm-settings/providers`, `GET /api/user/llm-settings`, `POST /api/user/llm-settings/fetch-models`, `PUT /api/user/llm-settings`, `DELETE /api/user/llm-settings`).
+++     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
+++     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
+++     - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/api/auth/api-keys` Personal API Key CRUD).
+++     - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
+++     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
+++     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
+++-    - `config_router.py` & `webhook_router.py`.
++++    - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
+++ 
+++ ### Frontend Architecture (`FE/`)
+++ - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
+++ - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
+++   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
+++ - **Core Modules & Components**:
+++   - `api/` (`userApi.ts`, `adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for User LLM Settings, Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
+++   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), strict browser cookie enforcement (`X-Browser-Session: 1`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection, 401 silent retry, and instant redirect to `LoginScreen` on cookie deletion/expiration.
+++   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login, Self-Registration & Account Recovery UI with Dark Mode toggle, Remember Me (14-day persistent vs session cookie), Caps Lock detection, Forgot/Reset Password (6-digit OTP), Self-Registration with live password strength meter, and optional Personal/Enterprise API Key login.
+++   - `SettingsModal.tsx`: 5-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management; and `Personal API Keys` self-service management for Admins).
+++@@ -239,22 +239,22 @@ chatbot/
+++ │   │   │   └── subagents/         # Subagent Markdown prompts (document_analyst.md)
+++ │   │   ├── services/              # Application business logic & service registry
+++ │   │   │   ├── auth_service.py    # User/Key seeding, upstream model sync, model entitlement resolution
+++ │   │   │   ├── workspace_service.py # Writing styles, skills resolution, project system instructions
+++ │   │   │   ├── chat_stream_service.py # WebSocket/SSE LangGraph streaming & attachment formatting
+++ │   │   │   ├── registry.py        # Thread-safe lazy RAG service registry
+++ │   │   │   ├── clip_client.py     # Async HTTP client for OpenCLIP ViT-L-14 service
+++ │   │   │   ├── document_service.py# Unified StorageFile metadata (UUIDv7 CRUD)
+++ │   │   │   ├── mq_producer_service.py # Singleton Kafka message producer
+++ │   │   │   └── file_storage.py    # MinIO S3 object storage service (type-prefixed keys)
+++-│   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, config, webhook)
+++-│   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, config, task_messages)
++++│   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, webhook)
++++│   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, task_messages)
+++ │   │   ├── utils/                 # Utility modules (uuid7.py, hmac_signing.py)
+++ │   │   ├── const.py               # Centralized global constants (auth, seed accounts/keys, models, limits, styles)
+++ │   │   ├── config.py              # Configuration manager & YAML parser
+++ │   │   └── database.py            # SQLAlchemy database sessions
+++ │   ├── alembic/                   # PostgreSQL schema migration scripts (incl. UUIDv7 files & auth/seed data migration)
+++ │   ├── const.py                   # Root-level const module alias (re-exports app.const)
+++ │   ├── graph_rag_config.yaml      # Unified system configuration file
+++ │   ├── main.py                    # FastAPI server entry point
+++ │   └── requirements.txt           # Python dependencies for BE
+++ ├── clip-service/                  # OpenCLIP ViT-L-14 Embedding Microservice (768-dim)
+++diff --git a/FE/server.ts b/FE/server.ts
+++index c6da7b4..7969a45 100644
+++--- a/FE/server.ts
++++++ b/FE/server.ts
+++@@ -73,64 +73,29 @@ async function startServer() {
+++ 
+++   // Register multipart upload routes BEFORE express.json()
+++   app.post("/api/files/upload", proxyMultipartUpload("/api/files/upload"));
+++   app.post("/api/files/chat-image", proxyMultipartUpload("/api/files/chat-image"));
+++   app.post("/api/files/chat-attachment", proxyMultipartUpload("/api/files/chat-attachment"));
+++   app.post("/api/documents/upload", proxyMultipartUpload("/api/documents/upload"));
+++ 
+++   // Middleware to parse JSON request bodies
+++   app.use(express.json());
+++ 
+++-  // 1. API: Check configuration status
+++-  app.get("/api/config", async (req, res) => {
+++-    if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) {
+++-      return res.json({
+++-        hasSystemKey: true,
+++-      });
+++-    }
+++-    try {
+++-      const response = await fetch(`${BACKEND_URL}/api/config`);
+++-      const data = await response.json();
+++-      res.json(data);
+++-    } catch (e) {
+++-      res.json({ hasSystemKey: false });
+++-    }
+++-  });
+++-
+++-  // 2. API: Verify custom or system API key (delegate to backend)
+++-  app.post("/api/verify-key", async (req, res) => {
+++-    try {
+++-      const response = await fetch(`${BACKEND_URL}/api/verify-key`, {
+++-        method: "POST",
+++-        headers: forwardAuthAndCookies(req, { "Content-Type": "application/json" }),
+++-        body: JSON.stringify(req.body),
+++-      });
+++-      const data = await response.json();
+++-      return res.json(data);
+++-    } catch (e: any) {
+++-      console.error("API Key validation error:", e);
+++-      return res.status(400).json({
+++-        valid: false,
+++-        message: `Backend connection error: ${e.message}`,
+++-      });
+++-    }
+++-  });
+++-
+++-  // 3. WebSocket proxy for chat streaming
++++  // 1. WebSocket proxy for chat streaming
+++   const wsProxy = createProxyMiddleware({
+++     target: BACKEND_URL,
+++     ws: true,
+++     changeOrigin: true,
+++   });
+++   app.use("/ws", wsProxy);
+++ 
+++-  // 4. API: Unified Files & Legacy Documents Endpoints
++++  // 2. API: Unified Files & Legacy Documents Endpoints
+++   app.get(["/api/files", "/api/documents", "/api/storage/files"], async (req, res) => {
+++     try {
+++       const queryParams = new URLSearchParams(req.query as any).toString();
+++       const targetUrl = queryParams
+++         ? `${BACKEND_URL}/api/files?${queryParams}`
+++         : `${BACKEND_URL}/api/files`;
+++       const response = await fetch(targetUrl, {
+++         headers: forwardAuthAndCookies(req),
+++       });
+++       forwardSetCookie(response, res);
+++@@ -189,21 +154,21 @@ async function startServer() {
+++         const cacheControl = response.headers.get("cache-control");
+++         if (cacheControl) res.setHeader("Cache-Control", cacheControl);
+++         const arrayBuffer = await response.arrayBuffer();
+++         res.send(Buffer.from(arrayBuffer));
+++       } catch (e: any) {
+++         res.status(500).json({ error: e.message });
+++       }
+++     }
+++   );
+++ 
+++-  // 5. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
++++  // 3. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
+++   app.use(
+++     [
+++       "/api/memories",
+++       "/api/tasks",
+++       "/api/community",
+++       "/api/auth",
+++       "/api/admin",
+++       "/api/capabilities",
+++       "/api/skills",
+++       "/api/projects",
+++diff --git a/FE/src/authClient.ts b/FE/src/authClient.ts
+++index 2d95c76..b29c392 100644
+++--- a/FE/src/authClient.ts
++++++ b/FE/src/authClient.ts
+++@@ -131,21 +131,20 @@ export function installAuthFetchInterceptor(
+++       urlStr.includes('/api/auth/login') ||
+++       urlStr.includes('/api/auth/register') ||
+++       urlStr.includes('/api/auth/refresh') ||
+++       urlStr.includes('/api/auth/logout') ||
+++       urlStr.includes('/api/auth/forgot-password') ||
+++       urlStr.includes('/api/auth/reset-password');
+++ 
+++     // External credential validation endpoints (testing external provider models / API keys) must NEVER expire the user's app session
+++     const isExternalValidationEndpoint =
+++       urlStr.includes('/api/user/llm-settings/models') ||
+++-      urlStr.includes('/api/verify-key') ||
+++       urlStr.includes('/api/admin/models/sync');
+++ 
+++     const headers = new Headers(init?.headers || {});
+++     if (!isPublicAuthEndpoint) {
+++       headers.set('X-Browser-Session', '1');
+++     }
+++     const token = getAccessToken();
+++     if (token && !headers.has('Authorization')) {
+++       headers.set('Authorization', `Bearer ${token}`);
+++     }
++diff --git a/BE/app/main.py b/BE/app/main.py
++index 81dbcf5..2d3907a 100644
++--- a/BE/app/main.py
+++++ b/BE/app/main.py
++@@ -44,12 +44,19 @@ app = FastAPI(
++ 
++ # Enable CORS for frontend integration using explicit origins from configuration
++ app.add_middleware(
++     CORSMiddleware,
++     allow_origins=settings.cors_origins,
++     allow_credentials=True,
++     allow_methods=["*"],
++     allow_headers=["*"],
++ )
++ 
+++
+++@app.get("/health", tags=["health"])
+++async def health_check():
+++    """Simple liveness probe — returns 200 when the server is running."""
+++    return {"status": "ok"}
+++
+++
++ # Register endpoints from routers
++ app.include_router(router)
++diff --git a/BE/main.py b/BE/main.py
++index 13397cb..12bcc5f 100644
++--- a/BE/main.py
+++++ b/BE/main.py
++@@ -1,17 +1,17 @@
++ """FastAPI bootstrapper script."""
++ 
++ import logging
++ import os
++ import uvicorn
++ from app.config import settings
++-from app.main import app
+++from app.main import app, health_check  # Expose /health check endpoint
++ 
++ # Configure logging
++ logging.basicConfig(level=logging.INFO)
++ logger = logging.getLogger("BE.main")
++ 
++ if __name__ == "__main__":
++     logger.info(f"Starting FastAPI server via bootstrapper on {settings.server_host}:{settings.server_port}")
++     uvicorn.run(
++         "app.main:app",
++         host=settings.server_host,
++diff --git a/CLAUDE.md b/CLAUDE.md
++index c065c05..5b9f4f8 100644
++--- a/CLAUDE.md
+++++ b/CLAUDE.md
++@@ -187,20 +187,21 @@ The system uses an **event-driven and out-of-process microservice architecture**
++     - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
++   - **Routers (`BE/app/routers/`)**:
++     - `user_router.py`: User-facing LLM Provider & Model settings endpoints (`GET /api/user/llm-settings/providers`, `GET /api/user/llm-settings`, `POST /api/user/llm-settings/fetch-models`, `PUT /api/user/llm-settings`, `DELETE /api/user/llm-settings`).
++     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
++     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
++     - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/api/auth/api-keys` Personal API Key CRUD).
++     - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
++     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
++     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
++     - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
+++    - Liveness probe endpoint directly registered on FastAPI application: `GET /health` (no-auth healthcheck).
++ 
++ ### Frontend Architecture (`FE/`)
++ - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
++ - **Design System (Claude Web `claude.ai` + Enterprise Admin Console)**:
++   - Warm Parchment canvas (`#F5F4ED`) with full Dark Mode (`#171615`) toggle, Warm Sand sidebar rail (`#EAE4D3`) and user bubbles (`#E5E0D6`), Terracotta brand accent (`#C96442`), and 3-tier typography (`Source Serif 4` for assistant prose & headings, `Inter` for UI controls & user inputs, `JetBrains Mono` for code & UUIDv7 metadata).
++ - **Core Modules & Components**:
++   - `api/` (`userApi.ts`, `adminApi.ts`, `workspaceApi.ts`, `index.ts`): Typed frontend API client layer for User LLM Settings, Admin Console, Capabilities, Storage Files, Chat Threads, and AI Title/Prompt utilities.
++   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), strict browser cookie enforcement (`X-Browser-Session: 1`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection, 401 silent retry, and instant redirect to `LoginScreen` on cookie deletion/expiration.
++   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login, Self-Registration & Account Recovery UI with Dark Mode toggle, Remember Me (14-day persistent vs session cookie), Caps Lock detection, Forgot/Reset Password (6-digit OTP), Self-Registration with live password strength meter, and optional Personal/Enterprise API Key login.
++   - `SettingsModal.tsx`: 5-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management; and `Personal API Keys` self-service management for Admins).
++diff --git a/docker-compose.mac.yml b/docker-compose.mac.yml
++index 4dd6b29..5cbf603 100644
++--- a/docker-compose.mac.yml
+++++ b/docker-compose.mac.yml
++@@ -170,21 +170,21 @@ services:
++         condition: service_healthy
++       minio:
++         condition: service_healthy
++       kafka:
++         condition: service_healthy
++       langfuse:
++         condition: service_started
++       mcp-server:
++         condition: service_healthy
++     healthcheck:
++-      test: ["CMD-SHELL", "curl -f http://backend:8000/api/config || exit 1"]
+++      test: ["CMD-SHELL", "curl -f http://backend:8000/health || exit 1"]
++       interval: 10s
++       timeout: 5s
++       retries: 5
++       start_period: 20s
++     volumes:
++       - ./BE:/app/BE
++       - ./RAG_package:/app/RAG_package
++     extra_hosts:
++       - "host.docker.internal:host-gateway"
++     networks:
++diff --git a/docker-compose.yml b/docker-compose.yml
++index c29dade..fbfa40c 100644
++--- a/docker-compose.yml
+++++ b/docker-compose.yml
++@@ -251,21 +251,21 @@ services:
++         condition: service_healthy
++       paddleocr:
++         condition: service_healthy
++       embedding:
++         condition: service_healthy
++       langfuse:
++         condition: service_started
++       mcp-server:
++         condition: service_healthy
++     healthcheck:
++-      test: ["CMD-SHELL", "curl -f http://backend:8000/api/config || exit 1"]
+++      test: ["CMD-SHELL", "curl -f http://backend:8000/health || exit 1"]
++       interval: 10s
++       timeout: 5s
++       retries: 5
++       start_period: 20s
++     volumes:
++       - ./BE:/app/BE
++       - ./RAG_package:/app/RAG_package
++     extra_hosts:
++       - "host.docker.internal:host-gateway"
++     networks:
+diff --git a/.superpowers/sdd/remove-old-features-plan/task3-report.md b/.superpowers/sdd/remove-old-features-plan/task3-report.md
+new file mode 100644
+index 0000000..1384e82
+--- /dev/null
++++ b/.superpowers/sdd/remove-old-features-plan/task3-report.md
+@@ -0,0 +1,113 @@
++# Task 3 Report: Rename Stale Global-LLM Settings to `upstream_*` + Fix Callers
++
++## Status
++DONE
++
++## Commit Hash
++`7fcb884a2cb18d9e08a90301aa3cff8df1e82e75`
++
++## Summary of Changes
++
++1. **`BE/app/config.py`**:
++   - Renamed stale global-LLM settings fields in `Settings.__init__`:
++     - `llm_provider` → `upstream_provider`
++     - `llm_model` → `upstream_default_model`
++     - `llm_temperature` → `upstream_temperature`
++     - `llm_max_tokens` → removed (unused)
++     - `anthropic_api_key`, `openai_api_key` → `upstream_api_key`
++     - `anthropic_api_url`, `openai_api_base` → `upstream_url`
++   - In `Settings.__init__` line 71: updated `_emb_openai_base` fallback from `self.openai_api_base` to `self.upstream_url`.
++   - In `get_rag_config()`: removed dead `llm_config` construction dictionary and `"llm": llm_config` return key. Cleaned embeddings `openai_api_key` to read directly from `os.getenv("OPENAI_API_KEY") or "test"`.
++
++2. **`BE/app/services/auth_service.py`**:
++   - Removed dead import `DEFAULT_UPSTREAM_MODELS` from `app.const`.
++   - Updated `get_upstream_base_url()` to read from `settings.upstream_url`.
++   - Updated `_fetch_live_models_from_proxy()` API key check from `getattr(settings, "anthropic_api_key", "")` / `getattr(settings, "openai_api_key", "")` to `getattr(settings, "upstream_api_key", "")`.
++   - Updated model item `"provider_type"` assignment from `settings.llm_provider` to `settings.upstream_provider`.
++
++3. **`BE/app/routers/admin_router.py`**:
++   - Changed import of `clear_llm_cache` to `clear_user_llm_cache`.
++   - Updated dashboard summary endpoint (line 100) from `settings.llm_model` to `settings.upstream_default_model`.
++   - Updated `_get_current_api_key_status()` from `anthropic_api_key`/`openai_api_key` to `upstream_api_key`.
++   - Updated `admin_get_settings()` return dictionary to return `upstream_provider`, `upstream_default_model`, and `upstream_temperature`.
++   - Updated `admin_update_settings()` to mutate `upstream_url`, `upstream_provider`, `upstream_default_model`, `upstream_temperature`, `upstream_api_key`, and call `clear_user_llm_cache(None)`.
++   - Updated `admin_test_upstream_connection()` to inspect `upstream_api_key`.
++
++4. **`BE/app/agent/llm.py`**:
++   - Removed backward compatibility alias `clear_llm_cache()`.
++
++5. **`BE/app/agent/graph.py`**:
++   - Removed dead variable `_compiled_graph = None`.
++   - Removed unused import `from app.config import settings`.
++   - Updated logging statement from `model_id or settings.llm_model` to `model_id or '(user-configured)'`.
++
++6. **`BE/app/services/chat_stream_service.py`**:
++   - Updated log message: `model={effective_model_id or '(user-configured)'}`.
++   - Updated run metadata: `"model_id": effective_model_id or ""`.
++
++7. **`BE/app/services/langfuse_service.py`**:
++   - Updated `default_tags` and `base_metadata` to reference `settings.upstream_provider` and `settings.upstream_default_model`, preventing `AttributeError` during Langfuse trace instrumentation.
++
++---
++
++## Verification Results
++
++### 1. Python Settings & Exports Check
++```bash
++uv run --directory BE python -c "
++from app.config import settings
++# Check old fields are gone
++assert not hasattr(settings, 'llm_provider'), 'old field llm_provider still present'
++assert not hasattr(settings, 'llm_model'), 'old field llm_model still present'
++assert not hasattr(settings, 'anthropic_api_key'), 'old field anthropic_api_key still present'
++assert not hasattr(settings, 'openai_api_key'), 'old field openai_api_key still present'
++# Check new fields exist
++assert hasattr(settings, 'upstream_provider'), 'new field upstream_provider missing'
++assert hasattr(settings, 'upstream_url'), 'new field upstream_url missing'
++assert hasattr(settings, 'upstream_api_key'), 'new field upstream_api_key missing'
++print('Settings fields OK')
++
++from app.services.auth_service import get_upstream_base_url
++url = get_upstream_base_url()
++print('get_upstream_base_url() =', url)
++
++from app.agent.llm import get_llm_for_model, clear_user_llm_cache
++# Verify clear_llm_cache is gone
++try:
++    from app.agent.llm import clear_llm_cache
++    print('ERROR: clear_llm_cache should be deleted')
++except ImportError:
++    print('clear_llm_cache alias removed OK')
++
++from app.agent.graph import _dynamic_graphs
++try:
++    from app.agent.graph import _compiled_graph
++    print('ERROR: _compiled_graph should be deleted')
++except ImportError:
++    print('_compiled_graph removed OK')
++"
++```
++**Output:**
++```
++Settings fields OK
++get_upstream_base_url() = http://localhost:8080
++clear_llm_cache alias removed OK
++_compiled_graph removed OK
++```
++
++### 2. Search for Remaining Old Field References
++```bash
++grep -rn "settings\.llm_provider\|settings\.llm_model\|settings\.anthropic_api_key\|settings\.openai_api_key\|settings\.openai_api_base\|settings\.anthropic_api_url" BE/app/ --include="*.py" | grep -v "__pycache__" || echo "No old field references found"
++```
++**Output:**
++```
++No old field references found
++```
++
++### 3. Unit Tests
++- `BE/tests/test_langfuse_service.py`: 3 passed in 0.03s.
++
++---
++
++## Concerns & Observations
++None. All old global LLM configuration attributes have been renamed to `upstream_*` or eliminated, callers updated, and backward-compatibility aliases/dead variables cleanly removed.
+diff --git a/BE/app/agent/graph.py b/BE/app/agent/graph.py
+index bf00336..6de8d42 100644
+--- a/BE/app/agent/graph.py
++++ b/BE/app/agent/graph.py
+@@ -66,7 +66,7 @@ def create_traced_task_tool(agents: Dict[str, Any], other_agents_string: List[st
+ 
+     return task
+ 
+-_compiled_graph = None
++
+ _dynamic_graphs: Dict[tuple, Any] = {}
+ _lock = threading.Lock()
+ 
+@@ -111,7 +111,6 @@ def _build_graph(
+     enabled_tools: Optional[List[str]] = None,
+     user_id: Optional[str] = None,
+ ):
+-    from app.config import settings
+     from app.services.registry import get_services
+     from app.agent.llm import get_llm_for_model
+     from app.agent.tools import get_agent_tools
+@@ -199,7 +198,7 @@ def _build_graph(
+ 
+     builtin_tool_names = ["write_todos", "write_file", "read_file", "ls", "edit_file"]
+     logger.info(
+-        f"Creating LangGraph Daily Agent with LLM model: {model_id or settings.llm_model} "
++        f"Creating LangGraph Daily Agent with LLM model: {model_id or '(user-configured)'} "
+         f"(tools={len(agent_tools)}, builtin_tools={builtin_tool_names}, subagents={len(subagents_list)}, context_optimizer=enabled)"
+     )
+     deep_agent = async_create_deep_agent(
+diff --git a/BE/app/agent/llm.py b/BE/app/agent/llm.py
+index 4cca7da..f3bdee5 100644
+--- a/BE/app/agent/llm.py
++++ b/BE/app/agent/llm.py
+@@ -129,8 +129,3 @@ def clear_user_llm_cache(user_id: Optional[str] = None) -> None:
+                 _llm_cache.pop(k, None)
+         else:
+             _llm_cache.clear()
+-
+-
+-def clear_llm_cache() -> None:
+-    """Backward compatibility alias."""
+-    clear_user_llm_cache(None)
+diff --git a/BE/app/config.py b/BE/app/config.py
+index 29d0059..99b3b3d 100644
+--- a/BE/app/config.py
++++ b/BE/app/config.py
+@@ -45,15 +45,13 @@ class Settings:
+     def __init__(self, config_dict: Dict[str, Any]):
+         self.raw = config_dict
+ 
+-        # LLM Config: Global default LLM removed. All models are dynamically resolved per-user.
+-        self.llm_provider = ""
+-        self.llm_model = ""
+-        self.llm_temperature = 0.7
+-        self.llm_max_tokens = 4096
+-        self.anthropic_api_key = ""
+-        self.anthropic_api_url = ""
+-        self.openai_api_key = ""
+-        self.openai_api_base = ""
++        # Upstream Proxy Config — used ONLY for model catalog discovery (admin model sync).
++        # NOT the per-user chat LLM. All chat LLMs are configured per-user via llm_provider_service.
++        self.upstream_provider = ""         # proxy type hint: "claude" | "openai"
++        self.upstream_default_model = ""    # reference model for admin display only
++        self.upstream_temperature = 0.7     # admin-managed default temperature
++        self.upstream_api_key = ""          # API key for upstream proxy
++        self.upstream_url = ""              # e.g. http://host.docker.internal:8080
+ 
+         # Embeddings Config
+         emb_dict = config_dict.get("embeddings", {})
+@@ -68,7 +66,7 @@ class Settings:
+             or os.getenv("OPENAI_API_BASE")
+             or os.getenv("OPENAI_BASE_URL")
+             or emb_dict.get("openai", {}).get("base_url")
+-            or self.openai_api_base
++            or self.upstream_url
+             or "http://host.docker.internal:8082/v1"
+         )
+ 
+@@ -243,27 +241,6 @@ class Settings:
+ 
+     def get_rag_config(self) -> Dict[str, Any]:
+         """Build the config dict consumed by RAG services (llm-utils-rag)."""
+-        openai_key = os.getenv("OPENAI_API_KEY") or self.openai_api_key
+-
+-        llm_config: Dict[str, Any] = {
+-            "provider": self.llm_provider,
+-            "model": self.llm_model,
+-            "temperature": self.llm_temperature,
+-        }
+-        if self.llm_provider == "claude":
+-            llm_config["anthropic_api_key"] = self.anthropic_api_key or None
+-            llm_config["anthropic_api_url"] = self.anthropic_api_url or None
+-            llm_config["max_tokens"] = self.llm_max_tokens
+-        else:
+-            llm_config["openai_api_key"] = self.openai_api_key or None
+-            llm_config["openai_api_base"] = self.openai_api_base or None
+-            llm_config["openai"] = {
+-                "model": self.llm_model,
+-                "temperature": self.llm_temperature,
+-                "openai_api_key": self.openai_api_key or None,
+-                "openai_api_base": self.openai_api_base or None,
+-            }
+-
+         # Extraction / OCR config overrides
+         extraction_cfg = copy.deepcopy(self.raw.get("extraction", {}))
+         paddle_url = normalize_host_url(
+@@ -293,12 +270,11 @@ class Settings:
+                     "database": self.pg_database,
+                 },
+             },
+-            "llm": llm_config,
+             "embeddings": {
+                 "provider": "openai",
+                 "openai": {
+                     "model": self.embeddings_model,
+-                    "openai_api_key": openai_key or "test",
++                    "openai_api_key": os.getenv("OPENAI_API_KEY") or "test",
+                     "openai_api_base": self._emb_openai_base or None,
+                     "check_embedding_ctx_length": False,
+                     "tiktoken_enabled": False,
+diff --git a/BE/app/routers/admin_router.py b/BE/app/routers/admin_router.py
+index dc0d533..8daeba3 100644
+--- a/BE/app/routers/admin_router.py
++++ b/BE/app/routers/admin_router.py
+@@ -97,7 +97,7 @@ async def admin_overview(_admin: Dict[str, Any] = Depends(require_admin)):
+ 
+     return {
+         "upstream_url": get_upstream_base_url(),
+-        "default_model": settings.llm_model,
++        "default_model": settings.upstream_default_model,
+         "has_api_key": has_key,
+         "api_key_masked": masked_key,
+         "total_models": len(models),
+@@ -881,8 +881,7 @@ async def admin_delete_api_key(
+ def _get_current_api_key_status() -> Tuple[bool, str]:
+     current_key = (
+         os.getenv("UPSTREAM_API_KEY")
+-        or getattr(settings, "anthropic_api_key", "")
+-        or getattr(settings, "openai_api_key", "")
++        or getattr(settings, "upstream_api_key", "")
+         or os.getenv("ANTHROPIC_API_KEY")
+         or os.getenv("OPENAI_API_KEY")
+         or ""
+@@ -903,9 +902,9 @@ async def admin_get_settings(_admin: Dict[str, Any] = Depends(require_admin)):
+     has_key, masked_key = _get_current_api_key_status()
+     return {
+         "upstream_url": get_upstream_base_url(),
+-        "provider": settings.llm_provider,
+-        "default_model": settings.llm_model,
+-        "temperature": settings.llm_temperature,
++        "provider": settings.upstream_provider,
++        "default_model": settings.upstream_default_model,
++        "temperature": settings.upstream_temperature,
+         "recursion_limit": settings.recursion_limit,
+         "has_api_key": has_key,
+         "api_key_masked": masked_key,
+@@ -918,45 +917,36 @@ async def admin_update_settings(
+     _admin: Dict[str, Any] = Depends(require_admin),
+ ):
+     """Update runtime upstream proxy URL, provider, default model, temperature, or API key."""
+-    from app.agent.llm import clear_llm_cache
++    from app.agent.llm import clear_user_llm_cache
+ 
+     if req.upstream_url is not None and req.upstream_url.strip():
+         clean_url = normalize_host_url(req.upstream_url.strip())
+-        settings.anthropic_api_url = clean_url
+-        settings.openai_api_base = (
+-            f"{clean_url.rstrip('/')}/v1" if not clean_url.endswith("/v1") else clean_url
+-        )
++        settings.upstream_url = clean_url
+         os.environ["UPSTREAM_PROXY_URL"] = clean_url
+ 
+     if req.provider is not None and req.provider.strip():
+         p = req.provider.strip().lower()
+         if p in ("claude", "openai"):
+-            settings.llm_provider = p
++            settings.upstream_provider = p
+             os.environ["LLM_PROVIDER"] = p
+ 
+     if req.default_model is not None and req.default_model.strip():
+-        settings.llm_model = req.default_model.strip()
++        settings.upstream_default_model = req.default_model.strip()
+         os.environ["LLM_MODEL"] = req.default_model.strip()
+ 
+     if req.temperature is not None:
+-        settings.llm_temperature = float(req.temperature)
++        settings.upstream_temperature = float(req.temperature)
+         os.environ["LLM_TEMPERATURE"] = str(req.temperature)
+ 
+     if req.clear_api_key:
+-        settings.anthropic_api_key = ""
+-        settings.openai_api_key = ""
++        settings.upstream_api_key = ""
+         os.environ["UPSTREAM_API_KEY"] = ""
+-        os.environ["ANTHROPIC_API_KEY"] = ""
+-        os.environ["OPENAI_API_KEY"] = ""
+     elif req.api_key is not None and req.api_key.strip():
+         clean_key = req.api_key.strip()
+-        settings.anthropic_api_key = clean_key
+-        settings.openai_api_key = clean_key
++        settings.upstream_api_key = clean_key
+         os.environ["UPSTREAM_API_KEY"] = clean_key
+-        os.environ["ANTHROPIC_API_KEY"] = clean_key
+-        os.environ["OPENAI_API_KEY"] = clean_key
+ 
+-    clear_llm_cache()
++    clear_user_llm_cache(None)
+     return await admin_get_settings(_admin)
+ 
+ 
+@@ -974,8 +964,7 @@ async def admin_test_upstream_connection(
+         if req.api_key is not None and req.api_key.strip()
+         else (
+             os.getenv("UPSTREAM_API_KEY")
+-            or getattr(settings, "anthropic_api_key", "")
+-            or getattr(settings, "openai_api_key", "")
++            or getattr(settings, "upstream_api_key", "")
+             or os.getenv("ANTHROPIC_API_KEY")
+             or os.getenv("OPENAI_API_KEY")
+             or ""
+diff --git a/BE/app/services/auth_service.py b/BE/app/services/auth_service.py
+index 8c3b74f..b5ae06d 100644
+--- a/BE/app/services/auth_service.py
++++ b/BE/app/services/auth_service.py
+@@ -24,7 +24,6 @@ from app.config import normalize_host_url, settings
+ from app.const import (
+     DEFAULT_SEED_KEYS,
+     DEFAULT_SEED_USERS,
+-    DEFAULT_UPSTREAM_MODELS,
+ )
+ from app.utils.uuid7 import uuid7_str
+ 
+@@ -97,8 +96,7 @@ def get_upstream_base_url() -> str:
+     """Resolve the upstream LLM proxy base URL (e.g., http://localhost:8080)."""
+     raw = (
+         os.getenv("UPSTREAM_PROXY_URL")
+-        or settings.anthropic_api_url
+-        or settings.openai_api_base
++        or settings.upstream_url
+         or "http://localhost:8080"
+     )
+     normalized = normalize_host_url(raw) or "http://localhost:8080"
+@@ -194,8 +192,7 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
+     headers: Dict[str, str] = {}
+     current_key = (
+         os.getenv("UPSTREAM_API_KEY")
+-        or getattr(settings, "anthropic_api_key", "")
+-        or getattr(settings, "openai_api_key", "")
++        or getattr(settings, "upstream_api_key", "")
+         or os.getenv("ANTHROPIC_API_KEY")
+         or os.getenv("OPENAI_API_KEY")
+         or ""
+@@ -224,7 +221,7 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
+                                     "display_name": _infer_display_name(mid, desc),
+                                     "owned_by": owned,
+                                     "description": desc,
+-                                    "provider_type": settings.llm_provider or "claude",
++                                    "provider_type": settings.upstream_provider or "claude",
+                                     "supports_thinking": _infer_supports_thinking(mid, desc),
+                                     "supports_vision": True,
+                                     "is_enabled": True,
+diff --git a/BE/app/services/chat_stream_service.py b/BE/app/services/chat_stream_service.py
+index d843517..67a89ee 100644
+--- a/BE/app/services/chat_stream_service.py
++++ b/BE/app/services/chat_stream_service.py
+@@ -682,7 +682,7 @@ async def stream_chat_to_ws(
+ 
+         logger.info(
+             f"Invoking compiled agent graph with {len(formatted_messages)} messages "
+-            f"(model={effective_model_id or settings.llm_model}, selected_file_ids={selected_file_ids}, "
++            f"(model={effective_model_id or '(user-configured)'}, selected_file_ids={selected_file_ids}, "
+             f"attachments={len(last_attachments or [])}, thinking={thinking_mode})"
+         )
+ 
+@@ -698,7 +698,7 @@ async def stream_chat_to_ws(
+                 "session_id": session_id,
+                 "agent_role": "coordinator",
+                 "selected_file_ids": selected_file_ids or [],
+-                "model_id": effective_model_id or settings.llm_model,
++                "model_id": effective_model_id or "",
+             },
+             "run_name": "MainAgent",
+         }
+diff --git a/BE/app/services/langfuse_service.py b/BE/app/services/langfuse_service.py
+index 4ac9756..8493fd3 100644
+--- a/BE/app/services/langfuse_service.py
++++ b/BE/app/services/langfuse_service.py
+@@ -90,15 +90,17 @@ def get_langfuse_callback_handler(
+     if handler_cls is None:
+         return None
+ 
+-    default_tags = ["graph-rag", "agentic-retrieval", settings.llm_provider]
++    default_tags = ["graph-rag", "agentic-retrieval"]
++    if getattr(settings, "upstream_provider", ""):
++        default_tags.append(settings.upstream_provider)
+     if tags:
+         merged_tags = list(set(default_tags + tags))
+     else:
+         merged_tags = default_tags
+ 
+     base_metadata: Dict[str, Any] = {
+-        "llm_model": settings.llm_model,
+-        "llm_provider": settings.llm_provider,
++        "llm_model": getattr(settings, "upstream_default_model", ""),
++        "llm_provider": getattr(settings, "upstream_provider", ""),
+         "embeddings_model": settings.embeddings_model,
+         "recursion_limit": settings.recursion_limit,
+     }

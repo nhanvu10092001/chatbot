@@ -108,8 +108,6 @@ export default function SettingsModal({
   // Tab 1: Sampling & System Instruction
   const [systemInstruction, setSystemInstruction] = useState(config.systemInstruction);
   const [temperature, setTemperature] = useState(config.temperature);
-  const [topP, setTopP] = useState(config.topP || 0.95);
-  const [topK, setTopK] = useState(config.topK || 40);
 
   // Tab 2: Profile state
   const [fullName, setFullName] = useState('');
@@ -226,8 +224,6 @@ export default function SettingsModal({
       setNewlyCreatedKeyValue(null);
       setSystemInstruction(config.systemInstruction);
       setTemperature(config.temperature);
-      setTopP(config.topP || 0.95);
-      setTopK(config.topK || 40);
       if (authSession) {
         setFullName(authSession.full_name || authSession.name || '');
         setUsername(authSession.username || '');
@@ -284,8 +280,6 @@ export default function SettingsModal({
     onSaveConfig({
       systemInstruction: systemInstruction.trim(),
       temperature,
-      topP,
-      topK,
     });
     onClose();
   };
@@ -1204,40 +1198,6 @@ export default function SettingsModal({
                     className="w-full cursor-pointer"
                     id="temperature-slider"
                   />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 pt-2">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium">Top P: {topP.toFixed(2)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={topP}
-                      onChange={(e) => setTopP(parseFloat(e.target.value))}
-                      className="w-full cursor-pointer"
-                      id="topp-slider"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium">Top K: {topK}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="1"
-                      max="100"
-                      step="1"
-                      value={topK}
-                      onChange={(e) => setTopK(parseInt(e.target.value))}
-                      className="w-full cursor-pointer"
-                      id="topk-slider"
-                    />
-                  </div>
                 </div>
               </div>
             </div>

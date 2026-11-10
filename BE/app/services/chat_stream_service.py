@@ -68,46 +68,6 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             logger.debug(f"Failed to parse XML citation: {e}")
             continue
 
-    if citations:
-        citations.sort(key=lambda c: c["id"])
-        return citations
-
-    legacy_pattern = re.compile(
-        r"\[Passage\s+(\d+)\s+\|\s+File:\s+([^\|]+?)\s+\|\s+Chunk\s+#(\d+)(?:\s+\|\s+([^\]]+))?\]\n([\s\S]*?)(?=(?:\n\n---\n\n\[Passage|\Z))"
-    )
-    for match in legacy_pattern.finditer(output_str):
-        try:
-            p_id = int(match.group(1))
-            fname = match.group(2).strip()
-            chunk_id = int(match.group(3))
-            scores_raw = match.group(4) or ""
-            content = match.group(5).strip()
-
-            score_dict = {}
-            for part in scores_raw.split("|"):
-                if "=" in part:
-                    k, v = part.strip().split("=", 1)
-                    try:
-                        score_dict[k.strip()] = float(v.strip())
-                    except ValueError:
-                        score_dict[k.strip()] = v.strip()
-
-            primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
-            citations.append(
-                {
-                    "id": p_id,
-                    "file_id": "",
-                    "filename": fname,
-                    "chunk_id": chunk_id,
-                    "scores": score_dict,
-                    "score": float(primary_score) if isinstance(primary_score, (int, float)) else 1.0,
-                    "content": content[:1200],
-                }
-            )
-        except Exception as e:
-            logger.debug(f"Failed to parse legacy citation: {e}")
-            continue
-
     citations.sort(key=lambda c: c["id"])
     return citations
 

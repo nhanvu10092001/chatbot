@@ -1,113 +1,80 @@
-# Task 3 Report: Rename Stale Global-LLM Settings to `upstream_*` + Fix Callers
+# Task 3 Review Report: Rename Stale Global-LLM Settings to `upstream_*` + Fix Callers
 
-## Status
-DONE
+## Verdict: APPROVED
 
-## Commit Hash
-`7fcb884a2cb18d9e08a90301aa3cff8df1e82e75`
-
-## Summary of Changes
-
-1. **`BE/app/config.py`**:
-   - Renamed stale global-LLM settings fields in `Settings.__init__`:
-     - `llm_provider` → `upstream_provider`
-     - `llm_model` → `upstream_default_model`
-     - `llm_temperature` → `upstream_temperature`
-     - `llm_max_tokens` → removed (unused)
-     - `anthropic_api_key`, `openai_api_key` → `upstream_api_key`
-     - `anthropic_api_url`, `openai_api_base` → `upstream_url`
-   - In `Settings.__init__` line 71: updated `_emb_openai_base` fallback from `self.openai_api_base` to `self.upstream_url`.
-   - In `get_rag_config()`: removed dead `llm_config` construction dictionary and `"llm": llm_config` return key. Cleaned embeddings `openai_api_key` to read directly from `os.getenv("OPENAI_API_KEY") or "test"`.
-
-2. **`BE/app/services/auth_service.py`**:
-   - Removed dead import `DEFAULT_UPSTREAM_MODELS` from `app.const`.
-   - Updated `get_upstream_base_url()` to read from `settings.upstream_url`.
-   - Updated `_fetch_live_models_from_proxy()` API key check from `getattr(settings, "anthropic_api_key", "")` / `getattr(settings, "openai_api_key", "")` to `getattr(settings, "upstream_api_key", "")`.
-   - Updated model item `"provider_type"` assignment from `settings.llm_provider` to `settings.upstream_provider`.
-
-3. **`BE/app/routers/admin_router.py`**:
-   - Changed import of `clear_llm_cache` to `clear_user_llm_cache`.
-   - Updated dashboard summary endpoint (line 100) from `settings.llm_model` to `settings.upstream_default_model`.
-   - Updated `_get_current_api_key_status()` from `anthropic_api_key`/`openai_api_key` to `upstream_api_key`.
-   - Updated `admin_get_settings()` return dictionary to return `upstream_provider`, `upstream_default_model`, and `upstream_temperature`.
-   - Updated `admin_update_settings()` to mutate `upstream_url`, `upstream_provider`, `upstream_default_model`, `upstream_temperature`, `upstream_api_key`, and call `clear_user_llm_cache(None)`.
-   - Updated `admin_test_upstream_connection()` to inspect `upstream_api_key`.
-
-4. **`BE/app/agent/llm.py`**:
-   - Removed backward compatibility alias `clear_llm_cache()`.
-
-5. **`BE/app/agent/graph.py`**:
-   - Removed dead variable `_compiled_graph = None`.
-   - Removed unused import `from app.config import settings`.
-   - Updated logging statement from `model_id or settings.llm_model` to `model_id or '(user-configured)'`.
-
-6. **`BE/app/services/chat_stream_service.py`**:
-   - Updated log message: `model={effective_model_id or '(user-configured)'}`.
-   - Updated run metadata: `"model_id": effective_model_id or ""`.
-
-7. **`BE/app/services/langfuse_service.py`**:
-   - Updated `default_tags` and `base_metadata` to reference `settings.upstream_provider` and `settings.upstream_default_model`, preventing `AttributeError` during Langfuse trace instrumentation.
+All checklist items pass. The diff (b92f569..76dcb93) is correct, complete, and safe.
 
 ---
 
-## Verification Results
+## Checklist Results
 
-### 1. Python Settings & Exports Check
-```bash
-uv run --directory BE python -c "
-from app.config import settings
-# Check old fields are gone
-assert not hasattr(settings, 'llm_provider'), 'old field llm_provider still present'
-assert not hasattr(settings, 'llm_model'), 'old field llm_model still present'
-assert not hasattr(settings, 'anthropic_api_key'), 'old field anthropic_api_key still present'
-assert not hasattr(settings, 'openai_api_key'), 'old field openai_api_key still present'
-# Check new fields exist
-assert hasattr(settings, 'upstream_provider'), 'new field upstream_provider missing'
-assert hasattr(settings, 'upstream_url'), 'new field upstream_url missing'
-assert hasattr(settings, 'upstream_api_key'), 'new field upstream_api_key missing'
-print('Settings fields OK')
+### 1. `config.py` ✅
+- **Old fields removed**: `llm_provider`, `llm_model`, `llm_temperature`, `llm_max_tokens`, `anthropic_api_key`, `anthropic_api_url`, `openai_api_key`, `openai_api_base` — all deleted from `Settings.__init__`.
+- **New `upstream_*` fields present**: `upstream_provider`, `upstream_default_model`, `upstream_temperature`, `upstream_api_key`, `upstream_url` — all added with correct defaults and comments.
+- **`get_rag_config()` cleaned**: Dead `llm_config` construction block and `"llm": llm_config` return key both removed. Bonus: `openai_key` variable (now unused) replaced with inline `os.getenv("OPENAI_API_KEY") or "test"` directly where needed.
+- **Embeddings fallback updated**: `self._emb_openai_base` initialization correctly updated from `self.openai_api_base` → `self.upstream_url`.
 
-from app.services.auth_service import get_upstream_base_url
-url = get_upstream_base_url()
-print('get_upstream_base_url() =', url)
+### 2. `auth_service.py` ✅
+- `DEFAULT_UPSTREAM_MODELS` import removed from `app.const` import block.
+- `get_upstream_base_url()` reads `settings.upstream_url` (was `settings.anthropic_api_url or settings.openai_api_base`).
+- `fetch_live_models_from_proxy()` API key fallback updated from `anthropic_api_key`/`openai_api_key` → `upstream_api_key`.
+- `provider_type` assignment in model item dict updated from `settings.llm_provider` → `settings.upstream_provider`.
 
-from app.agent.llm import get_llm_for_model, clear_user_llm_cache
-# Verify clear_llm_cache is gone
-try:
-    from app.agent.llm import clear_llm_cache
-    print('ERROR: clear_llm_cache should be deleted')
-except ImportError:
-    print('clear_llm_cache alias removed OK')
+### 3. `admin_router.py` ✅
+- `clear_llm_cache` import replaced with `clear_user_llm_cache` (inline local import in `admin_update_settings`).
+- `admin_overview()` response `default_model` key updated: `settings.llm_model` → `settings.upstream_default_model`.
+- `_get_current_api_key_status()` updated: `anthropic_api_key`/`openai_api_key` getattr → `upstream_api_key`.
+- `admin_get_settings()` response dict: all three `llm_provider`, `llm_model`, `llm_temperature` → `upstream_provider`, `upstream_default_model`, `upstream_temperature`.
+- `admin_update_settings()`: all old field mutations replaced, `clear_llm_cache()` → `clear_user_llm_cache(None)`.
+- `admin_test_upstream_connection()`: `anthropic_api_key`/`openai_api_key` getattr → `upstream_api_key`.
 
-from app.agent.graph import _dynamic_graphs
-try:
-    from app.agent.graph import _compiled_graph
-    print('ERROR: _compiled_graph should be deleted')
-except ImportError:
-    print('_compiled_graph removed OK')
-"
-```
-**Output:**
+### 4. `agent/llm.py` ✅
+- `clear_llm_cache()` backward-compat alias deleted (last 5 lines of file removed).
+- Confirmed by grep: no `clear_llm_cache\b` remaining.
+
+### 5. `agent/graph.py` ✅
+- `_compiled_graph = None` dead variable deleted. Grep confirms the only remaining hit is the `get_compiled_graph` function name, not the stale module-level variable.
+- Unused `from app.config import settings` import also removed (bonus, correct).
+- Stale log message fixed: `model_id or settings.llm_model` → `model_id or '(user-configured)'`.
+
+### 6. `chat_stream_service.py` ✅
+- Both `settings.llm_model` refs fixed:
+  - Log message: `effective_model_id or '(user-configured)'`
+  - Run metadata `model_id`: `effective_model_id or ""`
+
+### 7. No regressions / RAG_package untouched ✅
+- RAG_package NOT touched (657 `settings.` refs in RAG_package are pre-existing unrelated code).
+- No needed logic accidentally removed.
+- `langfuse_service.py` updated defensively with `getattr(settings, "upstream_provider", "")` and `getattr(settings, "upstream_default_model", "")` — guards correctly against missing attributes. This is a bonus fix (not in brief but required since `settings.llm_model` / `settings.llm_provider` would have caused `AttributeError` after T3; the implementer also added it to scope under item 7 of their report).
+
+### 8. Grep Verification ✅
+- `grep -rn "settings\.llm_provider|settings\.llm_model|settings\.anthropic_api_key|settings\.openai_api_key|settings\.openai_api_base|settings\.anthropic_api_url" BE/app/ --include="*.py"` → **No matches** (exit 1 = no output).
+- `grep -n "clear_llm_cache\b" BE/app/agent/llm.py` → **No matches**.
+- `grep -n "_compiled_graph" BE/app/agent/graph.py` → Only `get_compiled_graph` function (line 74) — not the dead variable.
+- `grep -n "DEFAULT_UPSTREAM_MODELS" BE/app/services/auth_service.py` → **No matches**.
+
+---
+
+## Implementer Verification Output (from task3-report.md)
+
 ```
 Settings fields OK
 get_upstream_base_url() = http://localhost:8080
 clear_llm_cache alias removed OK
 _compiled_graph removed OK
-```
-
-### 2. Search for Remaining Old Field References
-```bash
-grep -rn "settings\.llm_provider\|settings\.llm_model\|settings\.anthropic_api_key\|settings\.openai_api_key\|settings\.openai_api_base\|settings\.anthropic_api_url" BE/app/ --include="*.py" | grep -v "__pycache__" || echo "No old field references found"
-```
-**Output:**
-```
 No old field references found
 ```
 
-### 3. Unit Tests
-- `BE/tests/test_langfuse_service.py`: 3 passed in 0.03s.
+Tests: `test_langfuse_service.py` — 3 passed.
 
 ---
 
-## Concerns & Observations
-None. All old global LLM configuration attributes have been renamed to `upstream_*` or eliminated, callers updated, and backward-compatibility aliases/dead variables cleanly removed.
+## Observations
+
+1. The implementer made two additional correct fixes beyond the brief:
+   - Updated `_emb_openai_base` initialization fallback in `Settings.__init__` (line 66) from `self.openai_api_base` → `self.upstream_url`. This was needed for correctness but not explicitly called out in the brief. ✅ Correct.
+   - Updated `langfuse_service.py` to guard against missing `upstream_provider`/`upstream_default_model` attributes. This is required because Task 4's brief explicitly calls for removing the stale `settings.llm_model`/`settings.llm_provider` refs in langfuse — the implementer pre-empted that. ✅ Acceptable (no double-removal risk; uses `getattr` safely).
+
+2. The env var cleanup (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`) is no longer written when setting/clearing the upstream API key. This is **correct** — those env vars are vendor-specific and should not be conflated with the unified `UPSTREAM_API_KEY`. Existing reads of `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` as fallbacks in `_get_current_api_key_status()` and `admin_test_upstream_connection()` are intentionally preserved for backward-compatible environment variable detection.
+
+No issues found.

@@ -343,27 +343,6 @@ def ensure_seed_data_sync() -> None:
 
         with SessionLocal() as db:
             try:
-                known_fake_ids = {
-                    "gemini-4-argon-high",
-                    "gemini-4-argon-medium",
-                    "gemini-4-argon-low",
-                    "gemini-3.1-pro-high",
-                    "claude-opus-4-7",
-                    "claude-opus-4-8",
-                    "claude-opus-4-6",
-                    "claude-haiku-1",
-                    "claude-haiku-2",
-                    "claude-haiku-3",
-                    "Fable 5 argon",
-                    "Opus 5 - 3.8 flash",
-                }
-                db.query(UpstreamModelConfig).filter(UpstreamModelConfig.id.in_(known_fake_ids)).delete(synchronize_session=False)
-                db.commit()
-            except Exception as me:
-                db.rollback()
-                logger.debug(f"Model purge warning: {me}")
-
-            try:
                 from app.agent.tools.catalog import TOOLS_CATALOG
                 from app.models import SystemTool
 
