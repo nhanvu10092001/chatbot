@@ -67,6 +67,18 @@ export const ConnectedAccountsTab: React.FC<ConnectedAccountsTabProps> = ({
     setSuccessMsg(null);
     setConnectingApp(app.app_name);
 
+    // Open popup synchronously during user click so browser popup blocker never blocks it
+    const width = 600;
+    const height = 700;
+    const left = window.screen.width / 2 - width / 2;
+    const top = window.screen.height / 2 - height / 2;
+
+    const authWindow = window.open(
+      'about:blank',
+      `oauth_${app.app_name}`,
+      `width=${width},height=${height},top=${top},left=${left},status=yes,scrollbars=yes,resizable=yes`
+    );
+
     try {
       // Calculate callback URL
       const currentOrigin = window.location.origin;
@@ -75,17 +87,13 @@ export const ConnectedAccountsTab: React.FC<ConnectedAccountsTabProps> = ({
       const res = await connectAccount(apiBase, app.app_name, callbackUrl);
 
       if (res.auth_url) {
-        // Open OAuth flow in centered popup
-        const width = 600;
-        const height = 700;
-        const left = window.screen.width / 2 - width / 2;
-        const top = window.screen.height / 2 - height / 2;
-
-        const authWindow = window.open(
-          res.auth_url,
-          `oauth_${app.app_name}`,
-          `width=${width},height=${height},top=${top},left=${left},status=yes,scrollbars=yes,resizable=yes`
-        );
+        if (authWindow && !authWindow.closed) {
+          authWindow.location.href = res.auth_url;
+          authWindow.focus();
+        } else {
+          // If popup was blocked or closed, open direct in new tab
+          window.open(res.auth_url, '_blank');
+        }
 
         // Poll for popup closure to verify
         const timer = setInterval(async () => {
@@ -95,19 +103,21 @@ export const ConnectedAccountsTab: React.FC<ConnectedAccountsTabProps> = ({
             // Verify connection
             try {
               await verifyAccount(apiBase, app.app_name, res.connection_id);
-              setSuccessMsg(`Đã kết nối thành công với ${app.display_name}!`);
+              setSuccessMsg(`Đã kiểm tra và cập nhật trạng thái kết nối với ${app.display_name}!`);
               await loadIntegrations(true);
               if (onToolsUpdated) onToolsUpdated();
             } catch {
-              // Silent retry or manual check
+              // Silent retry
               await loadIntegrations(true);
             }
           }
         }, 1500);
       } else {
+        if (authWindow) authWindow.close();
         throw new Error('Không nhận được đường dẫn xác thực từ máy chủ');
       }
     } catch (err: any) {
+      if (authWindow) authWindow.close();
       setErrorMsg(err.message || `Lỗi khi kết nối với ${app.display_name}`);
       setConnectingApp(null);
     }
@@ -180,14 +190,26 @@ export const ConnectedAccountsTab: React.FC<ConnectedAccountsTabProps> = ({
       </div>
 
       {/* Zero Leakage Privacy Guarantee Card */}
-      <div className="flex items-start gap-3 p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-200">
-        <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-        <div className="space-y-1">
-          <p className="font-medium">Cam kết an toàn &amp; Bảo mật tuyệt đối</p>
-          <p className="text-blue-700/90 dark:text-blue-300/80 leading-relaxed">
-            Hệ thống chạy trên nền tảng <strong>Self-hosted Nango (100% Open-Source)</strong> cục bộ trong container Docker riêng. Toàn bộ mã xác thực OAuth được mã hóa chuẩn <strong>AES-256-GCM</strong> trong database nội bộ. Người dùng khác trong hệ thống tuyệt đối không thể xem, sử dụng hoặc đọc dữ liệu email/calendar của bạn.
-          </p>
+      <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-200">
+        <div className="flex items-start gap-3">
+          <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-medium">Cam kết an toàn &amp; Bảo mật tuyệt đối</p>
+            <p className="text-blue-700/90 dark:text-blue-300/80 leading-relaxed">
+              Hệ thống chạy trên nền tảng <strong>Self-hosted Nango (100% Open-Source)</strong> cục bộ trong container Docker riêng. Toàn bộ mã xác thực OAuth được mã hóa chuẩn <strong>AES-256-GCM</strong> trong database nội bộ. Người dùng khác trong hệ thống tuyệt đối không thể xem, sử dụng hoặc đọc dữ liệu email/calendar của bạn.
+            </p>
+          </div>
         </div>
+        <a
+          href="http://localhost:3003"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-blue-700 dark:text-blue-300 bg-white dark:bg-zinc-800 border border-blue-200 dark:border-blue-800 rounded-md hover:bg-blue-50 dark:hover:bg-zinc-700 transition"
+          title="Mở Nango Admin Dashboard để cấu hình Client ID & Secret"
+        >
+          <span>Nango Dashboard</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
       </div>
 
       {/* Notifications */}

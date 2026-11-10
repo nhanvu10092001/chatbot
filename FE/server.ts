@@ -175,7 +175,7 @@ async function startServer() {
     }
   );
 
-  // 3. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
+  // 3. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat, Accounts & User Endpoints Proxy
   app.use(
     [
       "/api/memories",
@@ -189,6 +189,7 @@ async function startServer() {
       "/api/chat",
       "/api/user",
       "/api/mcp-servers",
+      "/api/accounts",
     ],
     async (req, res) => {
       try {
@@ -244,6 +245,7 @@ async function startServer() {
     createProxyMiddleware({
       target: BACKEND_URL,
       changeOrigin: true,
+      pathRewrite: (_path, req) => req.originalUrl,
     })
   );
 

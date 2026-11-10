@@ -403,5 +403,17 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
 - **MinIO Bucket Default**: Standardized to `documents` via `DEFAULT_MINIO_BUCKET` in `BE/app/const.py`, fallback in `BE/app/config.py`, `minio.bucket` in `graph_rag_config.yaml`, and `MINIO_BUCKET: ${MINIO_BUCKET:-documents}` across `docker-compose.yml`, `docker-compose.mac.yml`, and `.env*`.
 - **UI File Picker Trigger**: File inputs (`type="file"`) must use explicit `ref.current?.click()` on a `<button type="button">` control rather than nesting `display: none` inputs inside `<label>` without `htmlFor`, guaranteeing consistent OS native file picker activation across desktop browsers.
 
+---
+
+## Connected Accounts & Nango Integration
+- **Architecture**: Self-hosted Nango (`nango-server`, ports `3003` API & `3009` Connect UI) + dedicated `nango-mcp` (port `8005`).
+- **Nango Connect Flow**:
+  1. Frontend calls `POST /api/accounts/{provider}/connect` (proxied via Express `server.ts` to backend).
+  2. Backend calls Nango API `POST /connect/sessions` using internal network address (`http://nango-server:3003`) with payload `{"end_user": {"id": user_id}, "allowed_integrations": [provider_key]}`.
+  3. Nango returns a `session_token` (e.g., `nango_connect_session_...`) and backend returns public connect URL `http://localhost:3009/?session_token=...`.
+  4. Frontend synchronously opens popup on click and navigates to the returned `session_token` URL to initiate provider OAuth consent.
+- **Zero-Leakage Multi-Tenancy**: All connections and token operations are scoped strictly by `user_id` as `connection_id`.
+
+
 
 
