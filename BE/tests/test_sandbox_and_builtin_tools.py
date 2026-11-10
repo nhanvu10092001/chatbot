@@ -241,6 +241,7 @@ def test_write_todos_and_all_builtin_tools_wired_in_graph():
 
     with (
         patch("app.services.registry.get_services", return_value=mock_services),
+        patch("app.agent.llm.get_llm_for_model", return_value=MagicMock()),
         patch("deepagents.async_create_deep_agent", return_value=MagicMock()) as mock_create_deep,
     ):
         from app.agent.graph import _build_graph

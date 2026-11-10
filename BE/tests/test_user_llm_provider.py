@@ -82,10 +82,11 @@ def test_configured_user_initialization():
             assert llm is not None
             mock_build.assert_called_once_with(
                 provider="groq",
-                host="https://api.groq.com/openai/v1",
-                api_key="",
                 model="llama-3.3-70b-versatile",
+                api_key="",
+                host="https://api.groq.com/openai/v1",
                 temperature=0.7,
+                thinking_mode=False,
             )
 
 
