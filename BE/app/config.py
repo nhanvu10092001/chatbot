@@ -39,7 +39,8 @@ def normalize_host_url(url: str | None) -> str | None:
 class Settings:
     """Unified settings from .env + YAML configuration.
 
-    Resolution order: env var > YAML value > hardcoded default.
+    Resolution order: env var > YAML value > None.
+    No hardcoded string defaults. Missing required settings are logged at startup via validate().
     """
 
     def __init__(self, config_dict: Dict[str, Any]):
@@ -55,11 +56,11 @@ class Settings:
 
         # Embeddings Config
         emb_dict = config_dict.get("embeddings", {})
-        self.embeddings_provider = os.getenv("EMBEDDINGS_PROVIDER") or emb_dict.get("provider") or "openai"
+        self.embeddings_provider = os.getenv("EMBEDDINGS_PROVIDER") or emb_dict.get("provider") or None
         self.embeddings_model = (
             os.getenv("EMBEDDINGS_MODEL")
             or emb_dict.get("openai", {}).get("model")
-            or "text-embedding-3-small"
+            or None
         )
         self._emb_openai_base = normalize_host_url(
             os.getenv("EMBEDDINGS_OPENAI_API_BASE")
@@ -67,12 +68,12 @@ class Settings:
             or os.getenv("OPENAI_BASE_URL")
             or emb_dict.get("openai", {}).get("base_url")
             or self.upstream_url
-            or "http://host.docker.internal:8082/v1"
+            or None
         )
 
         # Server Config
         server_dict = config_dict.get("server", {})
-        self.server_host = os.getenv("SERVER_HOST") or server_dict.get("host") or "0.0.0.0"
+        self.server_host = os.getenv("SERVER_HOST") or server_dict.get("host") or None
         self.server_port = int(os.getenv("SERVER_PORT") or server_dict.get("port") or 8000)
 
         cors_env = os.getenv("CORS_ORIGINS")
@@ -85,50 +86,52 @@ class Settings:
             elif isinstance(raw_origins, str):
                 self.cors_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
             else:
-                self.cors_origins = ["http://frontend:3000"]
+                self.cors_origins = []
         else:
-            self.cors_origins = ["http://frontend:3000"]
+            self.cors_origins = []
 
         # Postgres Config
         pg_dict = config_dict.get("postgres", {})
-        self.pg_host = (os.getenv("PG_HOST") or pg_dict.get("host") or "postgres").strip()
+        self.pg_host = (os.getenv("PG_HOST") or pg_dict.get("host") or None)
+        if self.pg_host:
+            self.pg_host = self.pg_host.strip()
         self.pg_port = int(os.getenv("PG_PORT") or pg_dict.get("port") or 5432)
-        self.pg_user = os.getenv("PG_USER") or pg_dict.get("user") or "postgres"
-        self.pg_password = os.getenv("PG_PASSWORD") or pg_dict.get("password") or "postgres"
-        self.pg_database = os.getenv("PG_DATABASE") or pg_dict.get("database") or "graph_rag_db"
+        self.pg_user = os.getenv("PG_USER") or pg_dict.get("user") or None
+        self.pg_password = os.getenv("PG_PASSWORD") or pg_dict.get("password") or None
+        self.pg_database = os.getenv("PG_DATABASE") or pg_dict.get("database") or None
 
         # MinIO Config
         minio_dict = config_dict.get("minio", {})
         self.minio_endpoint = normalize_host_url(
-            os.getenv("MINIO_ENDPOINT") or minio_dict.get("endpoint") or "minio:9000"
-        ) or "minio:9000"
-        self.minio_access_key = os.getenv("MINIO_ACCESS_KEY") or minio_dict.get("access_key") or "minioadmin"
-        self.minio_secret_key = os.getenv("MINIO_SECRET_KEY") or minio_dict.get("secret_key") or "minioadmin"
+            os.getenv("MINIO_ENDPOINT") or minio_dict.get("endpoint") or None
+        )
+        self.minio_access_key = os.getenv("MINIO_ACCESS_KEY") or minio_dict.get("access_key") or None
+        self.minio_secret_key = os.getenv("MINIO_SECRET_KEY") or minio_dict.get("secret_key") or None
         self.minio_secure = _parse_bool(os.getenv("MINIO_SECURE") or minio_dict.get("secure") or False)
-        self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or "documents"
+        self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or None
 
         # Message Queue Configuration
         mq_dict = config_dict.get("message_queue", {})
-        self.mq_type = os.getenv("MQ_TYPE") or mq_dict.get("type") or "kafka"
+        self.mq_type = os.getenv("MQ_TYPE") or mq_dict.get("type") or None
         self.mq_broker_url = normalize_host_url(
             os.getenv("MQ_BROKER_URL")
             or mq_dict.get("broker_url")
-            or "kafka:29092"
-        ) or "kafka:29092"
+            or None
+        )
         self.mq_index_topic = (
             os.getenv("MQ_INDEX_TOPIC")
             or mq_dict.get("index_topic")
-            or "document.index"
+            or None
         )
         self.mq_delete_topic = (
             os.getenv("MQ_DELETE_TOPIC")
             or mq_dict.get("delete_topic")
-            or "document.delete"
+            or None
         )
         self.mq_consumer_group = (
             os.getenv("MQ_CONSUMER_GROUP")
             or mq_dict.get("consumer_group")
-            or "rag-workers"
+            or None
         )
         self.mq_max_retries = int(
             os.getenv("MQ_MAX_RETRIES") or mq_dict.get("max_retries") or 3
@@ -139,12 +142,12 @@ class Settings:
         self.webhook_base_url = normalize_host_url(
             os.getenv("WEBHOOK_BASE_URL")
             or webhook_dict.get("base_url")
-            or "http://backend:8000"
-        ) or "http://backend:8000"
+            or None
+        )
         self.webhook_secret = (
             os.getenv("WEBHOOK_SECRET")
             or webhook_dict.get("secret")
-            or ""
+            or None
         )
         self.webhook_timeout = int(
             os.getenv("WEBHOOK_TIMEOUT")
@@ -174,8 +177,8 @@ class Settings:
         self.clip_service_url = normalize_host_url(
             os.getenv("CLIP_SERVICE_URL")
             or image_dict.get("clip_service_url")
-            or "http://clip-service:8084"
-        ) or "http://clip-service:8084"
+            or None
+        )
         self.image_auto_caption = _parse_bool(
             os.getenv("IMAGE_AUTO_CAPTION")
             if os.getenv("IMAGE_AUTO_CAPTION") is not None
@@ -197,8 +200,8 @@ class Settings:
         self.mcp_server_url = normalize_host_url(
             os.getenv("MCP_SERVER_URL")
             or mcp_dict.get("server_url")
-            or "http://mcp-server:8003"
-        ) or "http://mcp-server:8003"
+            or None
+        )
         self.mcp_timeout = float(
             os.getenv("MCP_TIMEOUT")
             or mcp_dict.get("timeout")
@@ -218,17 +221,18 @@ class Settings:
         else:
             self.langfuse_enabled = _parse_bool(lf_dict.get("enabled", False))
 
-        self.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY") or lf_dict.get("public_key") or ""
-        self.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY") or lf_dict.get("secret_key") or ""
-        self.langfuse_host = (
+        self.langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY") or lf_dict.get("public_key") or None
+        self.langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY") or lf_dict.get("secret_key") or None
+        raw_lf_host = (
             os.getenv("LANGFUSE_HOST")
             or os.getenv("LANGFUSE_BASE_URL")
             or os.getenv("LANGFUSE_BASEURL")
             or lf_dict.get("host")
-            or "http://langfuse:3000"
-        ).strip().strip('"').strip("'")
-        self.langfuse_release = os.getenv("LANGFUSE_RELEASE") or lf_dict.get("release") or "0.1.0"
-        self.langfuse_environment = os.getenv("LANGFUSE_ENVIRONMENT") or lf_dict.get("environment") or "development"
+            or None
+        )
+        self.langfuse_host = raw_lf_host.strip().strip('"').strip("'") if raw_lf_host else None
+        self.langfuse_release = os.getenv("LANGFUSE_RELEASE") or lf_dict.get("release") or None
+        self.langfuse_environment = os.getenv("LANGFUSE_ENVIRONMENT") or lf_dict.get("environment") or None
 
     @property
     def is_langfuse_active(self) -> bool:
@@ -236,8 +240,27 @@ class Settings:
         return bool(self.langfuse_enabled and self.langfuse_public_key and self.langfuse_secret_key)
 
     def validate(self):
-        """Validate crucial parameters. Note: LLMs are strictly per-user and do not require global API keys."""
-        pass
+        """Validate critical infrastructure settings at startup."""
+        errors = []
+        if not self.pg_host:
+            errors.append("PG_HOST is not set (required for PostgreSQL connection)")
+        if not self.pg_user:
+            errors.append("PG_USER is not set")
+        if not self.pg_password:
+            errors.append("PG_PASSWORD is not set")
+        if not self.pg_database:
+            errors.append("PG_DATABASE is not set")
+        if not self.minio_endpoint:
+            errors.append("MINIO_ENDPOINT is not set (required for file storage)")
+        if not self.minio_access_key:
+            errors.append("MINIO_ACCESS_KEY is not set")
+        if not self.minio_secret_key:
+            errors.append("MINIO_SECRET_KEY is not set")
+        if not self.minio_bucket:
+            errors.append("MINIO_BUCKET is not set")
+        if errors:
+            for err in errors:
+                logger.warning(f"[Config] Missing required setting: {err}")
 
     def get_rag_config(self) -> Dict[str, Any]:
         """Build the config dict consumed by RAG services (llm-utils-rag)."""
@@ -274,7 +297,7 @@ class Settings:
                 "provider": "openai",
                 "openai": {
                     "model": self.embeddings_model,
-                    "openai_api_key": os.getenv("OPENAI_API_KEY") or "test",
+                    "openai_api_key": os.getenv("OPENAI_API_KEY") or None,
                     "openai_api_base": self._emb_openai_base or None,
                     "check_embedding_ctx_length": False,
                     "tiktoken_enabled": False,

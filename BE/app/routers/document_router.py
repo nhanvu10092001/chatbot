@@ -104,13 +104,22 @@ def _process_and_store_uploaded_file(
     file_id = uuid7_str()
     file_type, mime_type, ext = classify_file(filename)
 
-    # 1. Upload raw file to MinIO with UUIDv7 key
-    minio_key = upload_file_to_minio(
-        file_bytes,
-        filename,
-        file_id=file_id,
-        content_type=mime_type,
-    )
+    # 1. Upload raw file to MinIO with UUIDv7 key.
+    # upload_file_to_minio raises on failure — we propagate it so the endpoint returns
+    # a 503 and no Kafka indexing task is ever dispatched for a file that wasn't stored.
+    try:
+        minio_key = upload_file_to_minio(
+            file_bytes,
+            filename,
+            file_id=file_id,
+            content_type=mime_type,
+        )
+    except Exception as upload_err:
+        logger.error(f"MinIO upload failed for '{filename}' (user={uid}): {upload_err}")
+        raise HTTPException(
+            status_code=503,
+            detail="File storage is temporarily unavailable. Please try again later.",
+        ) from upload_err
 
     # 2. Synchronously extract image thumbnail/dimensions OR document/code/spreadsheet text preview
     width: Optional[int] = None

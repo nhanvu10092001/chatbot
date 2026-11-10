@@ -63,23 +63,25 @@ def upload_file_to_minio(
     content_type: str = "application/octet-stream",
     prefix: str = "files",
 ) -> str:
-    """Uploads file content to MinIO using UUIDv7 prefix and returns the unique MinIO object key."""
+    """Uploads file content to MinIO using UUIDv7 prefix and returns the unique MinIO object key.
+
+    Raises on MinIO failure so that callers (upload endpoints) never dispatch a Kafka
+    indexing task for a file that was never actually persisted to object storage.
+    """
     uid = file_id or uuid7_str()
     safe_name = (filename or "file").replace("/", "_")
     minio_key = f"{prefix}/{uid}_{safe_name}"
-    _MEMORY_OBJECTS[minio_key] = file_bytes
 
-    try:
-        client = _get_s3_client()
-        client.put_object(
-            Bucket=settings.minio_bucket,
-            Key=minio_key,
-            Body=file_bytes,
-            ContentType=content_type,
-        )
-        logger.info(f"Uploaded '{filename}' to MinIO as '{minio_key}'.")
-    except Exception as e:
-        logger.warning(f"MinIO put_object failed for '{minio_key}' ({e}); stored in _MEMORY_OBJECTS.")
+    client = _get_s3_client()
+    client.put_object(
+        Bucket=settings.minio_bucket,
+        Key=minio_key,
+        Body=file_bytes,
+        ContentType=content_type,
+    )
+    logger.info(f"Uploaded '{filename}' to MinIO as '{minio_key}'.")
+    # Cache in memory after a confirmed successful upload (used by same-process reads only).
+    _MEMORY_OBJECTS[minio_key] = file_bytes
     return minio_key
 
 

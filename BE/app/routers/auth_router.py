@@ -261,10 +261,17 @@ async def login(
                             "email": u.email,
                             "full_name": u.full_name or u.username,
                             "role": u.role,
-                            "allowed_models": u.allowed_models or ["*"],
+                            "allowed_models": u.allowed_models,
                             "default_model": u.default_model,
-                            "allowed_tools": u.allowed_tools or ["*"],
+                            "allowed_tools": u.allowed_tools,
+                            "allowed_skills": u.allowed_skills,
                             "is_active": bool(u.is_active),
+                            "llm_provider": u.llm_provider,
+                            "llm_host": u.llm_host,
+                            "llm_api_key": u.llm_api_key,
+                            "llm_model": u.llm_model,
+                            "llm_models_cache": u.llm_models_cache,
+                            "llm_configs": u.llm_configs,
                         }
                         _MEMORY_USERS[u.id] = {**user_dict, "password_hash": u.password_hash}
                         access_token, session_id = _create_session_and_set_cookie(

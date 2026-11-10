@@ -203,6 +203,26 @@ async function startServer() {
     }
   );
 
+  // 5b. SSE proxy for real-time file status events (must stream, not buffer).
+  app.use(
+    "/api/internal/events",
+    createProxyMiddleware({
+      target: BACKEND_URL,
+      changeOrigin: true,
+      // Disable response buffering so SSE frames arrive immediately.
+      selfHandleResponse: false,
+      on: {
+        proxyReq: (proxyReq, req) => {
+          // Forward auth headers to the SSE endpoint.
+          const authHeader = (req as express.Request).headers["authorization"];
+          if (authHeader) proxyReq.setHeader("Authorization", authHeader);
+          const cookie = (req as express.Request).headers["cookie"];
+          if (cookie) proxyReq.setHeader("Cookie", cookie);
+        },
+      },
+    })
+  );
+
   // 6. General fallback proxy for any other /api/* routes
   app.use(
     "/api",

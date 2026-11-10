@@ -124,6 +124,18 @@ class BaseWorker(AbstractConsumer):
             f"cid={correlation_id}"
         )
 
+        # Notify the API that the worker has picked up the task (attempt 1 only
+        # to avoid flooding on retries; retries keep the previous "processing" status).
+        if attempt == 1:
+            self._sign_and_send_webhook(
+                {
+                    "task_type": data.get("task_type", "index"),
+                    "doc_id": str(doc_id),
+                    "status": "processing",
+                    "correlation_id": correlation_id,
+                }
+            )
+
         try:
             result = self.execute(data)
             # Success → send HMAC-signed webhook
