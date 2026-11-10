@@ -89,6 +89,20 @@ async function startServer() {
   app.use("/ws", wsProxy);
 
   // 2. API: Unified Files & Legacy Documents Endpoints
+  // Specific sub-paths must be registered BEFORE generic /:id parameter routes
+  app.get(["/api/files/chunk/lookup", "/api/files/:id/chunks/:chunk_index"], async (req, res) => {
+    try {
+      const response = await fetch(`${BACKEND_URL}${req.originalUrl}`, {
+        headers: forwardAuthAndCookies(req),
+      });
+      forwardSetCookie(response, res);
+      const data = await response.json();
+      res.status(response.status).json(data);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   app.get(["/api/files", "/api/documents", "/api/storage/files"], async (req, res) => {
     try {
       const queryParams = new URLSearchParams(req.query as any).toString();
