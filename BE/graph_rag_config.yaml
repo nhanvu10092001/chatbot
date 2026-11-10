@@ -264,4 +264,15 @@ mcp_server:
   timeout: 120
   fallback_local: true
 
+# -----------------------------------------------------------------------------
+# Object Storage (MinIO) Configuration
+# -----------------------------------------------------------------------------
+minio:
+  endpoint: "minio:9000"
+  bucket: "documents"
+  access_key: "minioadmin"
+  secret_key: "minioadmin"
+  secure: false
+
+
 

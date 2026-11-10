@@ -397,4 +397,11 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
 - **Smart Auto Thinking Panel (`FE/src/components/ThinkingPanel.tsx`)**: Streams reasoning in real-time in a dedicated card with elapsed timer; auto-expands while thinking tokens arrive and auto-collapses when prose answer starts; supports manual expand/collapse toggle and clipboard copy.
 - **LangChain Reasoning Preservation & Splitter (`BE/app/agent/patch_langchain.py`, `BE/app/services/chat_stream_service.py`)**: Patches `langchain_openai._convert_delta_to_message_chunk`, `_convert_dict_to_message`, and `langchain_groq` to prevent discarding `reasoning_content` and `reasoning` keys into `AIMessageChunk.additional_kwargs`. `ThinkingTagSplitter` supports both `<thinking>...</thinking>` and `<think>...</think>` tags (DeepSeek-R1 / QwQ) across streaming boundaries.
 
+---
+
+## File Storage & Upload Configuration
+- **MinIO Bucket Default**: Standardized to `documents` via `DEFAULT_MINIO_BUCKET` in `BE/app/const.py`, fallback in `BE/app/config.py`, `minio.bucket` in `graph_rag_config.yaml`, and `MINIO_BUCKET: ${MINIO_BUCKET:-documents}` across `docker-compose.yml`, `docker-compose.mac.yml`, and `.env*`.
+- **UI File Picker Trigger**: File inputs (`type="file"`) must use explicit `ref.current?.click()` on a `<button type="button">` control rather than nesting `display: none` inputs inside `<label>` without `htmlFor`, guaranteeing consistent OS native file picker activation across desktop browsers.
+
+
 

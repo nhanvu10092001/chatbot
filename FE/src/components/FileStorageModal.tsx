@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   X,
   Upload,
@@ -112,6 +112,7 @@ export default function FileStorageModal({
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (initialInspectFileId) {
@@ -278,7 +279,26 @@ export default function FileStorageModal({
               />
             </div>
 
-            <label
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ALLOWED_UPLOAD_ACCEPT}
+              disabled={isUploading}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  onUploadFiles(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+              className="hidden"
+              id="file-storage-modal-upload-input"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              aria-label="Add files"
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition ${
                 isUploading
                   ? 'bg-[#EAE4D3] text-[#8a8780] cursor-not-allowed'
@@ -287,20 +307,7 @@ export default function FileStorageModal({
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{isUploading ? 'Uploading...' : 'Add files'}</span>
-              <input
-                type="file"
-                multiple
-                accept={ALLOWED_UPLOAD_ACCEPT}
-                disabled={isUploading}
-                onChange={(e) => {
-                  if (e.target.files && e.target.files.length > 0) {
-                    onUploadFiles(e.target.files);
-                    e.target.value = '';
-                  }
-                }}
-                className="hidden"
-              />
-            </label>
+            </button>
           </div>
         </div>
 
@@ -366,6 +373,15 @@ export default function FileStorageModal({
                 <p className="text-xs max-w-xs">
                   Drag &amp; drop PDFs, Word, Excel, CSV, PowerPoint, Code, or Images here to extract and index them.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading}
+                  className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-[#c96442] hover:bg-[#b1573a] text-white cursor-pointer transition disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Add files</span>
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

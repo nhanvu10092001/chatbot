@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Plus,
   Trash2,
@@ -114,6 +114,7 @@ export default function Sidebar({
   const [editTitle, setEditTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllDocs, setShowAllDocs] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -465,6 +466,7 @@ export default function Sidebar({
           {!isCollapsed && (
             <div className="px-1 space-y-1">
               <input
+                ref={fileInputRef}
                 type="file"
                 multiple
                 accept={ALLOWED_UPLOAD_ACCEPT}
@@ -473,9 +475,11 @@ export default function Sidebar({
                 id="rag-file-upload"
                 disabled={isUploading}
               />
-              <label
-                htmlFor="rag-file-upload"
-                className={`flex items-center gap-2.5 px-1.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer ${
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                className={`flex items-center gap-2.5 px-1.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer w-full text-left ${
                   isUploading
                     ? 'text-[#8a8780] cursor-not-allowed'
                     : 'text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)]'
@@ -483,7 +487,7 @@ export default function Sidebar({
               >
                 <Upload className="size-3.5 shrink-0 text-[#8a8780]" />
                 <span>{isUploading ? 'Uploading files...' : 'Upload to storage'}</span>
-              </label>
+              </button>
 
               {documents.length > 0 && (
                 <div className="space-y-1 pt-0.5 max-h-36 overflow-y-auto pr-0.5">

@@ -108,7 +108,7 @@ class Settings:
         self.minio_access_key = os.getenv("MINIO_ACCESS_KEY") or minio_dict.get("access_key") or None
         self.minio_secret_key = os.getenv("MINIO_SECRET_KEY") or minio_dict.get("secret_key") or None
         self.minio_secure = _parse_bool(os.getenv("MINIO_SECURE") or minio_dict.get("secure") or False)
-        self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or None
+        self.minio_bucket = os.getenv("MINIO_BUCKET") or minio_dict.get("bucket") or "documents"
 
         # Message Queue Configuration
         mq_dict = config_dict.get("message_queue", {})

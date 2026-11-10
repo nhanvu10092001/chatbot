@@ -126,6 +126,7 @@ DEFAULT_UPSTREAM_MODELS: List[Dict[str, Any]] = []
 # 4. Storage & File Type Extensions & Limits
 # =====================================================================
 
+DEFAULT_MINIO_BUCKET: str = os.getenv("MINIO_BUCKET", "documents")
 MAX_FILE_SIZE: int = 50 * 1024 * 1024  # 50 MB across all supported file types
 
 IMAGE_EXTENSIONS: Set[str] = {

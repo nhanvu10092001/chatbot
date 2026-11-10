@@ -135,6 +135,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-documents}
       PADDLE_OCR_API_URL: ${PADDLE_OCR_API_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-test}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-${LLM_OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
@@ -218,6 +219,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-documents}
       PADDLE_OCR_API_URL: ${PADDLE_OCR_API_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-test}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-${LLM_OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
@@ -351,6 +353,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-documents}
       RAG_CONFIG_PATH: /app/BE/graph_rag_config.yaml
       OPENAI_API_KEY: ${OPENAI_API_KEY:-test}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-${LLM_OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
@@ -409,6 +412,7 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-documents}
       RAG_CONFIG_PATH: /app/BE/graph_rag_config.yaml
       OPENAI_API_KEY: ${OPENAI_API_KEY:-test}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-${LLM_OPENAI_API_BASE:-http://host.docker.internal:8080/v1}}
