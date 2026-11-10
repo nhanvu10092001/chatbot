@@ -138,7 +138,6 @@ export function installAuthFetchInterceptor(
     // External credential validation endpoints (testing external provider models / API keys) must NEVER expire the user's app session
     const isExternalValidationEndpoint =
       urlStr.includes('/api/user/llm-settings/models') ||
-      urlStr.includes('/api/verify-key') ||
       urlStr.includes('/api/admin/models/sync');
 
     const headers = new Headers(init?.headers || {});

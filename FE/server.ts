@@ -80,42 +80,7 @@ async function startServer() {
   // Middleware to parse JSON request bodies
   app.use(express.json());
 
-  // 1. API: Check configuration status
-  app.get("/api/config", async (req, res) => {
-    if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) {
-      return res.json({
-        hasSystemKey: true,
-      });
-    }
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/config`);
-      const data = await response.json();
-      res.json(data);
-    } catch (e) {
-      res.json({ hasSystemKey: false });
-    }
-  });
-
-  // 2. API: Verify custom or system API key (delegate to backend)
-  app.post("/api/verify-key", async (req, res) => {
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/verify-key`, {
-        method: "POST",
-        headers: forwardAuthAndCookies(req, { "Content-Type": "application/json" }),
-        body: JSON.stringify(req.body),
-      });
-      const data = await response.json();
-      return res.json(data);
-    } catch (e: any) {
-      console.error("API Key validation error:", e);
-      return res.status(400).json({
-        valid: false,
-        message: `Backend connection error: ${e.message}`,
-      });
-    }
-  });
-
-  // 3. WebSocket proxy for chat streaming
+  // 1. WebSocket proxy for chat streaming
   const wsProxy = createProxyMiddleware({
     target: BACKEND_URL,
     ws: true,
@@ -123,7 +88,7 @@ async function startServer() {
   });
   app.use("/ws", wsProxy);
 
-  // 4. API: Unified Files & Legacy Documents Endpoints
+  // 2. API: Unified Files & Legacy Documents Endpoints
   app.get(["/api/files", "/api/documents", "/api/storage/files"], async (req, res) => {
     try {
       const queryParams = new URLSearchParams(req.query as any).toString();
@@ -196,7 +161,7 @@ async function startServer() {
     }
   );
 
-  // 5. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
+  // 3. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
   app.use(
     [
       "/api/memories",
