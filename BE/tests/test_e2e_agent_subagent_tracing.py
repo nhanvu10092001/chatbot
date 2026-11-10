@@ -6,9 +6,15 @@ from unittest.mock import MagicMock
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.outputs import ChatResult, ChatGeneration
 from langgraph.prebuilt import create_react_agent
+
+
+class MockCallbackHandler(BaseCallbackHandler):
+    """Callback handler for testing trace propagation."""
+    pass
 
 
 class MockChatModel(BaseChatModel):
@@ -75,7 +81,7 @@ async def test_agent_and_subagent_hierarchy():
     coordinator = create_react_agent(main_model, tools=[delegate_to_analyst])
 
     # 4. Invoke with root callback
-    mock_callback = MagicMock()
+    mock_callback = MockCallbackHandler()
     root_config = {
         "callbacks": [mock_callback],
         "metadata": {"session_id": "session_root"},

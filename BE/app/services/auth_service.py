@@ -53,6 +53,7 @@ def _init_memory_seeds() -> None:
             "allowed_models": list(u["allowed_models"]),
             "default_model": u["default_model"],
             "allowed_tools": list(u["allowed_tools"]),
+            "allowed_skills": list(u.get("allowed_skills") or ["*"]),
             "is_active": bool(u["is_active"]),
             "failed_login_attempts": 0,
             "locked_until": None,
@@ -119,6 +120,55 @@ def _infer_supports_thinking(model_id: str, description: str) -> bool:
         kw in combined
         for kw in ("thinking", "opus", "sonnet-4", "argon-high", "argon-medium", "flash-high", "pro-high")
     )
+
+
+def list_all_tools_sync(include_disabled: bool = False) -> List[Dict[str, Any]]:
+    """Return all system tools from PostgreSQL `system_tools` or memory fallback."""
+    ensure_seed_data_sync()
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import SystemTool
+
+            with SessionLocal() as db:
+                query = db.query(SystemTool)
+                if not include_disabled:
+                    query = query.filter(SystemTool.is_enabled == True)
+                tools = query.order_by(SystemTool.category.asc(), SystemTool.name.asc()).all()
+                if tools:
+                    return [
+                        {
+                            "id": t.id,
+                            "name": t.id,
+                            "label": t.name,
+                            "category": t.category,
+                            "category_label": t.category_label,
+                            "description": t.description or "",
+                            "is_enabled": t.is_enabled,
+                        }
+                        for t in tools
+                    ]
+        except Exception as e:
+            logger.debug(f"DB list_all_tools_sync fallback: {e}")
+
+    # Fallback to in-memory TOOLS_CATALOG
+    from app.agent.tools.catalog import TOOLS_CATALOG
+    result = []
+    for item in TOOLS_CATALOG:
+        if not include_disabled and not item.get("default_enabled", True):
+            continue
+        result.append(
+            {
+                "id": item["name"],
+                "name": item["name"],
+                "label": item["label"],
+                "category": item.get("category", "utilities"),
+                "category_label": item.get("category_label", "Utilities"),
+                "description": item.get("description", ""),
+                "is_enabled": item.get("default_enabled", True),
+            }
+        )
+    return result
 
 
 async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
@@ -205,6 +255,8 @@ def ensure_seed_data_sync() -> None:
             "ALTER TABLE custom_skills ADD COLUMN IF NOT EXISTS user_id VARCHAR(36)",
             "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS user_id VARCHAR(36)",
             "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS key_hash VARCHAR(128)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS allowed_skills JSONB DEFAULT '[\"*\"]'::jsonb",
+            "ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS allowed_skills JSONB DEFAULT '[\"*\"]'::jsonb",
         ]
         with engine.begin() as conn:
             for stmt in alter_statements:
@@ -235,6 +287,29 @@ def ensure_seed_data_sync() -> None:
             except Exception as me:
                 db.rollback()
                 logger.debug(f"Model seeding warning: {me}")
+
+            try:
+                from app.agent.tools.catalog import TOOLS_CATALOG
+                from app.models import SystemTool
+
+                existing_tools = {t.id for t in db.query(SystemTool.id).all()}
+                for item in TOOLS_CATALOG:
+                    tid = item["name"]
+                    if tid not in existing_tools:
+                        db.add(
+                            SystemTool(
+                                id=tid,
+                                name=item["label"],
+                                category=item.get("category", "utilities"),
+                                category_label=item.get("category_label", "Utilities"),
+                                description=item.get("description", ""),
+                                is_enabled=item.get("default_enabled", True),
+                            )
+                        )
+                db.commit()
+            except Exception as te:
+                db.rollback()
+                logger.debug(f"Tools seeding warning: {te}")
 
             try:
                 for u in DEFAULT_SEED_USERS:
@@ -391,6 +466,7 @@ def _build_auth_profile_dict(
         "allowed_models": allowed_list,
         "default_model": default_m,
         "allowed_tools": user_dict.get("allowed_tools") or ["*"],
+        "allowed_skills": user_dict.get("allowed_skills") or ["*"],
         "models": filtered_models,
     }
     if access_token:
@@ -428,6 +504,7 @@ def _get_user_by_id_sync(user_id: str) -> Optional[Dict[str, Any]]:
                         "allowed_models": u.allowed_models or ["*"],
                         "default_model": u.default_model,
                         "allowed_tools": u.allowed_tools or ["*"],
+                        "allowed_skills": u.allowed_skills or ["*"],
                         "is_active": bool(u.is_active),
                     }
                 ak = (

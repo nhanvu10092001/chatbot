@@ -4,6 +4,7 @@ from app.database import Base
 from app.models.auth import (
     ApiKeyRecord,
     AuthSessionRecord,
+    SystemTool,
     UpstreamModelConfig,
     User,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "User",
     "AuthSessionRecord",
     "ApiKeyRecord",
+    "SystemTool",
     "UpstreamModelConfig",
     "StorageFile",
     "Document",

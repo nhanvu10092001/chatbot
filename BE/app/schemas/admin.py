@@ -12,6 +12,8 @@ class AdminCreateUserRequest(BaseModel):
     role: str = Field(default="user", description="'user' or 'admin'")
     allowed_models: List[str] = Field(default_factory=lambda: ["*"])
     default_model: Optional[str] = "claude-sonnet-4-6"
+    allowed_tools: List[str] = Field(default_factory=lambda: ["*"])
+    allowed_skills: List[str] = Field(default_factory=lambda: ["*"])
     is_active: bool = True
 
 
@@ -22,6 +24,7 @@ class AdminUpdateUserRequest(BaseModel):
     allowed_models: Optional[List[str]] = None
     default_model: Optional[str] = None
     allowed_tools: Optional[List[str]] = None
+    allowed_skills: Optional[List[str]] = None
     is_active: Optional[bool] = None
     unlock_account: Optional[bool] = None
     new_password: Optional[str] = None
@@ -33,6 +36,7 @@ class CreateApiKeyRequest(BaseModel):
     allowed_models: List[str] = Field(default_factory=lambda: ["*"])
     default_model: Optional[str] = "claude-sonnet-4-6"
     allowed_tools: List[str] = Field(default_factory=lambda: ["*"])
+    allowed_skills: List[str] = Field(default_factory=lambda: ["*"])
     custom_key: Optional[str] = None
 
 
@@ -42,6 +46,7 @@ class UpdateApiKeyRequest(BaseModel):
     allowed_models: Optional[List[str]] = None
     default_model: Optional[str] = None
     allowed_tools: Optional[List[str]] = None
+    allowed_skills: Optional[List[str]] = None
     is_active: Optional[bool] = None
 
 

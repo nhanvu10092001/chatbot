@@ -27,12 +27,14 @@ export interface AdminSettingsResponse {
 }
 
 export async function fetchAllAdminConsoleData(apiBase: string) {
-  const [usersRes, keysRes, modelsRes, ovRes, setRes] = await Promise.all([
+  const [usersRes, keysRes, modelsRes, ovRes, setRes, toolsRes, skillsRes] = await Promise.all([
     fetch(`${apiBase}/api/admin/users`),
     fetch(`${apiBase}/api/admin/api-keys`),
     fetch(`${apiBase}/api/admin/models`),
     fetch(`${apiBase}/api/admin/overview`),
     fetch(`${apiBase}/api/admin/settings`),
+    fetch(`${apiBase}/api/admin/tools`),
+    fetch(`${apiBase}/api/admin/skills`),
   ]);
 
   const users: UserAdminItem[] = usersRes.ok ? (await usersRes.json()).users || [] : [];
@@ -40,8 +42,10 @@ export async function fetchAllAdminConsoleData(apiBase: string) {
   const models: UpstreamModelItem[] = modelsRes.ok ? (await modelsRes.json()).models || [] : [];
   const overview: any = ovRes.ok ? await ovRes.json() : null;
   const settings: AdminSettingsResponse | null = setRes.ok ? await setRes.json() : null;
+  const tools: any[] = toolsRes.ok ? (await toolsRes.json()).tools || [] : [];
+  const skills: any[] = skillsRes.ok ? (await skillsRes.json()).skills || [] : [];
 
-  return { users, apiKeys, models, overview, settings };
+  return { users, apiKeys, models, overview, settings, tools, skills };
 }
 
 export async function syncAdminModels(apiBase: string) {
@@ -92,6 +96,8 @@ export async function createAdminUser(
     password: string;
     role: 'user' | 'admin';
     allowed_models: string[];
+    allowed_tools?: string[];
+    allowed_skills?: string[];
   }
 ) {
   return fetch(`${apiBase}/api/admin/users`, {

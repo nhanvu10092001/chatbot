@@ -42,19 +42,49 @@ router = APIRouter(prefix="/api", tags=["workspace"])
 async def get_capabilities(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Return models (filtered by user permissions), tools, skills, response styles, and user projects."""
+    """Return models, tools, skills, response styles, and user projects filtered strictly by user permissions."""
+    from app.services.auth_service import list_all_tools_sync
+
     uid = str(current_user["id"])
+    role = current_user.get("role") or "user"
     models = current_user.get("models", [])
     default_model = current_user.get("default_model") or (
         models[0]["id"] if models else "claude-sonnet-4-6"
     )
 
+    # 1. Filter tools from DB by user.allowed_tools
+    all_db_tools = list_all_tools_sync(include_disabled=False)
+    allowed_tools = current_user.get("allowed_tools") or ["*"]
+    if role == "admin" or "*" in allowed_tools:
+        filtered_tools = all_db_tools
+    else:
+        allowed_tool_set = set(allowed_tools)
+        filtered_tools = [
+            t for t in all_db_tools
+            if t["name"] in allowed_tool_set or t["id"] in allowed_tool_set
+        ]
+
+    # 2. Filter skills by user.allowed_skills
+    all_skills = list_all_skills_sync(user_id=uid)
+    allowed_skills = current_user.get("allowed_skills") or ["*"]
+    if role == "admin" or "*" in allowed_skills:
+        filtered_skills = all_skills
+    else:
+        allowed_skill_set = set(allowed_skills)
+        filtered_skills = [
+            s for s in all_skills
+            if s.get("id") in allowed_skill_set
+            or s.get("slug") in allowed_skill_set
+            or f"builtin:{s.get('slug')}" in allowed_skill_set
+            or str(s.get("id")).removeprefix("builtin:") in allowed_skill_set
+        ]
+
     return {
         "models": models,
         "default_model": default_model,
         "default_model_id": default_model,
-        "tools": get_tools_catalog(),
-        "skills": list_all_skills_sync(user_id=uid),
+        "tools": filtered_tools,
+        "skills": filtered_skills,
         "styles": CLAUDE_RESPONSE_STYLES,
         "projects": list_all_projects_sync(user_id=uid),
     }
@@ -64,9 +94,22 @@ async def get_capabilities(
 async def get_skills(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """List all built-in and current user's custom Claude skills."""
+    """List skills allowed for the current user."""
     uid = str(current_user["id"])
-    return {"skills": list_all_skills_sync(user_id=uid)}
+    role = current_user.get("role") or "user"
+    all_skills = list_all_skills_sync(user_id=uid)
+    allowed_skills = current_user.get("allowed_skills") or ["*"]
+    if role == "admin" or "*" in allowed_skills:
+        return {"skills": all_skills}
+    allowed_skill_set = set(allowed_skills)
+    filtered = [
+        s for s in all_skills
+        if s.get("id") in allowed_skill_set
+        or s.get("slug") in allowed_skill_set
+        or f"builtin:{s.get('slug')}" in allowed_skill_set
+        or str(s.get("id")).removeprefix("builtin:") in allowed_skill_set
+    ]
+    return {"skills": filtered}
 
 
 @router.post("/skills")

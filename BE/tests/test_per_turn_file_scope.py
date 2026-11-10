@@ -291,6 +291,7 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
         messages = [Message(role="user", content="Hãy tóm tắt tài liệu")]
 
         with (
+            patch("app.agent.llm.is_llm_api_key_configured", return_value=True),
             patch("app.services.chat_stream_service.get_langfuse_callback_handler", return_value=None),
             patch("app.services.chat_stream_service.get_compiled_graph", return_value=FakeGraph()),
         ):
@@ -319,7 +320,7 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
         """
         from app.agent.tools import get_agent_tools
 
-        tools_by_name = {t.name: t for t in get_agent_tools()}
+        tools_by_name = {t.name: t for t in get_agent_tools(use_mcp=False)}
         list_tool = tools_by_name["list_indexed_documents"]
 
         with patch("app.services.document_service.list_documents", side_effect=_fake_list_documents):

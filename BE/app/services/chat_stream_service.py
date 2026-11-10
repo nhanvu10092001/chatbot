@@ -361,6 +361,7 @@ async def stream_chat_to_ws(
     websocket = _SessionScopedWebSocket(websocket, session_id)  # type: ignore[assignment]
 
     effective_model_id = (model_id or "").strip() or None
+    key_info: Optional[dict] = None
     if api_key and api_key.strip():
         from app.services.auth_service import verify_token_or_api_key
 
@@ -386,10 +387,17 @@ async def stream_chat_to_ws(
                 )
         if not effective_model_id:
             effective_model_id = key_info.get("default_model")
+    elif user_id and str(user_id).strip():
+        from app.services.auth_service import _get_user_by_id_sync
+
+        try:
+            key_info = _get_user_by_id_sync(str(user_id).strip())
+        except Exception:
+            key_info = None
 
     from app.agent.llm import is_llm_api_key_configured
     if not is_llm_api_key_configured():
-        await sender.send_json(
+        await websocket.send_json(
             {
                 "type": "error",
                 "error": "Hệ thống chưa được cấu hình API Key cho nhà cung cấp LLM. Vui lòng liên hệ Quản trị viên (Admin) để cấu hình API Key trong mục Cài đặt trước khi chat.",
@@ -406,6 +414,33 @@ async def stream_chat_to_ws(
             if not selected_file_ids and msg.selected_file_ids:
                 selected_file_ids = list(msg.selected_file_ids)
             break
+
+    # 1. Enforce user tool permissions & DB tool availability
+    from app.services.auth_service import list_all_tools_sync
+
+    active_system_tools = {t["name"] for t in list_all_tools_sync(include_disabled=False)}
+    user_role = key_info.get("role") or "user" if key_info else "user"
+    user_allowed_tools = key_info.get("allowed_tools") or ["*"] if key_info else ["*"]
+
+    if user_role == "admin" or "*" in user_allowed_tools:
+        effective_allowed_tools = active_system_tools
+    else:
+        effective_allowed_tools = set(user_allowed_tools).intersection(active_system_tools)
+
+    if enabled_tools is None:
+        filtered_enabled_tools = list(effective_allowed_tools)
+    else:
+        filtered_enabled_tools = [t for t in enabled_tools if t in effective_allowed_tools]
+    enabled_tools = filtered_enabled_tools
+
+    # 2. Enforce user skill permissions
+    user_allowed_skills = key_info.get("allowed_skills") or ["*"] if key_info else ["*"]
+    if skill_ids and user_role != "admin" and "*" not in user_allowed_skills:
+        allowed_skill_set = set(user_allowed_skills)
+        skill_ids = [
+            s for s in skill_ids
+            if s in allowed_skill_set or str(s).removeprefix("builtin:") in allowed_skill_set
+        ]
 
     project_instructions = ""
     if project_id and project_id.strip():

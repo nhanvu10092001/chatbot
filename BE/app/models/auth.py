@@ -22,6 +22,7 @@ class User(Base):
     allowed_models = Column(JSONB, default=lambda: ["*"])
     default_model = Column(String(200), nullable=True, default="claude-sonnet-4-6")
     allowed_tools = Column(JSONB, default=lambda: ["*"])
+    allowed_skills = Column(JSONB, default=lambda: ["*"])
     is_active = Column(Boolean, nullable=False, default=True, index=True)
     failed_login_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime, nullable=True)
@@ -66,6 +67,7 @@ class ApiKeyRecord(Base):
     allowed_models = Column(JSONB, default=lambda: ["*"])
     default_model = Column(String(200), nullable=True)
     allowed_tools = Column(JSONB, default=lambda: ["*"])
+    allowed_skills = Column(JSONB, default=lambda: ["*"])
     is_active = Column(Boolean, nullable=False, default=True, index=True)
     usage_count = Column(Integer, nullable=False, default=0)
     last_used_at = Column(DateTime, nullable=True)
@@ -91,6 +93,25 @@ class UpstreamModelConfig(Base):
     supports_vision = Column(Boolean, nullable=False, default=True)
     is_enabled = Column(Boolean, nullable=False, default=True, index=True)
     sort_order = Column(Integer, nullable=False, default=100)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+
+class SystemTool(Base):
+    """Postgres model representing system tools available to agents, stored by tool_id."""
+
+    __tablename__ = "system_tools"
+
+    id = Column(String(100), primary_key=True, index=True)  # e.g., 'search_web', 'search_documents'
+    name = Column(String(200), nullable=False)  # Display label
+    category = Column(String(80), nullable=False, default="utilities", index=True)
+    category_label = Column(String(100), nullable=False, default="Utilities")
+    description = Column(Text, nullable=True)
+    is_enabled = Column(Boolean, nullable=False, default=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
         DateTime,

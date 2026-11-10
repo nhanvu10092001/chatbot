@@ -140,6 +140,7 @@ export interface AuthSession {
   allowed_models: string[];
   default_model: string;
   allowed_tools?: string[];
+  allowed_skills?: string[];
   models: UpstreamModelItem[];
 }
 
@@ -152,6 +153,7 @@ export interface UserAdminItem {
   allowed_models: string[];
   default_model?: string;
   allowed_tools?: string[];
+  allowed_skills?: string[];
   is_active: boolean;
   failed_login_attempts?: number;
   is_locked?: boolean;

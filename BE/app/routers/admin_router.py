@@ -137,6 +137,7 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
                             "allowed_models": r.allowed_models or ["*"],
                             "default_model": r.default_model or "claude-sonnet-4-6",
                             "allowed_tools": r.allowed_tools or ["*"],
+                            "allowed_skills": r.allowed_skills or ["*"],
                             "is_active": bool(r.is_active),
                             "failed_login_attempts": r.failed_login_attempts or 0,
                             "is_locked": bool(
@@ -170,6 +171,7 @@ async def admin_list_users(_admin: Dict[str, Any] = Depends(require_admin)):
                 "allowed_models": u.get("allowed_models") or ["*"],
                 "default_model": u.get("default_model") or "claude-sonnet-4-6",
                 "allowed_tools": u.get("allowed_tools") or ["*"],
+                "allowed_skills": u.get("allowed_skills") or ["*"],
                 "is_active": bool(u.get("is_active", True)),
                 "failed_login_attempts": u.get("failed_login_attempts") or 0,
                 "is_locked": bool(isinstance(lu, datetime) and lu > now),
@@ -201,6 +203,8 @@ async def admin_create_user(
 
     role = "admin" if req.role == "admin" else "user"
     allowed_models = req.allowed_models if req.allowed_models else ["*"]
+    allowed_tools = req.allowed_tools if req.allowed_tools is not None else ["*"]
+    allowed_skills = req.allowed_skills if req.allowed_skills is not None else ["*"]
     default_model = req.default_model or (
         allowed_models[0] if allowed_models and allowed_models[0] != "*" else "claude-sonnet-4-6"
     )
@@ -231,7 +235,8 @@ async def admin_create_user(
                     role=role,
                     allowed_models=allowed_models,
                     default_model=default_model,
-                    allowed_tools=["*"],
+                    allowed_tools=allowed_tools,
+                    allowed_skills=allowed_skills,
                     is_active=bool(req.is_active),
                 )
                 db.add(u)
@@ -255,7 +260,8 @@ async def admin_create_user(
         "role": role,
         "allowed_models": allowed_models,
         "default_model": default_model,
-        "allowed_tools": ["*"],
+        "allowed_tools": allowed_tools,
+        "allowed_skills": allowed_skills,
         "is_active": bool(req.is_active),
         "failed_login_attempts": 0,
         "locked_until": None,
@@ -304,6 +310,8 @@ async def admin_update_user(
                     u.default_model = req.default_model
                 if req.allowed_tools is not None:
                     u.allowed_tools = req.allowed_tools
+                if req.allowed_skills is not None:
+                    u.allowed_skills = req.allowed_skills
                 if req.is_active is not None:
                     u.is_active = bool(req.is_active)
                 if req.unlock_account:
@@ -321,6 +329,8 @@ async def admin_update_user(
                             "role": u.role,
                             "allowed_models": u.allowed_models,
                             "default_model": u.default_model,
+                            "allowed_tools": u.allowed_tools,
+                            "allowed_skills": u.allowed_skills,
                             "is_active": bool(u.is_active),
                         }
                     )
@@ -407,6 +417,49 @@ async def admin_delete_user(
         if _MEMORY_SESSIONS[sid].get("user_id") == clean_id:
             del _MEMORY_SESSIONS[sid]
     return {"deleted": True, "id": clean_id}
+
+
+@router.get("/admin/tools")
+async def admin_list_tools(_admin: Dict[str, Any] = Depends(require_admin)):
+    """List all available tools in the system from PostgreSQL."""
+    from app.services.auth_service import list_all_tools_sync
+    return {"tools": list_all_tools_sync(include_disabled=True)}
+
+
+@router.patch("/admin/tools/{tool_id}")
+async def admin_update_tool(
+    tool_id: str,
+    payload: Dict[str, Any],
+    _admin: Dict[str, Any] = Depends(require_admin),
+):
+    """Enable or disable a tool globally."""
+    from app.services.auth_service import is_db_online
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import SystemTool
+
+            with SessionLocal() as db:
+                rec = db.query(SystemTool).filter(SystemTool.id == tool_id).first()
+                if not rec:
+                    raise HTTPException(status_code=404, detail=f"Tool '{tool_id}' not found.")
+                if "is_enabled" in payload:
+                    rec.is_enabled = bool(payload["is_enabled"])
+                db.commit()
+                db.refresh(rec)
+                return {"id": rec.id, "name": rec.name, "is_enabled": rec.is_enabled}
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.debug(f"Tool update error: {e}")
+    return {"id": tool_id, "is_enabled": payload.get("is_enabled", True)}
+
+
+@router.get("/admin/skills")
+async def admin_list_skills(_admin: Dict[str, Any] = Depends(require_admin)):
+    """List all system skills for Admin permission assignment."""
+    from app.services.workspace_service import list_all_skills_sync
+    return {"skills": list_all_skills_sync(user_id=None)}
 
 
 @router.get("/admin/models")

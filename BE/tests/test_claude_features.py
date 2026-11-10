@@ -223,3 +223,69 @@ def test_admin_settings_api_key_configuration(client: TestClient) -> None:
     cleared = clear_res.json()
     assert cleared["has_api_key"] is False
     assert cleared["api_key_masked"] == ""
+
+
+def test_user_forbidden_from_creating_api_key(client: TestClient) -> None:
+    # 1. Non-admin user attempts to create personal API key -> 403 Forbidden
+    fast_user_headers = {"X-API-Key": DEFAULT_FAST_USER_KEY}
+    res = client.post(
+        "/api/auth/api-keys",
+        headers=fast_user_headers,
+        json={"name": "Hacked Key"},
+    )
+    assert res.status_code == 403
+    assert "Quản trị viên" in res.json()["detail"]
+
+    # 2. Admin is allowed
+    admin_headers = {"X-API-Key": DEFAULT_ADMIN_KEY}
+    admin_res = client.post(
+        "/api/auth/api-keys",
+        headers=admin_headers,
+        json={"name": "Admin Authorized Key"},
+    )
+    assert admin_res.status_code == 200
+    assert "key_value" in admin_res.json()
+
+
+def test_rbac_tools_and_skills_scoping(client: TestClient) -> None:
+    admin_headers = {"X-API-Key": DEFAULT_ADMIN_KEY}
+
+    # 1. Create a user with restricted tools (only search_web) and restricted skills (only deep-research)
+    test_username = "scoped_user_qa"
+    client.post(
+        "/api/admin/users",
+        headers=admin_headers,
+        json={
+            "username": test_username,
+            "email": "scoped_user_qa@claude.local",
+            "password": "SecurePassword123!",
+            "role": "user",
+            "allowed_models": ["claude-haiku-1"],
+            "allowed_tools": ["search_web"],
+            "allowed_skills": ["deep-research"],
+        },
+    )
+
+    # 2. Login as this scoped user
+    login_res = client.post(
+        "/api/auth/login",
+        json={"username": test_username, "password": "SecurePassword123!"},
+    )
+    assert login_res.status_code == 200
+    user_token = login_res.json()["access_token"]
+    user_headers = {"Authorization": f"Bearer {user_token}"}
+
+    # 3. Check /api/capabilities -> tools and skills must be strictly filtered
+    cap_res = client.get("/api/capabilities", headers=user_headers)
+    assert cap_res.status_code == 200
+    cap_data = cap_res.json()
+
+    tool_names = [t["name"] for t in cap_data["tools"]]
+    assert tool_names == ["search_web"]
+    assert "python_calculator" not in tool_names
+    assert "execute_python" not in tool_names
+    assert "search_documents" not in tool_names
+
+    skill_slugs = [s["slug"] for s in cap_data["skills"]]
+    assert "deep-research" in skill_slugs
+    assert "code-architect" not in skill_slugs

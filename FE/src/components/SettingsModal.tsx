@@ -112,7 +112,11 @@ export default function SettingsModal({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      if (initialTab === 'apikeys' && authSession?.role !== 'admin') {
+        setActiveTab('preferences');
+      } else {
+        setActiveTab(initialTab);
+      }
       setStatusMsg(null);
       setNewlyCreatedKeyValue(null);
       setSystemInstruction(config.systemInstruction);
@@ -428,22 +432,24 @@ export default function SettingsModal({
             <span className="truncate">Bảo mật &amp; Thiết bị</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('apikeys');
-              setStatusMsg(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
-              activeTab === 'apikeys'
-                ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
-                : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
-            }`}
-            id="settings-tab-apikeys"
-          >
-            <KeyRound className="size-3.5 text-[#c96442]" />
-            <span className="truncate">Personal API Keys</span>
-          </button>
+          {authSession?.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('apikeys');
+                setStatusMsg(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-medium transition cursor-pointer ${
+                activeTab === 'apikeys'
+                  ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
+                  : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
+              }`}
+              id="settings-tab-apikeys"
+            >
+              <KeyRound className="size-3.5 text-[#c96442]" />
+              <span className="truncate">Personal API Keys</span>
+            </button>
+          )}
         </div>
 
         {/* Scrollable Content */}
@@ -784,8 +790,8 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* TAB 4: PERSONAL API KEYS */}
-          {activeTab === 'apikeys' && (
+          {/* TAB 4: PERSONAL API KEYS (ADMIN ONLY) */}
+          {activeTab === 'apikeys' && authSession?.role === 'admin' && (
             <div className="space-y-5">
               <form onSubmit={handleCreatePersonalKey} className="space-y-2.5">
                 <label className="block text-xs font-medium text-[#3d3a35] dark:text-zinc-300">
