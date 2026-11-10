@@ -92,14 +92,18 @@ def is_db_online() -> bool:
 _is_db_online = is_db_online
 
 
-def get_upstream_base_url() -> str:
+def get_upstream_base_url() -> Optional[str]:
     """Resolve the upstream LLM proxy base URL (e.g., http://localhost:8080)."""
     raw = (
         os.getenv("UPSTREAM_PROXY_URL")
         or settings.upstream_url
-        or "http://localhost:8080"
+        or None
     )
-    normalized = normalize_host_url(raw) or "http://localhost:8080"
+    if not raw:
+        return None
+    normalized = normalize_host_url(raw)
+    if not normalized:
+        return None
     return normalized.rstrip("/").removesuffix("/v1")
 
 
@@ -175,8 +179,11 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
     """
     base_url = get_upstream_base_url()
     candidate_urls = [
-        f"{base_url}/v1/models",
-        f"{base_url}/models",
+        *(
+            [f"{base_url}/v1/models", f"{base_url}/models"]
+            if base_url
+            else []
+        ),
         "http://host.docker.internal:8080/v1/models",
         "http://host.docker.internal:8080/models",
         "http://localhost:8080/v1/models",

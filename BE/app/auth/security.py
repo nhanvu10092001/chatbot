@@ -21,12 +21,13 @@ from app.const import (
     REFRESH_TOKEN_TTL_DAYS,
 )
 
-# Resolve signing secret
-_JWT_SECRET: str = (
-    os.getenv("JWT_SECRET_KEY")
-    or os.getenv("WEBHOOK_SECRET")
-    or "claude-enterprise-zero-trust-jwt-secret-key-2026-v1"
-)
+# Resolve signing secret — raise at import time if unset (critical secret)
+_JWT_SECRET: str = os.getenv("JWT_SECRET_KEY") or os.getenv("WEBHOOK_SECRET") or ""
+if not _JWT_SECRET:
+    raise RuntimeError(
+        "FATAL: JWT_SECRET_KEY environment variable is not set. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_hex(64))\""
+    )
 
 # Optional argon2-cffi backend with RFC-7914 scrypt PHC fallback
 try:

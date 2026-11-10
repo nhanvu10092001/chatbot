@@ -166,7 +166,10 @@ async def call_mcp_tool_async(
     fallback_tool: Optional[StructuredTool] = None,
 ) -> str:
     """Execute a tool remotely on `mcp-server` via non-blocking async HTTP/JSON-RPC."""
-    mcp_base = (getattr(settings, "mcp_server_url", None) or "http://mcp-server:8003").rstrip("/")
+    mcp_base = getattr(settings, "mcp_server_url", None)
+    if not mcp_base:
+        raise RuntimeError("MCP_SERVER_URL is not configured. Set the MCP_SERVER_URL environment variable.")
+    mcp_base = mcp_base.rstrip("/")
     endpoint = f"{mcp_base}/mcp/tools/call"
     configurable = _extract_serializable_configurable(config)
 
@@ -210,7 +213,10 @@ def call_mcp_tool_sync(
     fallback_tool: Optional[StructuredTool] = None,
 ) -> str:
     """Execute a tool remotely on `mcp-server` via synchronous HTTP/JSON-RPC."""
-    mcp_base = (getattr(settings, "mcp_server_url", None) or "http://mcp-server:8003").rstrip("/")
+    mcp_base = getattr(settings, "mcp_server_url", None)
+    if not mcp_base:
+        raise RuntimeError("MCP_SERVER_URL is not configured. Set the MCP_SERVER_URL environment variable.")
+    mcp_base = mcp_base.rstrip("/")
     endpoint = f"{mcp_base}/mcp/tools/call"
     configurable = _extract_serializable_configurable(config)
 

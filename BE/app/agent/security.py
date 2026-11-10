@@ -69,9 +69,22 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
 
     try:
         if hasattr(llm, "with_structured_output"):
-            structured_llm = llm.with_structured_output(SecurityGuardResult)
-            res = await structured_llm.ainvoke(guard_prompt)
-            is_safe = getattr(res, "is_safe", True) if not isinstance(res, dict) else res.get("is_safe", True)
+            # Use include_raw=True so we control extraction — avoids Pydantic serializing
+            # the SecurityGuardResult object into the state's `parsed` slot (typed None),
+            # which produces PydanticSerializationUnexpectedValue warnings in LangGraph.
+            structured_llm = llm.with_structured_output(SecurityGuardResult, include_raw=True)
+            raw_result = await structured_llm.ainvoke(guard_prompt)
+            # raw_result is {"raw": AIMessage, "parsed": SecurityGuardResult | None, "parsing_error": ...}
+            parsed: SecurityGuardResult | None = raw_result.get("parsed") if isinstance(raw_result, dict) else None
+            if parsed is not None:
+                is_safe = bool(parsed.is_safe)
+            else:
+                # Parsing failed — fall back to string check on the raw message content
+                raw_msg = raw_result.get("raw") if isinstance(raw_result, dict) else None
+                raw_content = getattr(raw_msg, "content", "") if raw_msg is not None else ""
+                if isinstance(raw_content, list):
+                    raw_content = str(raw_content[0])
+                is_safe = "unsafe" not in str(raw_content).strip().lower()
             if not is_safe:
                 logger.warning("SECURITY ALERT: Prompt injection attempt detected via structured output!")
             else:
