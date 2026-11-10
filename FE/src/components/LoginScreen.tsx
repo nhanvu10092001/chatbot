@@ -533,7 +533,7 @@ export default function LoginScreen({
                         className="w-full bg-white dark:bg-zinc-950 border border-[#DCD4C2] dark:border-zinc-700 focus:border-[#c96442] rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-[#141413] dark:text-white placeholder:text-[#9a9893] focus:outline-none transition"
                         id="login-identifier-input"
                         autoComplete="username"
-                        autoFocus
+                        autoFocus={typeof window !== 'undefined' && !('ontouchstart' in window)}
                       />
                     </div>
                   </div>
@@ -631,7 +631,7 @@ export default function LoginScreen({
                       )}
                     </button>
                     {showDemoSection && (
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))' }}>
                         {DEFAULT_WORKSPACE_ACCOUNTS.map((acc) => (
                           <button
                             key={acc.username}

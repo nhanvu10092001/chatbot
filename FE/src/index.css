@@ -123,8 +123,15 @@ input[type="range"]::-webkit-slider-thumb:hover {
 }
 
 /* Textarea auto-resize helper */
+/* field-sizing is CSS WG draft — not supported on Safari iOS ≤ 18.1 or Firefox for Android */
+@supports (field-sizing: content) {
+  textarea {
+    field-sizing: content;
+  }
+}
+/* Fallback: JS-driven auto-resize handles browsers without field-sizing support */
 textarea {
-  field-sizing: content;
+  overflow: hidden;
 }
 
 /* Smooth scroll behavior */
@@ -132,10 +139,10 @@ html {
   scroll-behavior: smooth;
 }
 
-/* Warm selection color */
+/* Warm selection color — use inherit so dark mode text stays readable */
 ::selection {
-  background: rgba(201, 100, 66, 0.18);
-  color: #141413;
+  background: rgba(201, 100, 66, 0.25);
+  color: inherit;
 }
 
 /* Focus ring for accessibility */

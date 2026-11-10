@@ -114,6 +114,7 @@ export default function Sidebar({
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllDocs, setShowAllDocs] = useState(false);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -273,8 +274,8 @@ export default function Sidebar({
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex flex-col bg-[var(--bg-sidebar)] border-r border-[var(--border-main)] text-[var(--text-primary)] transition-all duration-200 ease-out
           lg:translate-x-0 lg:static lg:h-full lg:shrink-0
-          ${isMobileOpen ? 'translate-x-0 w-68' : '-translate-x-full'}
-          ${isCollapsed ? 'lg:w-14' : 'lg:w-68'}`}
+          ${isMobileOpen ? 'translate-x-0 w-72' : '-translate-x-full'}
+          ${isCollapsed ? 'lg:w-14' : 'lg:w-72'}`}
         id="app-sidebar"
       >
         {/* Top Header: Sidebar Toggle + Claude Wordmark */}
@@ -318,6 +319,7 @@ export default function Sidebar({
                 type="button"
                 onClick={onToggleCollapse}
                 title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 className="hidden lg:flex size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 id="sidebar-collapse-btn"
               >
@@ -328,6 +330,7 @@ export default function Sidebar({
             <button
               type="button"
               onClick={onToggleMobile}
+              aria-label="Close sidebar"
               className="flex lg:hidden size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[#1a1a18]/6 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <X className="size-4" />
@@ -407,7 +410,7 @@ export default function Sidebar({
                 {!isCollapsed && <span className="truncate">Skills &amp; Commands</span>}
               </span>
               {!isCollapsed && activeSkillCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#c96442]/15 text-[#c96442] text-[10px] font-medium">
+                <span className="px-1.5 py-0.5 rounded-full bg-[#c96442]/15 text-[#c96442] text-[10px] font-medium">
                   {activeSkillCount} active
                 </span>
               )}
@@ -448,7 +451,7 @@ export default function Sidebar({
             {!isCollapsed && (
               <span className="flex items-center gap-1 text-[11px] text-[#8a8780]">
                 {selectedFileIds.length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-[#c96442]/15 text-[#c96442] font-medium">
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#c96442]/15 text-[#c96442] font-medium">
                     {selectedFileIds.length} active
                   </span>
                 )}
@@ -485,7 +488,7 @@ export default function Sidebar({
 
               {documents.length > 0 && (
                 <div className="space-y-1 pt-0.5 max-h-36 overflow-y-auto pr-0.5">
-                  {documents.slice(0, 5).map((doc) => {
+                  {(showAllDocs ? documents : documents.slice(0, 5)).map((doc) => {
                     const isScoped = selectedFileIds.includes(doc.id);
                     const isImg = doc.file_type === 'image';
                     const badge = getFileFormatBadge(
@@ -530,13 +533,23 @@ export default function Sidebar({
                           )}
                           <span className="truncate font-medium">{doc.filename}</span>
                         </div>
-                        <span className="px-1 py-0.2 rounded bg-[#EAE4D3] dark:bg-zinc-800 text-[#3d3a35] dark:text-zinc-300 text-[9px] font-mono font-bold uppercase shrink-0">
+                        <span className="px-1 py-0.5 rounded bg-[#EAE4D3] dark:bg-zinc-800 text-[#3d3a35] dark:text-zinc-300 text-[9px] font-mono font-bold uppercase shrink-0">
                           {badge}
                         </span>
                       </div>
                     );
                   })}
                 </div>
+              )}
+
+              {documents.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllDocs((v) => !v)}
+                  className="mt-1 px-1.5 text-[11px] text-[#c96442] hover:underline cursor-pointer"
+                >
+                  {showAllDocs ? 'Show less' : `Show all ${documents.length} files →`}
+                </button>
               )}
             </div>
           )}
@@ -556,7 +569,7 @@ export default function Sidebar({
                 {!isCollapsed && <span className="truncate">Admin Console</span>}
               </span>
               {!isCollapsed && (
-                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#c96442]/15 text-[#c96442]">
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#c96442]/15 text-[#c96442]">
                   :8080
                 </span>
               )}
@@ -652,7 +665,7 @@ export default function Sidebar({
                   <div className="text-xs font-medium text-[var(--text-primary)] truncate flex items-center gap-1.5">
                     <span className="truncate">{authSession.full_name || authSession.name}</span>
                     {authSession.role === 'admin' && (
-                      <span className="px-1 py-0.2 rounded bg-[#c96442]/15 text-[#c96442] text-[9px] font-mono uppercase shrink-0">
+                      <span className="px-1 py-0.5 rounded bg-[#c96442]/15 text-[#c96442] text-[9px] font-mono uppercase shrink-0">
                         Admin
                       </span>
                     )}
@@ -669,6 +682,7 @@ export default function Sidebar({
                     type="button"
                     onClick={onToggleTheme}
                     title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} Mode`}
+                    aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
                     className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                   >
                     {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
@@ -679,6 +693,7 @@ export default function Sidebar({
                     type="button"
                     onClick={onLogout}
                     title="Switch API Key / Sign out"
+                    aria-label="Sign out"
                     className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
