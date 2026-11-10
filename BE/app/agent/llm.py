@@ -129,8 +129,3 @@ def clear_user_llm_cache(user_id: Optional[str] = None) -> None:
                 _llm_cache.pop(k, None)
         else:
             _llm_cache.clear()
-
-
-def clear_llm_cache() -> None:
-    """Backward compatibility alias."""
-    clear_user_llm_cache(None)

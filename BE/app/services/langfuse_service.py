@@ -90,15 +90,17 @@ def get_langfuse_callback_handler(
     if handler_cls is None:
         return None
 
-    default_tags = ["graph-rag", "agentic-retrieval", settings.llm_provider]
+    default_tags = ["graph-rag", "agentic-retrieval"]
+    if getattr(settings, "upstream_provider", ""):
+        default_tags.append(settings.upstream_provider)
     if tags:
         merged_tags = list(set(default_tags + tags))
     else:
         merged_tags = default_tags
 
     base_metadata: Dict[str, Any] = {
-        "llm_model": settings.llm_model,
-        "llm_provider": settings.llm_provider,
+        "llm_model": getattr(settings, "upstream_default_model", ""),
+        "llm_provider": getattr(settings, "upstream_provider", ""),
         "embeddings_model": settings.embeddings_model,
         "recursion_limit": settings.recursion_limit,
     }

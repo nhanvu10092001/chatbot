@@ -97,7 +97,7 @@ async def admin_overview(_admin: Dict[str, Any] = Depends(require_admin)):
 
     return {
         "upstream_url": get_upstream_base_url(),
-        "default_model": settings.llm_model,
+        "default_model": settings.upstream_default_model,
         "has_api_key": has_key,
         "api_key_masked": masked_key,
         "total_models": len(models),
@@ -881,8 +881,7 @@ async def admin_delete_api_key(
 def _get_current_api_key_status() -> Tuple[bool, str]:
     current_key = (
         os.getenv("UPSTREAM_API_KEY")
-        or getattr(settings, "anthropic_api_key", "")
-        or getattr(settings, "openai_api_key", "")
+        or getattr(settings, "upstream_api_key", "")
         or os.getenv("ANTHROPIC_API_KEY")
         or os.getenv("OPENAI_API_KEY")
         or ""
@@ -903,9 +902,9 @@ async def admin_get_settings(_admin: Dict[str, Any] = Depends(require_admin)):
     has_key, masked_key = _get_current_api_key_status()
     return {
         "upstream_url": get_upstream_base_url(),
-        "provider": settings.llm_provider,
-        "default_model": settings.llm_model,
-        "temperature": settings.llm_temperature,
+        "provider": settings.upstream_provider,
+        "default_model": settings.upstream_default_model,
+        "temperature": settings.upstream_temperature,
         "recursion_limit": settings.recursion_limit,
         "has_api_key": has_key,
         "api_key_masked": masked_key,
@@ -918,45 +917,36 @@ async def admin_update_settings(
     _admin: Dict[str, Any] = Depends(require_admin),
 ):
     """Update runtime upstream proxy URL, provider, default model, temperature, or API key."""
-    from app.agent.llm import clear_llm_cache
+    from app.agent.llm import clear_user_llm_cache
 
     if req.upstream_url is not None and req.upstream_url.strip():
         clean_url = normalize_host_url(req.upstream_url.strip())
-        settings.anthropic_api_url = clean_url
-        settings.openai_api_base = (
-            f"{clean_url.rstrip('/')}/v1" if not clean_url.endswith("/v1") else clean_url
-        )
+        settings.upstream_url = clean_url
         os.environ["UPSTREAM_PROXY_URL"] = clean_url
 
     if req.provider is not None and req.provider.strip():
         p = req.provider.strip().lower()
         if p in ("claude", "openai"):
-            settings.llm_provider = p
+            settings.upstream_provider = p
             os.environ["LLM_PROVIDER"] = p
 
     if req.default_model is not None and req.default_model.strip():
-        settings.llm_model = req.default_model.strip()
+        settings.upstream_default_model = req.default_model.strip()
         os.environ["LLM_MODEL"] = req.default_model.strip()
 
     if req.temperature is not None:
-        settings.llm_temperature = float(req.temperature)
+        settings.upstream_temperature = float(req.temperature)
         os.environ["LLM_TEMPERATURE"] = str(req.temperature)
 
     if req.clear_api_key:
-        settings.anthropic_api_key = ""
-        settings.openai_api_key = ""
+        settings.upstream_api_key = ""
         os.environ["UPSTREAM_API_KEY"] = ""
-        os.environ["ANTHROPIC_API_KEY"] = ""
-        os.environ["OPENAI_API_KEY"] = ""
     elif req.api_key is not None and req.api_key.strip():
         clean_key = req.api_key.strip()
-        settings.anthropic_api_key = clean_key
-        settings.openai_api_key = clean_key
+        settings.upstream_api_key = clean_key
         os.environ["UPSTREAM_API_KEY"] = clean_key
-        os.environ["ANTHROPIC_API_KEY"] = clean_key
-        os.environ["OPENAI_API_KEY"] = clean_key
 
-    clear_llm_cache()
+    clear_user_llm_cache(None)
     return await admin_get_settings(_admin)
 
 
@@ -974,8 +964,7 @@ async def admin_test_upstream_connection(
         if req.api_key is not None and req.api_key.strip()
         else (
             os.getenv("UPSTREAM_API_KEY")
-            or getattr(settings, "anthropic_api_key", "")
-            or getattr(settings, "openai_api_key", "")
+            or getattr(settings, "upstream_api_key", "")
             or os.getenv("ANTHROPIC_API_KEY")
             or os.getenv("OPENAI_API_KEY")
             or ""

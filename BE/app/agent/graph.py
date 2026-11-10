@@ -66,7 +66,7 @@ def create_traced_task_tool(agents: Dict[str, Any], other_agents_string: List[st
 
     return task
 
-_compiled_graph = None
+
 _dynamic_graphs: Dict[tuple, Any] = {}
 _lock = threading.Lock()
 
@@ -111,7 +111,6 @@ def _build_graph(
     enabled_tools: Optional[List[str]] = None,
     user_id: Optional[str] = None,
 ):
-    from app.config import settings
     from app.services.registry import get_services
     from app.agent.llm import get_llm_for_model
     from app.agent.tools import get_agent_tools
@@ -199,7 +198,7 @@ def _build_graph(
 
     builtin_tool_names = ["write_todos", "write_file", "read_file", "ls", "edit_file"]
     logger.info(
-        f"Creating LangGraph Daily Agent with LLM model: {model_id or settings.llm_model} "
+        f"Creating LangGraph Daily Agent with LLM model: {model_id or '(user-configured)'} "
         f"(tools={len(agent_tools)}, builtin_tools={builtin_tool_names}, subagents={len(subagents_list)}, context_optimizer=enabled)"
     )
     deep_agent = async_create_deep_agent(

@@ -682,7 +682,7 @@ async def stream_chat_to_ws(
 
         logger.info(
             f"Invoking compiled agent graph with {len(formatted_messages)} messages "
-            f"(model={effective_model_id or settings.llm_model}, selected_file_ids={selected_file_ids}, "
+            f"(model={effective_model_id or '(user-configured)'}, selected_file_ids={selected_file_ids}, "
             f"attachments={len(last_attachments or [])}, thinking={thinking_mode})"
         )
 
@@ -698,7 +698,7 @@ async def stream_chat_to_ws(
                 "session_id": session_id,
                 "agent_role": "coordinator",
                 "selected_file_ids": selected_file_ids or [],
-                "model_id": effective_model_id or settings.llm_model,
+                "model_id": effective_model_id or "",
             },
             "run_name": "MainAgent",
         }

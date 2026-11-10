@@ -24,7 +24,6 @@ from app.config import normalize_host_url, settings
 from app.const import (
     DEFAULT_SEED_KEYS,
     DEFAULT_SEED_USERS,
-    DEFAULT_UPSTREAM_MODELS,
 )
 from app.utils.uuid7 import uuid7_str
 
@@ -97,8 +96,7 @@ def get_upstream_base_url() -> str:
     """Resolve the upstream LLM proxy base URL (e.g., http://localhost:8080)."""
     raw = (
         os.getenv("UPSTREAM_PROXY_URL")
-        or settings.anthropic_api_url
-        or settings.openai_api_base
+        or settings.upstream_url
         or "http://localhost:8080"
     )
     normalized = normalize_host_url(raw) or "http://localhost:8080"
@@ -194,8 +192,7 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
     headers: Dict[str, str] = {}
     current_key = (
         os.getenv("UPSTREAM_API_KEY")
-        or getattr(settings, "anthropic_api_key", "")
-        or getattr(settings, "openai_api_key", "")
+        or getattr(settings, "upstream_api_key", "")
         or os.getenv("ANTHROPIC_API_KEY")
         or os.getenv("OPENAI_API_KEY")
         or ""
@@ -224,7 +221,7 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
                                     "display_name": _infer_display_name(mid, desc),
                                     "owned_by": owned,
                                     "description": desc,
-                                    "provider_type": settings.llm_provider or "claude",
+                                    "provider_type": settings.upstream_provider or "claude",
                                     "supports_thinking": _infer_supports_thinking(mid, desc),
                                     "supports_vision": True,
                                     "is_enabled": True,
