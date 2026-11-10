@@ -431,9 +431,27 @@ async def stream_chat_to_ws(
     user_allowed_tools = key_info.get("allowed_tools") or ["*"] if key_info else ["*"]
 
     if user_role == "admin" or "*" in user_allowed_tools:
-        effective_allowed_tools = active_system_tools
+        effective_allowed_tools = set(active_system_tools)
     else:
         effective_allowed_tools = set(user_allowed_tools).intersection(active_system_tools)
+
+    # 1.1 Also allow user-managed MCP tools from active servers
+    if user_id:
+        try:
+            from app.database import SessionLocal
+            from app.services.mcp_service import list_user_mcp_servers_db, slugify_server_name
+
+            with SessionLocal() as db_session:
+                user_mcp_servers = list_user_mcp_servers_db(user_id=user_id, db=db_session)
+                for srv in user_mcp_servers:
+                    if srv.is_active:
+                        srv_slug = slugify_server_name(srv.name)
+                        for t in (srv.tools_cache or []):
+                            if isinstance(t, dict) and t.get("name") and t.get("is_enabled", True):
+                                effective_allowed_tools.add(f"mcp__{srv_slug}__{t['name']}")
+                                effective_allowed_tools.add(t["name"])
+        except Exception as mcp_err:
+            logger.debug(f"Could not load user mcp tools for permission check: {mcp_err}")
 
     if enabled_tools is None:
         filtered_enabled_tools = list(effective_allowed_tools)

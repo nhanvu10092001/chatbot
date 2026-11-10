@@ -56,13 +56,46 @@ async def get_capabilities(
     all_db_tools = list_all_tools_sync(include_disabled=False)
     allowed_tools = current_user.get("allowed_tools") or ["*"]
     if role == "admin" or "*" in allowed_tools:
-        filtered_tools = all_db_tools
+        filtered_tools = list(all_db_tools)
     else:
         allowed_tool_set = set(allowed_tools)
         filtered_tools = [
             t for t in all_db_tools
             if t["name"] in allowed_tool_set or t["id"] in allowed_tool_set
         ]
+
+    # 1.1 Append User-Managed MCP Tools from active servers
+    from app.services.mcp_service import (
+        list_user_mcp_servers_db,
+        serialize_mcp_server,
+        slugify_server_name,
+    )
+    from app.database import SessionLocal
+
+    user_mcp_servers = []
+    try:
+        with SessionLocal() as db_session:
+            db_servers = list_user_mcp_servers_db(user_id=uid, db=db_session)
+            user_mcp_servers = [serialize_mcp_server(s) for s in db_servers]
+            for srv in db_servers:
+                if srv.is_active:
+                    srv_slug = slugify_server_name(srv.name)
+                    for t in (srv.tools_cache or []):
+                        if isinstance(t, dict) and t.get("name") and t.get("is_enabled", True):
+                            tool_id = f"mcp__{srv_slug}__{t['name']}"
+                            filtered_tools.append({
+                                "id": tool_id,
+                                "name": tool_id,
+                                "label": f"[{srv.name}] {t['name']}",
+                                "category": f"mcp_{srv.id}",
+                                "category_label": f"MCP: {srv.name}",
+                                "description": t.get("description") or f"MCP tool from {srv.name}",
+                                "is_enabled": True,
+                                "is_custom_mcp": True,
+                                "mcp_server_id": srv.id,
+                            })
+    except Exception as mcp_err:
+        logger.debug(f"Failed to query user MCP tools for capabilities: {mcp_err}")
 
     # 2. Filter skills by user.allowed_skills
     all_skills = list_all_skills_sync(user_id=uid)
@@ -87,6 +120,7 @@ async def get_capabilities(
         "skills": filtered_skills,
         "styles": CLAUDE_RESPONSE_STYLES,
         "projects": list_all_projects_sync(user_id=uid),
+        "mcp_servers": user_mcp_servers,
     }
 
 

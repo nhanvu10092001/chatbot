@@ -227,9 +227,17 @@ export default function App() {
         }
         if (Array.isArray(data.tools)) {
           setToolsCatalog(data.tools);
-          setEnabledTools((prev) =>
-            prev.length > 0 ? prev : data.tools.map((t: ToolCatalogItem) => t.name)
-          );
+          setEnabledTools((prev) => {
+            if (prev.length === 0) {
+              return data.tools.map((t: ToolCatalogItem) => t.name);
+            }
+            const currentNames = new Set(data.tools.map((t: ToolCatalogItem) => t.name));
+            const prevSet = new Set(prev);
+            const newlyAdded = data.tools
+              .filter((t: ToolCatalogItem) => !prevSet.has(t.name) && t.default_enabled !== false)
+              .map((t: ToolCatalogItem) => t.name);
+            return [...prev.filter((name) => currentNames.has(name)), ...newlyAdded];
+          });
         }
         if (Array.isArray(data.skills)) {
           setSkills(data.skills);
@@ -1649,6 +1657,7 @@ export default function App() {
           }
         }}
         onLogoutAll={forceExpireToLogin}
+        onToolsUpdated={fetchCapabilities}
       />
 
       <AdminDashboardModal

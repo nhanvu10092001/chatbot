@@ -188,6 +188,7 @@ async function startServer() {
       "/api/projects",
       "/api/chat",
       "/api/user",
+      "/api/mcp-servers",
     ],
     async (req, res) => {
       try {

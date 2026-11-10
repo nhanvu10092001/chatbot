@@ -41,6 +41,7 @@ import {
   activateUserProvider,
   deleteUserProvider,
 } from '../api/userApi';
+import { MCPServersTab } from './settings/MCPServersTab';
 
 const DEFAULT_PROVIDERS_LIST: SupportedProviderItem[] = [
   { id: 'openai', name: 'OpenAI', default_host: 'https://api.openai.com/v1', requires_api_key: true, key_prefix_hint: 'sk-...', description: 'Các mô hình GPT-4o, GPT-4o-mini, o1, o3-mini từ OpenAI' },
@@ -55,7 +56,7 @@ const DEFAULT_PROVIDERS_LIST: SupportedProviderItem[] = [
   { id: 'custom_openai', name: 'Custom OpenAI-Compatible', default_host: 'http://localhost:8000/v1', requires_api_key: false, key_prefix_hint: 'Tùy chọn', description: 'Tương thích API OpenAI (vLLM, LM Studio, LiteLLM, FastChat, TGI)' },
 ];
 
-export type SettingsTabId = 'provider' | 'preferences' | 'profile' | 'security';
+export type SettingsTabId = 'provider' | 'mcp' | 'preferences' | 'profile' | 'security';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -67,6 +68,7 @@ interface SettingsModalProps {
   models?: UpstreamModelItem[];
   onProfileUpdated?: (updatedSession: AuthSession) => void;
   onLogoutAll?: () => void;
+  onToolsUpdated?: () => void;
   initialTab?: SettingsTabId;
 }
 
@@ -89,6 +91,7 @@ export default function SettingsModal({
   models = [],
   onProfileUpdated,
   onLogoutAll,
+  onToolsUpdated,
   initialTab = 'preferences',
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
@@ -576,6 +579,23 @@ export default function SettingsModal({
           <button
             type="button"
             onClick={() => {
+              setActiveTab('mcp');
+              setStatusMsg(null);
+            }}
+            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
+              activeTab === 'mcp'
+                ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
+                : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
+            }`}
+            id="settings-tab-mcp"
+          >
+            <Server className="size-3.5 text-[#c96442]" />
+            <span className="truncate">Máy chủ MCP</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setActiveTab('preferences');
               setStatusMsg(null);
             }}
@@ -1051,6 +1071,15 @@ export default function SettingsModal({
                 </div>
               </div>
             </form>
+          )}
+
+          {/* TAB MCP: USER MANAGED MCP SERVERS */}
+          {activeTab === 'mcp' && (
+            <MCPServersTab
+              apiBase={apiBase}
+              onToolsUpdated={onToolsUpdated}
+              userRole={authSession?.role || 'user'}
+            />
           )}
 
           {/* TAB 1: PREFERENCES */}

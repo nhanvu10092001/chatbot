@@ -107,6 +107,34 @@ export interface ToolCatalogItem {
   category_label: string;
   description: string;
   default_enabled: boolean;
+  is_custom_mcp?: boolean;
+  mcp_server_id?: string;
+}
+
+export interface MCPToolItem {
+  name: string;
+  description?: string;
+  input_schema?: Record<string, any>;
+  is_enabled: boolean;
+}
+
+export interface UserMCPServerItem {
+  id: string;
+  user_id: string;
+  name: string;
+  description?: string | null;
+  transport_type: 'sse' | 'http' | 'streamable_http' | 'stdio' | string;
+  url?: string | null;
+  command?: string | null;
+  args?: string[];
+  headers?: Record<string, string>;
+  is_active: boolean;
+  status: 'connected' | 'error' | 'disconnected' | string;
+  last_error?: string | null;
+  tools_cache: MCPToolItem[];
+  tools_count: number;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface SkillItem {

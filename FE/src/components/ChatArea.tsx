@@ -332,6 +332,7 @@ export default function ChatArea({
     onSelectStyle,
     activeProject,
     onOpenProjectsModal,
+    onOpenSettings,
     estimatedTokens,
   };
 

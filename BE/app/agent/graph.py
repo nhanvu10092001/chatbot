@@ -139,6 +139,19 @@ def _build_graph(
 
     agent_tools = get_agent_tools(enabled_tool_names=enabled_tools)
 
+    # Load and wrap user-managed dynamic MCP tools
+    user_mcp_tools = []
+    if user_id:
+        try:
+            from app.services.mcp_service import get_user_dynamic_mcp_tools
+            user_mcp_tools = get_user_dynamic_mcp_tools(user_id=user_id, enabled_tool_names=enabled_tools)
+            if user_mcp_tools:
+                logger.info(f"Loaded {len(user_mcp_tools)} dynamic MCP tools for user '{user_id}'")
+        except Exception as mcp_err:
+            logger.warning(f"Failed to load dynamic MCP tools for user '{user_id}': {mcp_err}")
+
+    all_agent_tools = agent_tools + user_mcp_tools
+
     def prune_context_post_hook(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Post-model hook to prune older ToolMessages and prevent context bloat.
 
@@ -208,11 +221,12 @@ def _build_graph(
     builtin_tool_names = ["write_todos", "write_file", "read_file", "ls", "edit_file"]
     logger.info(
         f"Creating LangGraph Daily Agent with LLM model: {model_id or '(user-configured)'} "
-        f"(tools={len(agent_tools)}, builtin_tools={builtin_tool_names}, subagents={len(subagents_list)}, context_optimizer=enabled)"
+        f"(system_tools={len(agent_tools)}, mcp_tools={len(user_mcp_tools)}, total={len(all_agent_tools)}, "
+        f"builtin_tools={builtin_tool_names}, subagents={len(subagents_list)}, context_optimizer=enabled)"
     )
     deep_agent = async_create_deep_agent(
         model=active_llm,
-        tools=agent_tools,
+        tools=all_agent_tools,
         instructions=system_prompt,
         builtin_tools=builtin_tool_names,
         subagents=subagents_list if subagents_list else None,

@@ -46,7 +46,7 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
   onToggleStarSession?: (id: string) => void;
-  onOpenSettings: (tab?: 'preferences' | 'profile' | 'security' | 'provider') => void;
+  onOpenSettings: (tab?: 'preferences' | 'profile' | 'security' | 'provider' | 'mcp') => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
   isCollapsed?: boolean;

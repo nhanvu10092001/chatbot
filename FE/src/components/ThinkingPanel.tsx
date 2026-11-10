@@ -83,7 +83,7 @@ export default function ThinkingPanel({
   return (
     <div className="my-2 font-sans select-text">
       {/* Outer Card Container */}
-      <div className="rounded-xl border border-[var(--border-main)]/70 bg-[var(--bg-card)]/60 dark:bg-[#1a1917]/50 shadow-xs overflow-hidden transition-all duration-200">
+      <div className="rounded-xl border border-zinc-200 dark:border-zinc-300 bg-white dark:bg-white shadow-xs overflow-hidden transition-all duration-200">
         {/* Accordion Header Bar */}
         <div
           role="button"
@@ -96,7 +96,7 @@ export default function ThinkingPanel({
               setIsExpanded((v) => !v);
             }
           }}
-          className="flex items-center justify-between px-3.5 py-2 cursor-pointer hover:bg-[var(--bg-hover)]/60 transition-colors select-none group"
+          className="flex items-center justify-between px-3.5 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-100 transition-colors select-none group"
         >
           {/* Left: Icon + Label + Timer */}
           <div className="flex items-center gap-2 min-w-0">
@@ -104,7 +104,7 @@ export default function ThinkingPanel({
               className={`flex size-5 items-center justify-center rounded-md ${
                 isActivelyThinking
                   ? 'bg-[#c96442]/15 text-[#c96442]'
-                  : 'bg-[var(--bg-primary)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]'
+                  : 'bg-zinc-100 text-zinc-600 group-hover:text-zinc-900'
               } transition-colors shrink-0`}
             >
               {isActivelyThinking ? (
@@ -114,7 +114,7 @@ export default function ThinkingPanel({
               )}
             </div>
 
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors truncate">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-600 group-hover:text-zinc-900 transition-colors truncate">
               {isActivelyThinking ? (
                 <span className="flex items-center gap-1.5 text-[#c96442]">
                   <span className="font-semibold">Đang suy nghĩ...</span>
@@ -138,7 +138,7 @@ export default function ThinkingPanel({
             <button
               type="button"
               onClick={handleCopy}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-primary)] transition-colors cursor-pointer"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
               title="Sao chép chuỗi suy nghĩ"
             >
               {copied ? (
@@ -154,12 +154,12 @@ export default function ThinkingPanel({
               )}
             </button>
 
-            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-zinc-600 group-hover:text-zinc-900 transition-colors">
               <span className="hidden md:inline">{isExpanded ? 'Thu gọn' : 'Xổ xuống'}</span>
               {isExpanded ? (
-                <ChevronDown className="size-3.5 text-[var(--text-secondary)]" />
+                <ChevronDown className="size-3.5 text-zinc-600" />
               ) : (
-                <ChevronRight className="size-3.5 text-[var(--text-secondary)]" />
+                <ChevronRight className="size-3.5 text-zinc-600" />
               )}
             </div>
           </div>
@@ -169,9 +169,9 @@ export default function ThinkingPanel({
         {isExpanded && (
           <div
             ref={scrollContainerRef}
-            className="border-t border-[var(--border-main)]/50 px-4 py-3 max-h-72 overflow-y-auto bg-[var(--bg-primary)]/40 text-[13px] text-[var(--text-secondary)] leading-relaxed font-sans"
+            className="border-t border-zinc-200 dark:border-zinc-300 px-4 py-3 max-h-72 overflow-y-auto bg-zinc-50/70 dark:bg-zinc-50/80 text-[13px] text-zinc-700 leading-relaxed font-sans"
           >
-            <div className="prose prose-sm dark:prose-invert max-w-none text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+            <div className="prose prose-sm max-w-none text-[12.5px] leading-relaxed text-zinc-700">
               <MarkdownRenderer content={thinking} />
             </div>
           </div>

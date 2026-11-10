@@ -26,6 +26,7 @@ import {
   Mic,
   MicOff,
   FolderKanban,
+  Server,
 } from 'lucide-react';
 import {
   StorageFileItem,
@@ -80,6 +81,7 @@ export interface ChatComposerProps {
   onSelectStyle: (styleId: string) => void;
   activeProject?: ProjectItem | null;
   onOpenProjectsModal?: () => void;
+  onOpenSettings?: (initialTab?: any) => void;
   estimatedTokens: number;
 }
 
@@ -118,6 +120,7 @@ export default function ChatComposer({
   onSelectStyle,
   activeProject,
   onOpenProjectsModal,
+  onOpenSettings,
   estimatedTokens,
 }: ChatComposerProps) {
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
@@ -808,6 +811,21 @@ export default function ChatComposer({
                     </div>
                   );
                 })}
+              </div>
+
+              {/* MCP Servers Shortcut Footer */}
+              <div className="p-2 bg-[var(--bg-sidebar)]/80 border-t border-[var(--border-main)] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsToolsDropdownOpen(false);
+                    if (onOpenSettings) onOpenSettings('mcp');
+                  }}
+                  className="w-full py-1.5 px-2.5 rounded-xl text-xs font-medium text-[#c96442] hover:bg-[#c96442]/10 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Server className="size-3.5" />
+                  <span>Quản lý Máy chủ MCP...</span>
+                </button>
               </div>
             </div>
           )}

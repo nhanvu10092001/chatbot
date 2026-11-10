@@ -11,6 +11,7 @@ from app.models.auth import (
 from app.models.memory import DailyTask, UserMemory
 from app.models.storage import Document, SemanticQueryCache, StorageFile
 from app.models.workspace import ChatThread, CustomSkill, ProjectWorkspace
+from app.models.mcp import UserMCPServer
 
 __all__ = [
     "Base",
@@ -27,4 +28,5 @@ __all__ = [
     "ProjectWorkspace",
     "UserMemory",
     "DailyTask",
+    "UserMCPServer",
 ]

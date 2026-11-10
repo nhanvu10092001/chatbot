@@ -254,8 +254,8 @@ export default function ChatMessageItem({
             </div>
           ) : (
             <>
-              {/* User Warm-Sand Bubble (#E5E0D6) */}
-              <div className="max-w-[80%] rounded-2xl bg-[#E5E0D6] dark:bg-zinc-800 px-4 py-2.5 font-sans text-[15px] leading-relaxed wrap-break-word whitespace-pre-wrap text-[var(--text-primary)]">
+              {/* User White Bubble */}
+              <div className="max-w-[80%] rounded-2xl bg-white dark:bg-white text-zinc-900 border border-zinc-200/80 dark:border-zinc-300 shadow-2xs px-4 py-2.5 font-sans text-[15px] leading-relaxed wrap-break-word whitespace-pre-wrap">
                 {message.content}
               </div>
 
