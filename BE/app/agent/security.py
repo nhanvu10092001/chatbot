@@ -37,10 +37,14 @@ class SecurityGuardResult(BaseModel):
         return str(v)
 
 
-async def check_prompt_injection(state: AgentState):
+async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -> dict[str, Any]:
     """Scans the latest user message for potential prompt injection, jailbreaking, or leaks."""
-    services = get_services()
-    llm = services.llm
+    if llm is None:
+        services = get_services()
+        llm = services.llm
+
+    if llm is None:
+        raise RuntimeError("Không tìm thấy mô hình LLM để thực hiện kiểm tra bảo mật (prompt injection guardrail).")
 
     messages = state.get("messages", [])
 

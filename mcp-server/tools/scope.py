@@ -1,7 +1,10 @@
 """Per-turn file scope, user identity, and LLM content extraction helpers for Agent tools."""
 
+import logging
 from typing import List, Optional
 from langchain_core.runnables import RunnableConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_text_from_llm_content(content: object) -> str:
@@ -99,6 +102,63 @@ def _resolve_effective_file_ids(
     if not effective:
         return False, [], unauthorized
     return True, effective, unauthorized
+
+
+def get_llm_from_config(config: Optional[RunnableConfig], *, fallback_to_global: bool = False):
+    """Build and return the user's configured LangChain LLM from per-turn RunnableConfig.
+
+    Reads ``user_id`` from ``config["configurable"]`` and looks up that user's
+    active LLM provider + model in the shared PostgreSQL ``user_llm_providers``
+    table (same DB used by the FastAPI BE).
+
+    Args:
+        config: The ``RunnableConfig`` forwarded from the MCP ``tools/call``
+            request (populated by ``BE/app/agent/tools/mcp_client.py``).
+        fallback_to_global: When ``True`` and the per-user LLM cannot be
+            resolved, fall back to the global ``services.llm`` singleton
+            (usually ``None`` in the MCP server container – treat as a
+            last-resort option only).
+
+    Returns:
+        A LangChain ``BaseChatModel`` instance, or ``None`` if the user has
+        not configured an LLM yet.
+
+    Raises:
+        RuntimeError: If ``user_id`` is missing from ``config`` (strict mode).
+    """
+    user_id = _get_turn_user_id(config)
+    if not user_id:
+        logger.warning("get_llm_from_config: no user_id in configurable – cannot build per-user LLM")
+        if fallback_to_global:
+            from app.services.registry import get_services
+            return get_services().llm
+        return None
+
+    try:
+        from app.services.llm_provider_service import get_user_llm_config, build_user_langchain_model
+
+        llm_cfg = get_user_llm_config(user_id)
+        if not llm_cfg:
+            logger.warning(f"get_llm_from_config: user '{user_id}' has no LLM configured")
+            return None
+
+        llm = build_user_langchain_model(
+            provider=llm_cfg["provider"],
+            model=llm_cfg["model"],
+            api_key=llm_cfg.get("api_key") or None,
+            host=llm_cfg.get("host") or None,
+        )
+        logger.debug(
+            f"get_llm_from_config: built LLM provider='{llm_cfg['provider']}' "
+            f"model='{llm_cfg['model']}' for user '{user_id}'"
+        )
+        return llm
+    except Exception as exc:
+        logger.error(f"get_llm_from_config: failed to build LLM for user '{user_id}': {exc}", exc_info=True)
+        if fallback_to_global:
+            from app.services.registry import get_services
+            return get_services().llm
+        return None
 
 
 def _is_storage_ref_allowed(

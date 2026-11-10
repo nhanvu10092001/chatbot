@@ -14,8 +14,8 @@ from tools.scope import (
     _extract_text_from_llm_content,
     _is_storage_ref_allowed,
     _resolve_effective_file_ids,
+    get_llm_from_config,
 )
-from app.services.registry import get_services
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +369,13 @@ def inspect_image(
         img_bytes, rec, mime_type = _load_image_bytes_and_record(image_id_or_key)
         b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
-        services = get_services()
+        llm = get_llm_from_config(config)
+        if llm is None:
+            return (
+                f"[Vision Inspection Skipped for '{image_id_or_key}']\n"
+                "No LLM configured for this user. Please configure an LLM provider in Settings."
+            )
+
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},
@@ -379,7 +385,7 @@ def inspect_image(
                 },
             ]
         )
-        resp = services.llm.invoke([msg])
+        resp = llm.invoke([msg])
         vision_answer = _extract_text_from_llm_content(resp.content)
 
         header = f"[Vision Analysis for '{image_id_or_key}']"
@@ -426,7 +432,13 @@ async def inspect_image_async(
         )
         b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
-        services = get_services()
+        llm = get_llm_from_config(config)
+        if llm is None:
+            return (
+                f"[Vision Inspection Skipped for '{image_id_or_key}']\n"
+                "No LLM configured for this user. Please configure an LLM provider in Settings."
+            )
+
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},
@@ -436,7 +448,7 @@ async def inspect_image_async(
                 },
             ]
         )
-        resp = await services.llm.ainvoke([msg], config=config)
+        resp = await llm.ainvoke([msg], config=config)
         vision_answer = _extract_text_from_llm_content(resp.content)
 
         header = f"[Vision Analysis for '{image_id_or_key}']"
