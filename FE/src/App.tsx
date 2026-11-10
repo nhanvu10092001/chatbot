@@ -146,6 +146,18 @@ export default function App() {
   const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
   const [inspectFileId, setInspectFileId] = useState<string | null>(null);
 
+  // Floating Toast Notifications (BUG-008)
+  const [toast, setToast] = useState<{ id: string; message: string; type: 'error' | 'success' | 'info' } | null>(null);
+  const showToast = useCallback((message: string, type: 'error' | 'success' | 'info' = 'error') => {
+    setToast({ id: crypto.randomUUID(), message, type });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const userSessionsStorageKey = useMemo(
     () => (authSession?.id ? `claude_chat_sessions_${authSession.id}` : 'claude_chat_sessions_guest'),
     [authSession?.id]
@@ -508,7 +520,11 @@ export default function App() {
   useEffect(() => {
     if (!authSession) return;
     fetchDocuments();
-    const interval = setInterval(fetchDocuments, 5000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchDocuments();
+      }
+    }, 15000);
     return () => clearInterval(interval);
   }, [authSession, fetchDocuments]);
 
@@ -539,7 +555,7 @@ export default function App() {
         const res = await uploadStorageFile(API_BASE, file);
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          alert(`Upload failed for "${file.name}": ${err.detail || 'Unknown error'}`);
+          showToast(`Upload failed for "${file.name}": ${err.detail || 'Unknown error'}`, 'error');
         } else {
           const data = await res.json().catch(() => ({}));
           const uploadedId = data?.document?.id;
@@ -562,7 +578,7 @@ export default function App() {
       }
     } catch (e) {
       console.error('Error uploading file:', e);
-      alert('Connection error when uploading file!');
+      showToast('Connection error when uploading file!', 'error');
     } finally {
       setIsUploading(false);
     }
@@ -586,7 +602,7 @@ export default function App() {
       return attachment;
     } catch (e) {
       console.error('Error uploading chat attachment:', e);
-      alert('Connection error when uploading file!');
+      showToast('Connection error when uploading file!', 'error');
       return null;
     }
   };
@@ -833,7 +849,7 @@ export default function App() {
     if (!authSession?.has_llm_configured) {
       setSettingsTab('provider');
       setIsSettingsOpen(true);
-      alert('Bạn chưa cấu hình Nhà cung cấp AI (LLM Provider). Vui lòng chọn Provider, nhập API Key và chọn Model trước khi bắt đầu trò chuyện.');
+      showToast('Bạn chưa cấu hình Nhà cung cấp AI (LLM Provider). Vui lòng chọn Provider, nhập API Key và chọn Model trước khi bắt đầu trò chuyện.', 'error');
       return;
     }
 
@@ -890,9 +906,9 @@ export default function App() {
     const isFirstMessage = sessionToUse.messages.length === 0;
     const originalTitle = sessionToUse.title;
     const newTitle = isFirstMessage
-      ? text.length > 36
-        ? text.substring(0, 36) + '...'
-        : text
+      ? text.length > 50
+        ? text.substring(0, 50).trim()
+        : text.trim()
       : originalTitle;
 
     const updatedMessages = [...sessionToUse.messages, userMessage];
@@ -1379,11 +1395,11 @@ export default function App() {
         await fetchDocuments();
       } else {
         const err = await res.json().catch(() => ({}));
-        alert(`File deletion failed: ${err.detail || 'Unknown error'}`);
+        showToast(`File deletion failed: ${err.detail || 'Unknown error'}`, 'error');
       }
     } catch (e) {
       console.error('Error deleting file:', e);
-      alert('Connection error when deleting file!');
+      showToast('Connection error when deleting file!', 'error');
     }
   };
 
@@ -1401,7 +1417,7 @@ export default function App() {
       }
     });
     return list;
-  }, [activeSession]);
+  }, [activeSession?.id, activeSession?.messages?.length, activeSession?.messages?.map(m => `${m.id}-${m.content?.length || 0}`).join(',')]);
 
   // Show loading state while verifying HttpOnly refresh cookie session
   if (isAuthChecking) {
@@ -1451,7 +1467,6 @@ export default function App() {
         documents={documents}
         isUploading={isUploading}
         onUploadFile={handleUploadFile}
-        onDeleteDocument={handleDeleteDocument}
         onRefreshDocuments={fetchDocuments}
         onOpenStorageModal={handleOpenStorageModal}
         selectedFileIds={selectedFileIds}
@@ -1650,6 +1665,15 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         theme={theme}
       />
+
+      {toast && (
+        <div className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl shadow-xl text-xs font-medium text-white transition-all ${
+          toast.type === 'error' ? 'bg-[#b53333]' : toast.type === 'success' ? 'bg-[#2c6e49]' : 'bg-[#141413]'
+        }`}>
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} className="ml-2 hover:opacity-80 cursor-pointer">✕</button>
+        </div>
+      )}
     </main>
   );
 }

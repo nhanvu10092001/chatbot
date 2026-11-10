@@ -55,7 +55,6 @@ interface SidebarProps {
   documents: StorageFileItem[];
   isUploading: boolean;
   onUploadFile: (files: FileList | File[]) => void;
-  onDeleteDocument: (id: string) => void;
   onRefreshDocuments: () => void;
   onOpenStorageModal: (inspectFileId?: string) => void;
   selectedFileIds: string[];
@@ -144,7 +143,7 @@ export default function Sidebar({
   };
 
   const filteredSessions = sessions.filter((s) => {
-    if (activeProjectId && s.projectId && s.projectId !== activeProjectId) {
+    if (activeProjectId && s.projectId !== activeProjectId) {
       return false;
     }
     if (!searchQuery.trim()) return true;

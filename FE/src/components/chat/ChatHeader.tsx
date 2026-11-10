@@ -15,6 +15,8 @@ import {
   Trash2,
   Layers,
   FolderOpen,
+  Check,
+  X,
 } from 'lucide-react';
 import { ChatSession } from '../../types';
 
@@ -48,7 +50,13 @@ export default function ChatHeader({
   onOpenStorageModal,
 }: ChatHeaderProps) {
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameTitle, setRenameTitle] = useState('');
   const headerMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsRenaming(false);
+  }, [session?.id]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -73,7 +81,7 @@ export default function ChatHeader({
     a.href = url;
     a.download = `${session.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -89,114 +97,155 @@ export default function ChatHeader({
         </button>
 
         {!isEmptyThread && session && (
-          <div className="relative" ref={headerMenuRef}>
-            <button
-              type="button"
-              onClick={() => setIsHeaderMenuOpen((v) => !v)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-[var(--bg-hover)]/60 transition-colors cursor-pointer min-w-0"
+          isRenaming ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = renameTitle.trim();
+                if (trimmed && onRenameSession) {
+                  onRenameSession(session.id, trimmed);
+                }
+                setIsRenaming(false);
+              }}
+              className="flex items-center gap-1.5 min-w-0"
             >
-              {session.starred && (
-                <Star className="w-3.5 h-3.5 fill-[#c96442] text-[#c96442] shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={renameTitle}
+                onChange={(e) => setRenameTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setIsRenaming(false);
+                  }
+                }}
+                className="px-2.5 py-1 text-[13.5px] font-medium bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-main)] rounded-lg outline-none focus:border-[#c96442] w-48 sm:w-64"
+                placeholder="Conversation title..."
+              />
+              <button
+                type="submit"
+                className="p-1 text-[#2c6e49] hover:bg-[var(--bg-hover)] rounded-md transition cursor-pointer"
+                title="Save title"
+              >
+                <Check className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsRenaming(false)}
+                className="p-1 text-[var(--text-secondary)] hover:text-red-500 hover:bg-[var(--bg-hover)] rounded-md transition cursor-pointer"
+                title="Cancel"
+              >
+                <X className="size-4" />
+              </button>
+            </form>
+          ) : (
+            <div className="relative" ref={headerMenuRef}>
+              <button
+                type="button"
+                onClick={() => setIsHeaderMenuOpen((v) => !v)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg hover:bg-[var(--bg-hover)]/60 transition-colors cursor-pointer min-w-0"
+              >
+                {session.starred && (
+                  <Star className="w-3.5 h-3.5 fill-[#c96442] text-[#c96442] shrink-0" />
+                )}
+                <h2 className="text-[13.5px] font-medium text-[var(--text-primary)] truncate max-w-[200px] sm:max-w-md">
+                  {session.title}
+                </h2>
+                <ChevronDown className="size-3.5 text-[#8a8780] shrink-0" />
+              </button>
+
+              {isHeaderMenuOpen && (
+                <div className="absolute top-full left-0 mt-1.5 w-56 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-xl p-1.5 z-40 text-xs">
+                  {onToggleStarSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleStarSession(session.id);
+                        setIsHeaderMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          session.starred ? 'fill-[#c96442] text-[#c96442]' : ''
+                        }`}
+                      />
+                      <span>{session.starred ? 'Unstar conversation' : 'Star conversation'}</span>
+                    </button>
+                  )}
+
+                  {onRegenerateTitle && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRegenerateTitle();
+                        setIsHeaderMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#c96442]" />
+                      <span>Regenerate AI Title</span>
+                    </button>
+                  )}
+
+                  {onRenameSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        setRenameTitle(session.title);
+                        setIsRenaming(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Rename</span>
+                    </button>
+                  )}
+
+                  {onForkSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onForkSession();
+                        setIsHeaderMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
+                    >
+                      <GitFork className="w-3.5 h-3.5" />
+                      <span>Fork conversation</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExportMarkdown();
+                      setIsHeaderMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Markdown (.md)</span>
+                  </button>
+
+                  {onDeleteSession && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsHeaderMenuOpen(false);
+                        onDeleteSession(session.id);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-red-500 hover:bg-red-500/10 text-left"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete conversation</span>
+                    </button>
+                  )}
+                </div>
               )}
-              <h2 className="text-[13.5px] font-medium text-[var(--text-primary)] truncate max-w-[200px] sm:max-w-md">
-                {session.title}
-              </h2>
-              <ChevronDown className="size-3.5 text-[#8a8780] shrink-0" />
-            </button>
-
-            {isHeaderMenuOpen && (
-              <div className="absolute top-full left-0 mt-1.5 w-56 rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-xl p-1.5 z-40 text-xs">
-                {onToggleStarSession && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleStarSession(session.id);
-                      setIsHeaderMenuOpen(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
-                  >
-                    <Star
-                      className={`w-3.5 h-3.5 ${
-                        session.starred ? 'fill-[#c96442] text-[#c96442]' : ''
-                      }`}
-                    />
-                    <span>{session.starred ? 'Unstar conversation' : 'Star conversation'}</span>
-                  </button>
-                )}
-
-                {onRegenerateTitle && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onRegenerateTitle();
-                      setIsHeaderMenuOpen(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#c96442]" />
-                    <span>Regenerate AI Title</span>
-                  </button>
-                )}
-
-                {onRenameSession && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsHeaderMenuOpen(false);
-                      const nextTitle = window.prompt('Rename conversation:', session.title);
-                      if (nextTitle && nextTitle.trim()) {
-                        onRenameSession(session.id, nextTitle.trim());
-                      }
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Rename</span>
-                  </button>
-                )}
-
-                {onForkSession && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onForkSession();
-                      setIsHeaderMenuOpen(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
-                  >
-                    <GitFork className="w-3.5 h-3.5" />
-                    <span>Fork conversation</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleExportMarkdown();
-                    setIsHeaderMenuOpen(false);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60 text-left"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export Markdown (.md)</span>
-                </button>
-
-                {onDeleteSession && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsHeaderMenuOpen(false);
-                      onDeleteSession(session.id);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-red-500 hover:bg-red-500/10 text-left"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete conversation</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+            </div>
+          )
         )}
       </div>
 

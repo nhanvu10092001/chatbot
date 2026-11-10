@@ -268,7 +268,7 @@ export default function ChatComposer({
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = 'vi-VN';
+    recognition.lang = typeof navigator !== 'undefined' ? (navigator.language || 'vi-VN') : 'vi-VN';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
 
@@ -617,7 +617,7 @@ export default function ChatComposer({
       )}
 
       {/* Composer Bottom Toolbar */}
-      <div className="flex flex-wrap w-full items-center gap-1 pt-0.5">
+      <div className="flex w-full items-center gap-1 pt-0.5 overflow-x-auto no-scrollbar sm:overflow-visible">
         <input
           ref={chatImageInputRef}
           type="file"
@@ -685,7 +685,7 @@ export default function ChatComposer({
             <div
               className={`absolute ${
                 isEmptyStateView ? 'top-full mt-2' : 'bottom-full mb-2'
-              } left-0 w-80 sm:w-96 bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-2xl z-40 overflow-hidden flex flex-col`}
+              } left-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-2xl z-40 overflow-hidden flex flex-col`}
             >
               <div className="px-3.5 py-2.5 bg-[var(--bg-sidebar)]/60 border-b border-[var(--border-main)] flex items-center justify-between">
                 <span className="text-xs font-medium text-[var(--text-primary)]">
@@ -798,7 +798,7 @@ export default function ChatComposer({
             <div
               className={`absolute ${
                 isEmptyStateView ? 'top-full mt-2' : 'bottom-full mb-2'
-              } left-0 w-64 bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-xl z-40 p-1.5`}
+              } left-0 w-64 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-xl z-40 p-1.5`}
             >
               <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Writing Style
@@ -872,7 +872,7 @@ export default function ChatComposer({
             <div
               className={`absolute ${
                 isEmptyStateView ? 'top-full mt-2' : 'bottom-full mb-2'
-              } left-0 w-80 sm:w-96 bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-2xl z-40 overflow-hidden flex flex-col`}
+              } left-0 w-80 sm:w-96 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-2xl z-40 overflow-hidden flex flex-col`}
             >
               <div className="px-3.5 py-2.5 bg-[var(--bg-sidebar)]/60 border-b border-[var(--border-main)] flex items-center justify-between">
                 <span className="text-xs font-medium text-[var(--text-primary)]">
@@ -1055,7 +1055,7 @@ export default function ChatComposer({
         </button>
 
         {/* Right Side: Context Meter + Dynamic Model Picker + Terracotta Send/Stop Button */}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1.5 shrink-0">
           {/* Context Token Meter */}
           <span
             className="hidden xl:inline-block text-[10px] font-mono text-[var(--text-secondary)] px-1.5 py-0.5 rounded bg-[var(--bg-primary)]"
@@ -1082,7 +1082,7 @@ export default function ChatComposer({
               <div
                 className={`absolute ${
                   isEmptyStateView ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
-                } right-0 w-72 sm:w-80 max-h-80 overflow-y-auto rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-1.5 shadow-2xl z-40`}
+                } right-0 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-80 overflow-y-auto rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-1.5 shadow-2xl z-40`}
               >
                 <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center justify-between">
                   <span>Authorized Models (`:8080`)</span>
