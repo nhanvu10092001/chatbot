@@ -15,7 +15,6 @@ from app.agent.tools.scope import (
     _is_storage_ref_allowed,
     _resolve_effective_file_ids,
 )
-from app.services.registry import get_services
 
 logger = logging.getLogger(__name__)
 
@@ -355,7 +354,7 @@ async def search_images_by_text_async(
 def inspect_image(
     image_id_or_key: str,
     question: str = "Describe everything visible in this image in detail.",
-    config: RunnableConfig = None,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
     """Directly read and analyze an image (from storage UUIDv7 file_id or chat attachment key) using the Vision LLM."""
     if not _is_storage_ref_allowed(image_id_or_key, config):
@@ -369,7 +368,11 @@ def inspect_image(
         img_bytes, rec, mime_type = _load_image_bytes_and_record(image_id_or_key)
         b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
-        services = get_services()
+        from app.agent.llm import get_llm_for_model
+        from app.agent.tools.scope import get_turn_user_id
+
+        uid = get_turn_user_id(config)
+        llm = get_llm_for_model(user_id=uid)
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},
@@ -379,7 +382,7 @@ def inspect_image(
                 },
             ]
         )
-        resp = services.llm.invoke([msg])
+        resp = llm.invoke([msg])
         vision_answer = _extract_text_from_llm_content(resp.content)
 
         header = f"[Vision Analysis for '{image_id_or_key}']"
@@ -410,7 +413,7 @@ def inspect_image(
 async def inspect_image_async(
     image_id_or_key: str,
     question: str = "Describe everything visible in this image in detail.",
-    config: RunnableConfig = None,
+    config: Optional[RunnableConfig] = None,
 ) -> str:
     """Asynchronously read and analyze an image using the Vision LLM on the active event loop."""
     if not _is_storage_ref_allowed(image_id_or_key, config):
@@ -426,7 +429,11 @@ async def inspect_image_async(
         )
         b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
-        services = get_services()
+        from app.agent.llm import get_llm_for_model
+        from app.agent.tools.scope import get_turn_user_id
+
+        uid = get_turn_user_id(config)
+        llm = get_llm_for_model(user_id=uid)
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},
@@ -436,7 +443,7 @@ async def inspect_image_async(
                 },
             ]
         )
-        resp = await services.llm.ainvoke([msg], config=config)
+        resp = await llm.ainvoke([msg], config=config)
         vision_answer = _extract_text_from_llm_content(resp.content)
 
         header = f"[Vision Analysis for '{image_id_or_key}']"

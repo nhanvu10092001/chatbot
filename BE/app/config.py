@@ -45,15 +45,13 @@ class Settings:
     def __init__(self, config_dict: Dict[str, Any]):
         self.raw = config_dict
 
-        # LLM Config: Global default LLM removed. All models are dynamically resolved per-user.
-        self.llm_provider = ""
-        self.llm_model = ""
-        self.llm_temperature = 0.7
-        self.llm_max_tokens = 4096
-        self.anthropic_api_key = ""
-        self.anthropic_api_url = ""
-        self.openai_api_key = ""
-        self.openai_api_base = ""
+        # Upstream Proxy Config — used ONLY for model catalog discovery (admin model sync).
+        # NOT the per-user chat LLM. All chat LLMs are configured per-user via llm_provider_service.
+        self.upstream_provider = ""         # proxy type hint: "claude" | "openai"
+        self.upstream_default_model = ""    # reference model for admin display only
+        self.upstream_temperature = 0.7     # admin-managed default temperature
+        self.upstream_api_key = ""          # API key for upstream proxy
+        self.upstream_url = ""              # e.g. http://host.docker.internal:8080
 
         # Embeddings Config
         emb_dict = config_dict.get("embeddings", {})
@@ -68,7 +66,7 @@ class Settings:
             or os.getenv("OPENAI_API_BASE")
             or os.getenv("OPENAI_BASE_URL")
             or emb_dict.get("openai", {}).get("base_url")
-            or self.openai_api_base
+            or self.upstream_url
             or "http://host.docker.internal:8082/v1"
         )
 
@@ -243,27 +241,6 @@ class Settings:
 
     def get_rag_config(self) -> Dict[str, Any]:
         """Build the config dict consumed by RAG services (llm-utils-rag)."""
-        openai_key = os.getenv("OPENAI_API_KEY") or self.openai_api_key
-
-        llm_config: Dict[str, Any] = {
-            "provider": self.llm_provider,
-            "model": self.llm_model,
-            "temperature": self.llm_temperature,
-        }
-        if self.llm_provider == "claude":
-            llm_config["anthropic_api_key"] = self.anthropic_api_key or None
-            llm_config["anthropic_api_url"] = self.anthropic_api_url or None
-            llm_config["max_tokens"] = self.llm_max_tokens
-        else:
-            llm_config["openai_api_key"] = self.openai_api_key or None
-            llm_config["openai_api_base"] = self.openai_api_base or None
-            llm_config["openai"] = {
-                "model": self.llm_model,
-                "temperature": self.llm_temperature,
-                "openai_api_key": self.openai_api_key or None,
-                "openai_api_base": self.openai_api_base or None,
-            }
-
         # Extraction / OCR config overrides
         extraction_cfg = copy.deepcopy(self.raw.get("extraction", {}))
         paddle_url = normalize_host_url(
@@ -293,12 +270,11 @@ class Settings:
                     "database": self.pg_database,
                 },
             },
-            "llm": llm_config,
             "embeddings": {
                 "provider": "openai",
                 "openai": {
                     "model": self.embeddings_model,
-                    "openai_api_key": openai_key or "test",
+                    "openai_api_key": os.getenv("OPENAI_API_KEY") or "test",
                     "openai_api_base": self._emb_openai_base or None,
                     "check_embedding_ctx_length": False,
                     "tiktoken_enabled": False,

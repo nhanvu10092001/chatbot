@@ -15,12 +15,6 @@ from app.schemas.auth import (
     RegisterRequest,
 )
 from app.schemas.chat import ChatStreamRequest, Message
-from app.schemas.config import (
-    ConfigStatusResponse,
-    ModelInfo,
-    ModelListResponse,
-    VerifyKeyRequest,
-)
 from app.schemas.document import (
     DocumentDeleteResponse,
     DocumentResponse,
@@ -58,8 +52,4 @@ __all__ = [
     "DocumentDeleteResponse",
     "Message",
     "ChatStreamRequest",
-    "ConfigStatusResponse",
-    "VerifyKeyRequest",
-    "ModelInfo",
-    "ModelListResponse",
 ]

@@ -30,6 +30,10 @@ def _get_turn_user_id(config: Optional[RunnableConfig]) -> Optional[str]:
     return str(uid).strip() if uid else None
 
 
+# Public alias for tool implementations
+get_turn_user_id = _get_turn_user_id
+
+
 def _get_turn_scope(config: Optional[RunnableConfig]) -> tuple[bool, List[str]]:
     """Extract the active per-turn file scope from RunnableConfig.
 

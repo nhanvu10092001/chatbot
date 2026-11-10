@@ -51,5 +51,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.get("/health", tags=["health"])
+async def health_check():
+    """Simple liveness probe — returns 200 when the server is running."""
+    return {"status": "ok"}
+
+
 # Register endpoints from routers
 app.include_router(router)

@@ -22,15 +22,13 @@ async def test_inspect_image_async_uses_ainvoke():
     mock_resp.content = "Detailed async vision description"
     mock_llm.ainvoke = AsyncMock(return_value=mock_resp)
 
-    mock_services = MagicMock()
-    mock_services.llm = mock_llm
-
     with (
         patch(
             "app.agent.tools.image_tools._load_image_bytes_and_record",
             return_value=(b"fake-image-bytes", {"id": "019a5000-1111", "filename": "chart.png", "width": 800, "height": 600}, "image/png"),
         ),
-        patch("app.agent.tools.image_tools.get_services", return_value=mock_services),
+        patch("app.agent.llm.get_llm_for_model", return_value=mock_llm),
+        patch("app.agent.tools.scope.get_turn_user_id", return_value=None),
     ):
         # 1. Without selected_file_ids in strict mode, storage UUID must be blocked
         denied = await inspect_image_async("019a5000-1111", question="What is on the chart?")

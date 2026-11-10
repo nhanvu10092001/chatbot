@@ -57,8 +57,6 @@ const DEFAULT_SYSTEM_INSTRUCTION =
 const DEFAULT_CONFIG: ModelConfig = {
   systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
   temperature: 0.7,
-  topP: 0.95,
-  topK: 40,
 };
 
 const API_BASE = '';
@@ -588,7 +586,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    const savedConfig = localStorage.getItem('openai_chat_config');
+    const savedConfig = localStorage.getItem('chat_config') || localStorage.getItem('openai_chat_config');
     if (savedConfig) {
       try {
         setConfig(JSON.parse(savedConfig));
@@ -666,7 +664,7 @@ export default function App() {
 
   const handleSaveConfig = (newConfig: ModelConfig) => {
     setConfig(newConfig);
-    localStorage.setItem('openai_chat_config', JSON.stringify(newConfig));
+    localStorage.setItem('chat_config', JSON.stringify(newConfig));
   };
 
   const handleSelectSession = (id: string) => {
@@ -1270,8 +1268,6 @@ export default function App() {
         config: {
           systemInstruction: config.systemInstruction,
           temperature: config.temperature,
-          topP: config.topP,
-          topK: config.topK,
         },
       })
     );

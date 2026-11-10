@@ -1,7 +1,6 @@
 """Router package aggregator grouping sub-routers."""
 
 from fastapi import APIRouter
-from app.routers.config_router import router as config_router
 from app.routers.auth_router import router as auth_router
 from app.routers.admin_router import router as admin_router
 from app.routers.workspace_router import router as workspace_router
@@ -14,7 +13,6 @@ from app.routers.user_router import router as user_router
 router = APIRouter()
 
 # Include sub-routers
-router.include_router(config_router)
 router.include_router(auth_router)
 router.include_router(admin_router)
 router.include_router(workspace_router)

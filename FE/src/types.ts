@@ -285,6 +285,4 @@ export interface ChatSession {
 export interface ModelConfig {
   systemInstruction: string;
   temperature: number;
-  topP?: number;
-  topK?: number;
 }

@@ -193,7 +193,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`).
     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
-    - `config_router.py` & `webhook_router.py`.
+    - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
+    - Liveness probe endpoint directly registered on FastAPI application: `GET /health` (no-auth healthcheck).
 
 ### Frontend Architecture (`FE/`)
 - **Stack**: React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, Express 4 server (`server.ts` proxying `/api/auth/*`, `/api/user/*`, `/api/admin/*`, `/api/capabilities`, `/api/skills/*`, `/api/projects/*`, `/api/chat/*`, `/api/files/*`, `/api/documents/*`, `/api/memories/*`, `/api/tasks/*`, and WebSocket `/ws` traffic to FastAPI).
@@ -246,8 +247,8 @@ chatbot/
 │   │   │   ├── document_service.py# Unified StorageFile metadata (UUIDv7 CRUD)
 │   │   │   ├── mq_producer_service.py # Singleton Kafka message producer
 │   │   │   └── file_storage.py    # MinIO S3 object storage service (type-prefixed keys)
-│   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, config, webhook)
-│   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, config, task_messages)
+│   │   ├── routers/               # Domain FastAPI Routers (auth, admin, workspace, chat, document, memory, webhook)
+│   │   ├── schemas/               # Domain Pydantic Schemas (auth, admin, workspace, memory, document, chat, task_messages)
 │   │   ├── utils/                 # Utility modules (uuid7.py, hmac_signing.py)
 │   │   ├── const.py               # Centralized global constants (auth, seed accounts/keys, models, limits, styles)
 │   │   ├── config.py              # Configuration manager & YAML parser

@@ -14,5 +14,5 @@ def __getattr__(name):
     if name == "deletion_service":
         return get_services().deletion_service
     if name == "llm":
-        return get_services().llm
+        return getattr(get_services(), "llm", None)
     raise AttributeError(f"module 'app.agent' has no attribute '{name}'")
