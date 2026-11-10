@@ -209,11 +209,10 @@ export default function App() {
     });
   };
 
-  // Fetch capabilities authorized for the current API key
-  const fetchCapabilities = useCallback(async (currentApiKey?: string) => {
-    const keyToUse = currentApiKey || authSession?.api_key || '';
+  // Fetch capabilities authorized for the workspace
+  const fetchCapabilities = useCallback(async () => {
     try {
-      const data = await fetchWorkspaceCapabilities(API_BASE, keyToUse);
+      const data = await fetchWorkspaceCapabilities(API_BASE);
       if (data) {
         if (Array.isArray(data.models) && data.models.length > 0) {
           setModels(data.models);
@@ -245,11 +244,11 @@ export default function App() {
     } catch (e) {
       console.error('Error fetching capabilities:', e);
     }
-  }, [authSession?.api_key]);
+  }, []);
 
   useEffect(() => {
     if (authSession) {
-      fetchCapabilities(authSession.api_key);
+      fetchCapabilities();
     }
   }, [authSession, fetchCapabilities]);
 
@@ -266,7 +265,7 @@ export default function App() {
         setModels([]);
         setSelectedModelId('');
       }
-      fetchCapabilities(sessionData.api_key);
+      fetchCapabilities();
       if (openAdmin && sessionData.role === 'admin') {
         setIsAdminModalOpen(true);
       }
@@ -845,8 +844,7 @@ export default function App() {
           role: m.role,
           content: m.content,
         })),
-        selectedModelId,
-        authSession?.api_key
+        selectedModelId
       );
       if (title) {
         handleRenameSession(currentSession.id, title);
@@ -1344,7 +1342,6 @@ export default function App() {
         user_id: authSession?.id || authSession?.user_id || '',
         access_token: getAccessToken() || '',
         token: getAccessToken() || '',
-        api_key: authSession?.api_key || '',
         model_id: selectedModelId,
         thinking_mode: thinkingMode,
         enabled_tools:
@@ -1573,7 +1570,6 @@ export default function App() {
           onUploadChatImage={handleUploadChatImage}
           onOpenStorageModal={handleOpenStorageModal}
           apiBase={API_BASE}
-          apiKey={authSession.api_key}
           models={models}
           selectedModelId={selectedModelId}
           onSelectModel={setSelectedModelId}
@@ -1659,42 +1655,25 @@ export default function App() {
         isOpen={isAdminModalOpen}
         onClose={() => setIsAdminModalOpen(false)}
         apiBase={API_BASE}
-        onModelsOrKeysUpdated={() => fetchCapabilities(authSession.api_key)}
-        onSwitchActiveApiKey={async (newKey) => {
-          try {
-            const res = await fetch(`${API_BASE}/api/auth/login`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ api_key: newKey }),
-            });
-            if (res.ok) {
-              const data = await res.json();
-              handleLoginSuccess(data, false);
-            }
-          } catch {
-            // ignore
-          }
-        }}
+        onModelsOrKeysUpdated={() => fetchCapabilities()}
       />
 
       <SkillsModal
         isOpen={isSkillsModalOpen}
         onClose={() => setIsSkillsModalOpen(false)}
-        apiKey={authSession.api_key}
         skills={skills}
         activeSkillIds={activeSkillIds}
         onToggleSkill={handleToggleSkill}
-        onSkillsUpdated={() => fetchCapabilities(authSession.api_key)}
+        onSkillsUpdated={() => fetchCapabilities()}
       />
 
       <ProjectsModal
         isOpen={isProjectsModalOpen}
         onClose={() => setIsProjectsModalOpen(false)}
-        apiKey={authSession.api_key}
         projects={projects}
         activeProjectId={activeProjectId}
         onSelectProject={handleSelectProject}
-        onProjectsUpdated={() => fetchCapabilities(authSession.api_key)}
+        onProjectsUpdated={() => fetchCapabilities()}
       />
 
       <MemoryTasksModal

@@ -14,7 +14,7 @@ import { ProjectItem, StorageFileItem } from '../types';
 interface ProjectsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string;
+  apiKey?: string;
   projects: ProjectItem[];
   activeProjectId: string | null;
   onSelectProject: (projectId: string | null) => void;
@@ -33,7 +33,7 @@ const PROJECT_COLORS = [
 export const ProjectsModal: React.FC<ProjectsModalProps> = ({
   isOpen,
   onClose,
-  apiKey,
+  apiKey = '',
   projects,
   activeProjectId,
   onSelectProject,
@@ -49,9 +49,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
   const [storageFiles, setStorageFiles] = useState<StorageFileItem[]>([]);
   const [saving, setSaving] = useState(false);
 
-  const headers = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-API-Key': apiKey,
+    ...(apiKey ? { 'X-API-Key': apiKey } : {}),
   };
 
   useEffect(() => {

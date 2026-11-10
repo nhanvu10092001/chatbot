@@ -4,52 +4,56 @@
  */
 
 import React from 'react';
-import { ApiKeyAdminItem, UpstreamModelItem } from '../../types';
-import { AdminOverviewStats } from '../../api';
+import { AdminOverviewStats } from '../../types';
 
 interface AdminOverviewTabProps {
   overview: AdminOverviewStats | null;
-  apiKeys: ApiKeyAdminItem[];
-  models: UpstreamModelItem[];
+  tools?: any[];
+  skills?: any[];
+}
+
+function formatBytes(bytes: number = 0): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 }
 
 export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
   overview,
-  apiKeys,
-  models,
+  tools,
+  skills,
 }) => {
   const stats = [
     {
-      label: 'Active API Keys',
-      value: `${overview?.active_keys ?? apiKeys.length} / ${overview?.total_keys ?? apiKeys.length}`,
+      label: 'Total Users',
+      value: overview?.total_users ?? 0,
+      description: `${overview?.active_users ?? 0} active, ${overview?.locked_users ?? 0} locked`,
     },
     {
-      label: 'Upstream Models',
-      value: `${overview?.enabled_models ?? models.length} / ${overview?.total_models ?? models.length}`,
+      label: 'Active Users',
+      value: overview?.active_users ?? 0,
     },
     {
-      label: 'Total Chat Requests',
-      value: overview?.total_requests ?? 0,
+      label: 'Locked Users',
+      value: overview?.locked_users ?? 0,
     },
     {
-      label: 'Indexed UUIDv7 Files',
-      value: overview?.indexed_files ?? 0,
+      label: 'Storage Files',
+      value: overview?.total_files ?? 0,
     },
     {
-      label: 'Saved User Memories',
-      value: overview?.memories_count ?? 0,
+      label: 'Storage Size',
+      value: formatBytes(overview?.storage_size_bytes ?? 0),
     },
     {
-      label: 'Daily Tasks',
-      value: overview?.tasks_count ?? 0,
+      label: 'System Tools',
+      value: overview?.total_tools ?? tools?.length ?? 0,
     },
     {
-      label: 'Claude Projects',
-      value: overview?.projects_count ?? 0,
-    },
-    {
-      label: 'Custom Skills',
-      value: overview?.custom_skills_count ?? 0,
+      label: 'Skills',
+      value: overview?.total_skills ?? skills?.length ?? 0,
     },
   ];
 
@@ -62,6 +66,9 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
         >
           <div className="text-xs text-[#8a8780]">{stat.label}</div>
           <div className="font-serif text-2xl font-medium text-[#141413]">{stat.value}</div>
+          {stat.description && (
+            <div className="text-[11px] text-[#8a8780]">{stat.description}</div>
+          )}
         </div>
       ))}
     </div>

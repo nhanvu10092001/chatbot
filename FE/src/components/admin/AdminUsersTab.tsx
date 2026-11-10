@@ -32,7 +32,7 @@ import { createAdminUser, deleteAdminUser, updateAdminUser, fetchAdminUserApiKey
 interface AdminUsersTabProps {
   apiBase: string;
   users: UserAdminItem[];
-  models: UpstreamModelItem[];
+  models?: UpstreamModelItem[];
   tools?: any[];
   skills?: any[];
   onRefresh: () => Promise<void>;
@@ -43,7 +43,7 @@ interface AdminUsersTabProps {
 export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
   apiBase,
   users,
-  models,
+  models = [],
   tools = [],
   skills = [],
   onRefresh,

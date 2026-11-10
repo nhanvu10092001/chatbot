@@ -19,7 +19,7 @@ import { SkillItem } from '../types';
 interface SkillsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  apiKey: string;
+  apiKey?: string;
   skills: SkillItem[];
   activeSkillIds: string[];
   onToggleSkill: (skillId: string) => void;
@@ -39,7 +39,7 @@ const ICON_MAP: Record<string, React.ReactNode> = {
 export const SkillsModal: React.FC<SkillsModalProps> = ({
   isOpen,
   onClose,
-  apiKey,
+  apiKey = '',
   skills,
   activeSkillIds,
   onToggleSkill,
@@ -56,9 +56,9 @@ export const SkillsModal: React.FC<SkillsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const headers = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-API-Key': apiKey,
+    ...(apiKey ? { 'X-API-Key': apiKey } : {}),
   };
 
   const handleCreateSkill = async (e: React.FormEvent) => {

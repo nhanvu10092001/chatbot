@@ -7,26 +7,18 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   ShieldCheck,
-  KeyRound,
-  Cpu,
-  Sliders,
   BarChart3,
-  RefreshCw,
   Check,
   Loader2,
   Users,
 } from 'lucide-react';
-import { ApiKeyAdminItem, UpstreamModelItem, UserAdminItem } from '../types';
+import { UserAdminItem } from '../types';
 import {
   AdminOverviewStats,
   fetchAllAdminConsoleData,
-  syncAdminModels,
 } from '../api';
 import {
   AdminUsersTab,
-  AdminApiKeysTab,
-  AdminModelsTab,
-  AdminSettingsTab,
   AdminOverviewTab,
 } from './admin';
 
@@ -34,8 +26,7 @@ interface AdminDashboardModalProps {
   isOpen: boolean;
   onClose: () => void;
   apiBase: string;
-  onModelsOrKeysUpdated: () => void;
-  onSwitchActiveApiKey?: (apiKey: string) => void;
+  onModelsOrKeysUpdated?: () => void;
 }
 
 export default function AdminDashboardModal({
@@ -43,24 +34,14 @@ export default function AdminDashboardModal({
   onClose,
   apiBase,
   onModelsOrKeysUpdated,
-  onSwitchActiveApiKey,
 }: AdminDashboardModalProps) {
-  const [activeTab, setActiveTab] = useState<'users' | 'api-keys' | 'models' | 'settings' | 'overview'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'overview'>('users');
   const [users, setUsers] = useState<UserAdminItem[]>([]);
-  const [apiKeys, setApiKeys] = useState<ApiKeyAdminItem[]>([]);
-  const [models, setModels] = useState<UpstreamModelItem[]>([]);
   const [tools, setTools] = useState<any[]>([]);
   const [skills, setSkills] = useState<any[]>([]);
   const [overview, setOverview] = useState<AdminOverviewStats | null>(null);
-  const [upstreamUrl, setUpstreamUrl] = useState('http://host.docker.internal:8080');
-  const [provider, setProvider] = useState('claude');
-  const [defaultModel, setDefaultModel] = useState('');
-  const [temperature, setTemperature] = useState(0.7);
-  const [hasApiKey, setHasApiKey] = useState(false);
-  const [maskedApiKey, setMaskedApiKey] = useState('');
 
   const [isLoading, setIsLoading] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const fetchAllAdminData = async () => {
@@ -68,19 +49,9 @@ export default function AdminDashboardModal({
     try {
       const data = await fetchAllAdminConsoleData(apiBase);
       setUsers(data.users);
-      setApiKeys(data.apiKeys);
-      setModels(data.models);
       setTools(data.tools || []);
       setSkills(data.skills || []);
       setOverview(data.overview);
-      if (data.settings) {
-        setUpstreamUrl(data.settings.upstream_url || 'http://host.docker.internal:8080');
-        setProvider(data.settings.provider || 'claude');
-        setDefaultModel(data.settings.default_model || (data.models && data.models[0]?.id) || '');
-        setTemperature(data.settings.temperature ?? 0.7);
-        setHasApiKey(Boolean(data.settings.has_api_key));
-        setMaskedApiKey(data.settings.api_key_masked || '');
-      }
     } catch (e) {
       console.error('Failed to load admin console data:', e);
     } finally {
@@ -101,26 +72,6 @@ export default function AdminDashboardModal({
     setTimeout(() => setStatusBanner(null), 3200);
   };
 
-  const handleSyncModelsFromProxy = async () => {
-    setIsSyncing(true);
-    try {
-      const data = await syncAdminModels(apiBase);
-      if (data.status === 'fail') {
-        showNotice(`Thất bại: ${data.message || 'Không tìm thấy model nào từ upstream proxy. Không có fallback.'}`);
-        return;
-      }
-      setModels(data.models || []);
-      showNotice(`Đã đồng bộ ${data.synced_count ?? data.models?.length ?? 0} models trực tiếp từ ${data.upstream_url || upstreamUrl}/v1/models!`);
-      onModelsOrKeysUpdated();
-      fetchAllAdminData();
-    } catch (e: any) {
-      console.error('Model sync failed:', e);
-      showNotice(`Lỗi đồng bộ: ${e.message || 'Không thể đồng bộ models từ upstream proxy'}`);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
       <div
@@ -138,22 +89,12 @@ export default function AdminDashboardModal({
                 Claude Enterprise Admin Console
               </h2>
               <p className="text-xs text-[#5b5950]">
-                Quản lý Users, Phân quyền Tools & Skills, Upstream LLM Provider API Key & Model Gateway
+                Quản lý Users, Phân quyền Tools & Skills, và Giám sát Hệ thống
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSyncModelsFromProxy}
-              disabled={isSyncing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EAE4D3] hover:bg-[#DCD4C2] text-xs font-medium text-[#141413] transition cursor-pointer"
-              title="Fetch live models from upstream provider"
-            >
-              <RefreshCw className={`size-3.5 text-[#c96442] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Sync Models ({models.length})</span>
-            </button>
             <button
               type="button"
               onClick={onClose}
@@ -168,9 +109,6 @@ export default function AdminDashboardModal({
         <div className="flex items-center gap-1 px-6 py-2 bg-[#F5F4ED]/60 border-b border-[#E5E0D6] shrink-0 overflow-x-auto">
           {[
             { id: 'users', label: `Users & Phân quyền (${users.length})`, Icon: Users },
-            { id: 'api-keys', label: `Client API Keys (${apiKeys.length})`, Icon: KeyRound },
-            { id: 'models', label: `Upstream Models (${models.length})`, Icon: Cpu },
-            { id: 'settings', label: 'Cấu hình LLM & API Key', Icon: Sliders },
             { id: 'overview', label: 'Workspace Analytics', Icon: BarChart3 },
           ].map(({ id, label, Icon }) => (
             <button
@@ -198,7 +136,7 @@ export default function AdminDashboardModal({
 
         {/* Main Body */}
         <div className="flex-1 overflow-y-auto p-6">
-          {isLoading && apiKeys.length === 0 && users.length === 0 ? (
+          {isLoading && users.length === 0 ? (
             <div className="flex items-center justify-center h-48 text-sm text-[#8a8780] gap-2">
               <Loader2 className="size-5 animate-spin text-[#c96442]" />
               <span>Loading Admin Console...</span>
@@ -207,58 +145,17 @@ export default function AdminDashboardModal({
             <AdminUsersTab
               apiBase={apiBase}
               users={users}
-              models={models}
               tools={tools}
               skills={skills}
               onRefresh={fetchAllAdminData}
-              onModelsOrKeysUpdated={onModelsOrKeysUpdated}
+              onModelsOrKeysUpdated={onModelsOrKeysUpdated || (() => {})}
               showNotice={showNotice}
-            />
-          ) : activeTab === 'api-keys' ? (
-            <AdminApiKeysTab
-              apiBase={apiBase}
-              apiKeys={apiKeys}
-              models={models}
-              onRefresh={fetchAllAdminData}
-              onModelsOrKeysUpdated={onModelsOrKeysUpdated}
-              showNotice={showNotice}
-              onSwitchActiveApiKey={onSwitchActiveApiKey}
-              onCloseModal={onClose}
-            />
-          ) : activeTab === 'models' ? (
-            <AdminModelsTab
-              apiBase={apiBase}
-              models={models}
-              upstreamUrl={upstreamUrl}
-              isSyncing={isSyncing}
-              onSyncModels={handleSyncModelsFromProxy}
-              onRefresh={fetchAllAdminData}
-              onModelsOrKeysUpdated={onModelsOrKeysUpdated}
-            />
-          ) : activeTab === 'settings' ? (
-            <AdminSettingsTab
-              apiBase={apiBase}
-              models={models}
-              upstreamUrl={upstreamUrl}
-              setUpstreamUrl={setUpstreamUrl}
-              provider={provider}
-              setProvider={setProvider}
-              defaultModel={defaultModel}
-              setDefaultModel={setDefaultModel}
-              temperature={temperature}
-              setTemperature={setTemperature}
-              hasApiKey={hasApiKey}
-              maskedApiKey={maskedApiKey}
-              onRefresh={fetchAllAdminData}
-              onModelsOrKeysUpdated={onModelsOrKeysUpdated}
-              showNotice={showNotice}
-              onSyncModels={handleSyncModelsFromProxy}
             />
           ) : (
             <AdminOverviewTab
               overview={overview}
-              apiKeys={apiKeys}
-              models={models}
+              tools={tools}
+              skills={skills}
             />
           )}
         </div>

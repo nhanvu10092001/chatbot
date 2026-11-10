@@ -63,7 +63,6 @@ export interface ChatComposerProps {
   onSetSelectedFileIds: (ids: string[]) => void;
   onOpenStorageModal: (inspectFileId?: string) => void;
   apiBase: string;
-  apiKey?: string;
   models: UpstreamModelItem[];
   selectedModelId: string;
   onSelectModel: (modelId: string) => void;
@@ -102,7 +101,6 @@ export default function ChatComposer({
   onSetSelectedFileIds,
   onOpenStorageModal,
   apiBase,
-  apiKey = '',
   models,
   selectedModelId,
   onSelectModel,
@@ -197,7 +195,7 @@ export default function ChatComposer({
     models[0] || {
       id: selectedModelId || '',
       display_name: selectedModelId || (models.length > 0 ? models[0].display_name : 'Chưa có model'),
-      description: 'Chưa có model khả dụng từ upstream proxy',
+      description: 'Chưa có model khả dụng. Vui lòng cấu hình trong Cài đặt -> Nhà cung cấp AI.',
       supports_thinking: false,
       supports_vision: false,
       supports_tools: false,
@@ -250,8 +248,8 @@ export default function ChatComposer({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
         },
+        credentials: 'include',
         body: JSON.stringify({
           prompt: input.trim(),
           model_id: selectedModelId,
@@ -1122,12 +1120,12 @@ export default function ChatComposer({
                 } right-0 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-80 overflow-y-auto rounded-2xl border border-[var(--border-main)] bg-[var(--bg-card)] p-1.5 shadow-2xl z-40`}
               >
                 <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] flex items-center justify-between">
-                  <span>Authorized Models (`:8080`)</span>
+                  <span>Authorized Models</span>
                   <span className="font-mono text-[#c96442]">{models.length} available</span>
                 </div>
                 {models.length === 0 ? (
                   <div className="px-3 py-4 text-center text-xs text-[var(--text-secondary)]">
-                    Không có model khả dụng từ upstream proxy (:8080).
+                    Chưa có model khả dụng. Vui lòng cấu hình trong Cài đặt -&gt; Nhà cung cấp AI.
                   </div>
                 ) : (
                   models.map((m) => (

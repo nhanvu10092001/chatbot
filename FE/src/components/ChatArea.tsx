@@ -55,7 +55,6 @@ interface ChatAreaProps {
   onUploadChatImage: (file: File) => Promise<ChatAttachment | null>;
   onOpenStorageModal: (inspectFileId?: string) => void;
   apiBase: string;
-  apiKey?: string;
   // Claude Ecosystem Props
   models: UpstreamModelItem[];
   selectedModelId: string;
@@ -102,7 +101,6 @@ export default function ChatArea({
   onUploadChatImage,
   onOpenStorageModal,
   apiBase,
-  apiKey = '',
   models,
   selectedModelId,
   onSelectModel,
@@ -317,7 +315,6 @@ export default function ChatArea({
     onSetSelectedFileIds,
     onOpenStorageModal,
     apiBase,
-    apiKey,
     models,
     selectedModelId,
     onSelectModel,

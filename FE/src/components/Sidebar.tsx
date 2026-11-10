@@ -21,7 +21,6 @@ import {
   Brain,
   ShieldCheck,
   LogOut,
-  KeyRound,
   Sun,
   Moon,
   Command,
@@ -47,7 +46,7 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
   onToggleStarSession?: (id: string) => void;
-  onOpenSettings: (tab?: 'preferences' | 'profile' | 'security' | 'apikeys') => void;
+  onOpenSettings: (tab?: 'preferences' | 'profile' | 'security' | 'provider') => void;
   isMobileOpen: boolean;
   onToggleMobile: () => void;
   isCollapsed?: boolean;
@@ -674,7 +673,7 @@ export default function Sidebar({
                     )}
                   </div>
                   <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
-                    {authSession.email || (authSession.username ? `@${authSession.username}` : authSession.key_prefix)} • {authSession.models.length} models
+                    {authSession.email || (authSession.username ? `@${authSession.username}` : '')}{authSession.models?.length ? ` • ${authSession.models.length} models` : ''}
                   </div>
                 </div>
               </div>
@@ -695,7 +694,7 @@ export default function Sidebar({
                   <button
                     type="button"
                     onClick={onLogout}
-                    title="Switch API Key / Sign out"
+                    title="Sign out"
                     aria-label="Sign out"
                     className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
                   >
@@ -724,7 +723,7 @@ export default function Sidebar({
                   Settings &amp; Account
                 </span>
                 <span className="truncate text-[10.5px] text-[#8a8780] leading-tight">
-                  Profile, Password, Sessions &amp; Keys
+                  AI Providers, Profile &amp; Security
                 </span>
               </div>
             )}

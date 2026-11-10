@@ -10,7 +10,6 @@ import {
   HelpCircle,
   User as UserIcon,
   ShieldCheck,
-  KeyRound,
   Lock,
   Monitor,
   Trash2,
@@ -56,7 +55,7 @@ const DEFAULT_PROVIDERS_LIST: SupportedProviderItem[] = [
   { id: 'custom_openai', name: 'Custom OpenAI-Compatible', default_host: 'http://localhost:8000/v1', requires_api_key: false, key_prefix_hint: 'Tùy chọn', description: 'Tương thích API OpenAI (vLLM, LM Studio, LiteLLM, FastChat, TGI)' },
 ];
 
-export type SettingsTabId = 'provider' | 'preferences' | 'profile' | 'security' | 'apikeys';
+export type SettingsTabId = 'provider' | 'preferences' | 'profile' | 'security';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -78,17 +77,6 @@ interface ActiveDeviceSession {
   created_at?: string | null;
   expires_at?: string | null;
   is_current?: boolean;
-}
-
-interface PersonalApiKeyItem {
-  id: string;
-  name: string;
-  key_prefix: string;
-  masked_key: string;
-  is_active: boolean;
-  usage_count: number;
-  last_used_at?: string | null;
-  created_at?: string | null;
 }
 
 export default function SettingsModal({
@@ -124,14 +112,6 @@ export default function SettingsModal({
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [sessionsList, setSessionsList] = useState<ActiveDeviceSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
-
-  // Tab 4: Personal API Keys state
-  const [personalKeys, setPersonalKeys] = useState<PersonalApiKeyItem[]>([]);
-  const [keysLoading, setKeysLoading] = useState(false);
-  const [newKeyName, setNewKeyName] = useState('');
-  const [newlyCreatedKeyValue, setNewlyCreatedKeyValue] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState(false);
-  const [keyCreating, setKeyCreating] = useState(false);
 
   // Tab 0: AI Provider & Model State
   const [supportedProviders, setSupportedProviders] = useState<SupportedProviderItem[]>(DEFAULT_PROVIDERS_LIST);
@@ -215,13 +195,10 @@ export default function SettingsModal({
       loadUserLLMConfig();
       if (!authSession?.has_llm_configured) {
         setActiveTab('provider');
-      } else if (initialTab === 'apikeys' && authSession?.role !== 'admin') {
-        setActiveTab('provider');
       } else {
         setActiveTab(initialTab);
       }
       setStatusMsg(null);
-      setNewlyCreatedKeyValue(null);
       setSystemInstruction(config.systemInstruction);
       setTemperature(config.temperature);
       if (authSession) {
@@ -249,30 +226,12 @@ export default function SettingsModal({
     }
   }, [apiBase, authSession]);
 
-  const loadPersonalApiKeys = useCallback(async () => {
-    if (!authSession) return;
-    setKeysLoading(true);
-    try {
-      const res = await fetch(`${apiBase}/api/auth/api-keys`, { credentials: 'include' });
-      if (res.ok) {
-        const data = await res.json();
-        setPersonalKeys(Array.isArray(data.keys) ? data.keys : []);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setKeysLoading(false);
-    }
-  }, [apiBase, authSession]);
-
   useEffect(() => {
     if (!isOpen) return;
     if (activeTab === 'security') {
       loadActiveSessions();
-    } else if (activeTab === 'apikeys') {
-      loadPersonalApiKeys();
     }
-  }, [isOpen, activeTab, loadActiveSessions, loadPersonalApiKeys]);
+  }, [isOpen, activeTab, loadActiveSessions]);
 
   if (!isOpen) return null;
 
@@ -405,52 +364,6 @@ export default function SettingsModal({
       }
     } catch {
       setStatusMsg({ type: 'error', text: 'Không thể đăng xuất tất cả thiết bị.' });
-    }
-  };
-
-  const handleCreatePersonalKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newKeyName.trim()) return;
-    setKeyCreating(true);
-    setStatusMsg(null);
-    try {
-      const res = await fetch(`${apiBase}/api/auth/api-keys`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ name: newKeyName.trim() }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setStatusMsg({ type: 'error', text: data.detail || 'Không thể tạo API Key.' });
-        return;
-      }
-      setNewKeyName('');
-      setNewlyCreatedKeyValue(data.key_value || null);
-      loadPersonalApiKeys();
-      setStatusMsg({
-        type: 'success',
-        text: 'Đã tạo Personal API Key mới! Hãy sao chép và lưu lại ngay.',
-      });
-    } catch {
-      setStatusMsg({ type: 'error', text: 'Lỗi kết nối khi tạo API Key.' });
-    } finally {
-      setKeyCreating(false);
-    }
-  };
-
-  const handleDeletePersonalKey = async (keyId: string) => {
-    try {
-      const res = await fetch(`${apiBase}/api/auth/api-keys/${encodeURIComponent(keyId)}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-      if (res.ok) {
-        loadPersonalApiKeys();
-        setStatusMsg({ type: 'success', text: 'Đã thu hồi và xóa Personal API Key.' });
-      }
-    } catch {
-      setStatusMsg({ type: 'error', text: 'Không thể xóa API Key.' });
     }
   };
 
@@ -710,25 +623,6 @@ export default function SettingsModal({
             <ShieldCheck className="size-3.5 text-[#c96442]" />
             <span className="truncate">Bảo mật &amp; Thiết bị</span>
           </button>
-
-          {authSession?.role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('apikeys');
-                setStatusMsg(null);
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-medium transition cursor-pointer ${
-                activeTab === 'apikeys'
-                  ? 'bg-white dark:bg-zinc-900 text-[#141413] dark:text-white shadow-2xs'
-                  : 'text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white'
-              }`}
-              id="settings-tab-apikeys"
-            >
-              <KeyRound className="size-3.5 text-[#c96442]" />
-              <span className="truncate">Personal API Keys</span>
-            </button>
-          )}
         </div>
 
         {/* Scrollable Content */}
@@ -1444,107 +1338,6 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* TAB 4: PERSONAL API KEYS (ADMIN ONLY) */}
-          {activeTab === 'apikeys' && authSession?.role === 'admin' && (
-            <div className="space-y-5">
-              <form onSubmit={handleCreatePersonalKey} className="space-y-2.5">
-                <label className="block text-xs font-medium text-[#3d3a35] dark:text-zinc-300">
-                  Tạo Personal API Key mới (kế thừa quyền truy cập tài khoản của bạn)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newKeyName}
-                    onChange={(e) => setNewKeyName(e.target.value)}
-                    placeholder="Ví dụ: Laptop cá nhân, CLI Script..."
-                    className="flex-1 bg-white dark:bg-zinc-950 border border-[#DCD4C2] dark:border-zinc-700 focus:border-[#c96442] rounded-xl px-3.5 py-2 text-xs focus:outline-none"
-                    id="personal-apikey-name-input"
-                  />
-                  <button
-                    type="submit"
-                    disabled={keyCreating || !newKeyName.trim()}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#c96442] hover:bg-[#b1573a] text-white text-xs font-medium transition disabled:opacity-50 cursor-pointer"
-                    id="create-personal-apikey-btn"
-                  >
-                    {keyCreating ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Plus className="size-3.5" />
-                    )}
-                    <span>Tạo Key</span>
-                  </button>
-                </div>
-              </form>
-
-              {newlyCreatedKeyValue && (
-                <div className="p-3.5 rounded-xl bg-[#EAE4D3]/85 dark:bg-zinc-800 border border-[#c96442]/40 flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium text-[#c96442]">
-                      Personal API Key vừa tạo (Sao chép ngay):
-                    </div>
-                    <div className="font-mono text-xs font-bold truncate mt-0.5">
-                      {newlyCreatedKeyValue}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(newlyCreatedKeyValue);
-                      setCopiedKey(true);
-                      setTimeout(() => setCopiedKey(false), 1800);
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-[#DCD4C2] dark:border-zinc-700 text-xs font-medium cursor-pointer shrink-0"
-                  >
-                    {copiedKey ? (
-                      <>
-                        <Check className="size-3.5 text-[#2c6e49]" />
-                        <span>Đã chép</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="size-3.5" />
-                        <span>Copy Key</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-[#5b5950] dark:text-zinc-400">
-                  Danh sách Personal API Keys của bạn ({personalKeys.length})
-                </div>
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {personalKeys.map((k) => (
-                    <div
-                      key={k.id}
-                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white dark:bg-zinc-950 border border-[#DCD4C2] dark:border-zinc-800 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium truncate">{k.name}</div>
-                        <div className="text-[11px] text-[#8a8780] font-mono">
-                          {k.masked_key} • Đã dùng: {k.usage_count} lần
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePersonalKey(k.id)}
-                        className="p-1.5 rounded-lg text-[#8a8780] hover:text-[#b53333] hover:bg-[#b53333]/10 transition cursor-pointer"
-                        title="Thu hồi và xóa API Key"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    </div>
-                  ))}
-                  {!keysLoading && personalKeys.length === 0 && (
-                    <p className="text-xs text-[#8a8780] py-3">
-                      Bạn chưa tạo Personal API Key nào.
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer */}
