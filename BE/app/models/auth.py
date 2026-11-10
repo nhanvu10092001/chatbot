@@ -127,3 +127,25 @@ class SystemTool(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+
+
+class LLMProviderConfig(Base):
+    """Postgres model representing supported LLM providers in the database."""
+
+    __tablename__ = "llm_providers"
+
+    id = Column(String(50), primary_key=True, index=True)  # e.g., 'openai', 'anthropic', 'google_genai'
+    name = Column(String(100), nullable=False)
+    default_host = Column(String(255), nullable=False)
+    requires_api_key = Column(Boolean, nullable=False, default=True)
+    key_prefix_hint = Column(String(50), nullable=True, default="")
+    description = Column(Text, nullable=True)
+    icon = Column(String(50), nullable=True, default="bot")
+    is_enabled = Column(Boolean, nullable=False, default=True, index=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )

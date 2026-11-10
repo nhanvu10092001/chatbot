@@ -38,6 +38,14 @@ class SaveLLMSettingsRequest(BaseModel):
     models_cache: Optional[List[Dict[str, Any]]] = Field(None, description="List of fetched models to cache")
 
 
+@router.get("/llm-settings/providers")
+async def get_supported_providers_endpoint():
+    """Retrieve supported LLM providers directly from the database."""
+    return {
+        "providers": get_supported_providers_list(),
+    }
+
+
 @router.get("/llm-settings")
 async def get_user_llm_settings(
     current_user: Dict[str, Any] = Depends(get_current_user),

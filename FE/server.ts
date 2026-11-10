@@ -196,7 +196,7 @@ async function startServer() {
     }
   );
 
-  // 5. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects & Chat Endpoints Proxy
+  // 5. API: Daily Agent Memories, Tasks, Auth, Admin, Capabilities, Skills, Projects, Chat & User Endpoints Proxy
   app.use(
     [
       "/api/memories",
@@ -208,6 +208,7 @@ async function startServer() {
       "/api/skills",
       "/api/projects",
       "/api/chat",
+      "/api/user",
     ],
     async (req, res) => {
       try {

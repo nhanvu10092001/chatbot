@@ -106,3 +106,17 @@ def test_llm_factory_supports_all_providers():
         "custom_openai",
     ]:
         assert prov in providers, f"Provider {prov} missing in LLMFactory"
+
+
+def test_get_supported_providers_list_returns_all_providers():
+    """Verify get_supported_providers_list returns full list of providers."""
+    from app.services.llm_provider_service import get_supported_providers_list
+    providers = get_supported_providers_list()
+    assert len(providers) >= 10
+    provider_ids = [p["id"] for p in providers]
+    assert "openai" in provider_ids
+    assert "anthropic" in provider_ids
+    assert "google_genai" in provider_ids
+    assert "groq" in provider_ids
+    assert "ollama" in provider_ids
+

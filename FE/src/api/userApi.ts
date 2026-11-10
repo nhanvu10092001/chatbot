@@ -5,7 +5,7 @@
  * User LLM Settings and Dynamic Model Discovery API Layer (`/api/user/*`).
  */
 
-import { ProviderModelItem, UserLLMSettings } from '../types';
+import { ProviderModelItem, SupportedProviderItem, UserLLMSettings } from '../types';
 
 export async function fetchUserLLMSettings(apiBase: string): Promise<UserLLMSettings | null> {
   const res = await fetch(`${apiBase}/api/user/llm-settings`, {
@@ -13,6 +13,15 @@ export async function fetchUserLLMSettings(apiBase: string): Promise<UserLLMSett
   });
   if (!res.ok) return null;
   return res.json();
+}
+
+export async function fetchSupportedProviders(apiBase: string): Promise<SupportedProviderItem[]> {
+  const res = await fetch(`${apiBase}/api/user/llm-settings/providers`, {
+    credentials: 'include',
+  });
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => ({}));
+  return data.providers || [];
 }
 
 export async function fetchProviderModels(

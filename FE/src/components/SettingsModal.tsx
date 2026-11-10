@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   Sliders,
@@ -28,15 +28,31 @@ import {
   EyeOff,
   Sparkles,
   Server,
+  ChevronDown,
+  Search,
 } from 'lucide-react';
 import { AuthSession, ModelConfig, UpstreamModelItem, SupportedProviderItem, ProviderModelItem } from '../types';
 import { setAccessToken } from '../authClient';
 import {
   fetchUserLLMSettings,
+  fetchSupportedProviders,
   fetchProviderModels,
   saveUserLLMSettings,
   deleteUserLLMSettings,
 } from '../api/userApi';
+
+const DEFAULT_PROVIDERS_LIST: SupportedProviderItem[] = [
+  { id: 'openai', name: 'OpenAI', default_host: 'https://api.openai.com/v1', requires_api_key: true, key_prefix_hint: 'sk-...', description: 'Các mô hình GPT-4o, GPT-4o-mini, o1, o3-mini từ OpenAI' },
+  { id: 'anthropic', name: 'Anthropic Claude', default_host: 'https://api.anthropic.com', requires_api_key: true, key_prefix_hint: 'sk-ant-...', description: 'Mô hình Claude 3.5 Sonnet, Claude 3.5 Haiku, Claude 3 Opus' },
+  { id: 'google_genai', name: 'Google Gemini', default_host: 'https://generativelanguage.googleapis.com', requires_api_key: true, key_prefix_hint: 'AIza...', description: 'Mô hình Gemini 2.0 Flash, Gemini 1.5 Pro, Gemini 1.5 Flash' },
+  { id: 'groq', name: 'Groq', default_host: 'https://api.groq.com/openai/v1', requires_api_key: true, key_prefix_hint: 'gsk_...', description: 'Suy luận siêu tốc trên chip LPU (Llama 3.3, Mixtral, DeepSeek Distill)' },
+  { id: 'mistral', name: 'Mistral AI', default_host: 'https://api.mistral.ai/v1', requires_api_key: true, key_prefix_hint: '...', description: 'Mô hình Mistral Large, Codestral, Mistral Small, Pixtral' },
+  { id: 'ollama', name: 'Ollama (Local / Remote)', default_host: 'http://localhost:11434', requires_api_key: false, key_prefix_hint: 'Không bắt buộc', description: 'Mô hình mã nguồn mở chạy local/remote (Llama 3.2, Qwen 2.5, DeepSeek R1)' },
+  { id: 'deepseek', name: 'DeepSeek', default_host: 'https://api.deepseek.com', requires_api_key: true, key_prefix_hint: 'sk-...', description: 'DeepSeek-V3 (chat) và DeepSeek-R1 (suy luận sâu) chính hãng' },
+  { id: 'openrouter', name: 'OpenRouter', default_host: 'https://openrouter.ai/api/v1', requires_api_key: true, key_prefix_hint: 'sk-or-...', description: 'Cổng kết nối hơn 200+ mô hình hàng đầu thế giới' },
+  { id: 'together', name: 'Together AI', default_host: 'https://api.together.xyz/v1', requires_api_key: true, key_prefix_hint: '...', description: 'Mô hình Llama 3.1, Qwen và các checkpoint opensource trên Together Cloud' },
+  { id: 'custom_openai', name: 'Custom OpenAI-Compatible', default_host: 'http://localhost:8000/v1', requires_api_key: false, key_prefix_hint: 'Tùy chọn', description: 'Tương thích API OpenAI (vLLM, LM Studio, LiteLLM, FastChat, TGI)' },
+];
 
 export type SettingsTabId = 'provider' | 'preferences' | 'profile' | 'security' | 'apikeys';
 
@@ -118,7 +134,7 @@ export default function SettingsModal({
   const [keyCreating, setKeyCreating] = useState(false);
 
   // Tab 0: AI Provider & Model State
-  const [supportedProviders, setSupportedProviders] = useState<SupportedProviderItem[]>([]);
+  const [supportedProviders, setSupportedProviders] = useState<SupportedProviderItem[]>(DEFAULT_PROVIDERS_LIST);
   const [selectedProvider, setSelectedProvider] = useState<string>('google_genai');
   const [providerHost, setProviderHost] = useState<string>('');
   const [providerApiKey, setProviderApiKey] = useState<string>('');
@@ -130,6 +146,27 @@ export default function SettingsModal({
   const [fetchingModels, setFetchingModels] = useState<boolean>(false);
   const [savingProvider, setSavingProvider] = useState<boolean>(false);
   const [hasConfiguredLLM, setHasConfiguredLLM] = useState<boolean>(false);
+  const [isProviderDropdownOpen, setIsProviderDropdownOpen] = useState<boolean>(false);
+  const [providerSearchQuery, setProviderSearchQuery] = useState<string>('');
+  const providerDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Close provider dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        providerDropdownRef.current &&
+        !providerDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsProviderDropdownOpen(false);
+      }
+    };
+    if (isProviderDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isProviderDropdownOpen]);
 
   // Feedback banners
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -140,8 +177,13 @@ export default function SettingsModal({
     try {
       const data = await fetchUserLLMSettings(apiBase);
       if (data) {
-        if (Array.isArray(data.supported_providers)) {
+        if (Array.isArray(data.supported_providers) && data.supported_providers.length > 0) {
           setSupportedProviders(data.supported_providers);
+        } else {
+          const provs = await fetchSupportedProviders(apiBase);
+          if (provs && provs.length > 0) {
+            setSupportedProviders(provs);
+          }
         }
         if (data.provider) {
           setSelectedProvider(data.provider);
@@ -670,47 +712,156 @@ export default function SettingsModal({
                 <div className="flex items-center gap-2">
                   <Bot className="size-4 text-[#c96442]" />
                   <h3 className="text-sm font-semibold text-[#141413] dark:text-white">
-                    Cấu hình Nhà cung cấp LLM (Hệ sinh thái LangChain)
+                    LLM Provider &amp; Model Configuration
                   </h3>
                 </div>
-                <p className="text-xs text-[#5b5950] dark:text-zinc-400 leading-relaxed">
-                  Hệ thống không sử dụng LLM mặc định. Bạn cần tự cấu hình Nhà cung cấp (Provider), Host, API Key và chọn Model khả dụng để bắt đầu trò chuyện.
-                </p>
               </div>
 
-              {/* Provider Selection */}
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center gap-1.5">
-                  <Cpu className="size-3.5 text-[#c96442]" />
-                  <span>1. Chọn Nhà cung cấp AI:</span>
+              {/* Provider Dropdown Selection */}
+              <div className="space-y-2 relative" ref={providerDropdownRef}>
+                <label className="text-xs font-semibold text-[#141413] dark:text-zinc-200 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Cpu className="size-3.5 text-[#c96442]" />
+                    <span>1. Chọn Nhà cung cấp AI:</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-[#8a8780] dark:text-zinc-500">
+                    {supportedProviders.length} nhà cung cấp từ database
+                  </span>
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                  {supportedProviders.map((p) => {
-                    const isSelected = selectedProvider === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => handleProviderSelectChange(p.id)}
-                        className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
-                          isSelected
-                            ? 'bg-white dark:bg-zinc-800 border-[#c96442] shadow-sm text-[#141413] dark:text-white ring-1 ring-[#c96442]'
-                            : 'bg-white/60 dark:bg-zinc-950/60 border-[#E5E0D6] dark:border-zinc-800 text-[#5b5950] dark:text-zinc-400 hover:border-[#c96442]/50'
-                        }`}
-                      >
-                        <div className="font-medium text-xs truncate">{p.name}</div>
-                        <div className="text-[10px] text-[#8a8780] dark:text-zinc-500 font-mono mt-1">
-                          {p.requires_api_key ? 'Key yêu cầu' : 'Không cần key'}
+
+                {/* Dropdown Toggle Button */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProviderDropdownOpen((prev) => !prev);
+                      setProviderSearchQuery('');
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border bg-white dark:bg-zinc-950 text-left transition cursor-pointer ${
+                      isProviderDropdownOpen
+                        ? 'border-[#c96442] ring-2 ring-[#c96442]/20 shadow-xs'
+                        : 'border-[#E5E0D6] dark:border-zinc-800 hover:border-[#c96442]/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-[#FAF9F5] dark:bg-zinc-900 border border-[#E5E0D6] dark:border-zinc-800 flex items-center justify-center shrink-0 text-[#c96442]">
+                        <Bot className="size-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-xs text-[#141413] dark:text-white truncate">
+                            {currentProviderMeta?.name || selectedProvider}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                              currentProviderMeta?.requires_api_key
+                                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
+                                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
+                            }`}
+                          >
+                            {currentProviderMeta?.requires_api_key ? 'Cần API Key' : 'Local / Không cần key'}
+                          </span>
                         </div>
-                      </button>
-                    );
-                  })}
+                        <p className="text-[11px] text-[#8a8780] dark:text-zinc-400 truncate mt-0.5">
+                          {currentProviderMeta?.description || 'Bấm để chọn nhà cung cấp...'}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`size-4 text-[#8a8780] shrink-0 transition-transform duration-200 ${
+                        isProviderDropdownOpen ? 'rotate-180 text-[#c96442]' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {/* Dropdown Menu (Sổ xuống) */}
+                  {isProviderDropdownOpen && (
+                    <div className="absolute z-50 left-0 right-0 mt-1.5 bg-white dark:bg-zinc-950 border border-[#E5E0D6] dark:border-zinc-800 rounded-2xl shadow-xl overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150">
+                      {/* Search bar inside dropdown */}
+                      {supportedProviders.length > 5 && (
+                        <div className="p-2 border-b border-[#E5E0D6] dark:border-zinc-800 bg-[#FAF9F5] dark:bg-zinc-900">
+                          <div className="relative">
+                            <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8a8780]" />
+                            <input
+                              type="text"
+                              value={providerSearchQuery}
+                              onChange={(e) => setProviderSearchQuery(e.target.value)}
+                              placeholder="Tìm kiếm nhà cung cấp..."
+                              className="w-full bg-white dark:bg-zinc-950 border border-[#DCD4C2] dark:border-zinc-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#141413] dark:text-white placeholder-[#8a8780] focus:outline-none focus:border-[#c96442]"
+                              autoFocus
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Providers List */}
+                      <div className="max-h-60 overflow-y-auto p-1.5 space-y-1">
+                        {supportedProviders
+                          .filter((p) => {
+                            if (!providerSearchQuery.trim()) return true;
+                            const q = providerSearchQuery.toLowerCase();
+                            return (
+                              p.name.toLowerCase().includes(q) ||
+                              p.id.toLowerCase().includes(q) ||
+                              (p.description || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((p) => {
+                            const isSelected = selectedProvider === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  handleProviderSelectChange(p.id);
+                                  setIsProviderDropdownOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-xl text-left transition cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#FAF9F5] dark:bg-zinc-900 text-[#141413] dark:text-white font-medium border border-[#c96442]/30'
+                                    : 'hover:bg-[#FAF9F5]/70 dark:hover:bg-zinc-900/60 text-[#3d3a35] dark:text-zinc-300 border border-transparent'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                      isSelected
+                                        ? 'bg-[#c96442] text-white'
+                                        : 'bg-[#F5F4ED] dark:bg-zinc-800 text-[#5b5950] dark:text-zinc-400'
+                                    }`}
+                                  >
+                                    <Bot className="size-3.5" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-semibold">{p.name}</span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
+                                          p.requires_api_key
+                                            ? 'bg-amber-100/70 text-amber-800 dark:bg-amber-950 dark:text-amber-400'
+                                            : 'bg-emerald-100/70 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400'
+                                        }`}
+                                      >
+                                        {p.requires_api_key ? 'Cần Key' : 'Không cần key'}
+                                      </span>
+                                    </div>
+                                    {p.description && (
+                                      <p className="text-[10.5px] text-[#8a8780] dark:text-zinc-400 truncate mt-0.5">
+                                        {p.description}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                {isSelected && (
+                                  <Check className="size-4 text-[#c96442] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {currentProviderMeta && (
-                  <p className="text-[11px] text-[#8a8780] dark:text-zinc-400 italic">
-                    {currentProviderMeta.description}
-                  </p>
-                )}
               </div>
 
               {/* Host & API Key */}
@@ -1053,7 +1204,7 @@ export default function SettingsModal({
               >
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Lock className="size-4 text-[#c96442]" />
-                  <h3>Đổi mật khẩu (Argon2id)</h3>
+                  <h3>Đổi mật khẩu</h3>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

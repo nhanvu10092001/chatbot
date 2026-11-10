@@ -96,8 +96,66 @@ SUPPORTED_PROVIDERS: Dict[str, Dict[str, Any]] = {
 
 
 def get_supported_providers_list() -> List[Dict[str, Any]]:
-    """Return public list of supported providers with metadata."""
+    """Return public list of supported providers with metadata directly from the database."""
+    try:
+        from app.database import SessionLocal
+        from app.models.auth import LLMProviderConfig
+        from sqlalchemy import select
+
+        with SessionLocal() as db:
+            stmt = (
+                select(LLMProviderConfig)
+                .where(LLMProviderConfig.is_enabled == True)
+                .order_by(LLMProviderConfig.sort_order.asc(), LLMProviderConfig.name.asc())
+            )
+            rows = db.execute(stmt).scalars().all()
+            if rows:
+                return [
+                    {
+                        "id": r.id,
+                        "name": r.name,
+                        "default_host": r.default_host,
+                        "requires_api_key": r.requires_api_key,
+                        "key_prefix_hint": r.key_prefix_hint or "",
+                        "description": r.description or "",
+                        "icon": r.icon or "bot",
+                        "sort_order": r.sort_order,
+                    }
+                    for r in rows
+                ]
+    except Exception as e:
+        logger.debug(f"Could not load providers from DB: {e}; falling back to catalog")
+
     return list(SUPPORTED_PROVIDERS.values())
+
+
+def get_provider_meta(provider_id: str) -> Optional[Dict[str, Any]]:
+    """Get provider metadata by ID from DB (with fallback to master catalog)."""
+    p = (provider_id or "").strip().lower()
+    if not p:
+        return None
+    try:
+        from app.database import SessionLocal
+        from app.models.auth import LLMProviderConfig
+        from sqlalchemy import select
+
+        with SessionLocal() as db:
+            stmt = select(LLMProviderConfig).where(LLMProviderConfig.id == p)
+            row = db.execute(stmt).scalars().first()
+            if row:
+                return {
+                    "id": row.id,
+                    "name": row.name,
+                    "default_host": row.default_host,
+                    "requires_api_key": row.requires_api_key,
+                    "key_prefix_hint": row.key_prefix_hint or "",
+                    "description": row.description or "",
+                    "icon": row.icon or "bot",
+                    "sort_order": row.sort_order,
+                }
+    except Exception:
+        pass
+    return SUPPORTED_PROVIDERS.get(p)
 
 
 def mask_api_key(key: Optional[str]) -> str:
@@ -121,13 +179,12 @@ async def fetch_provider_models(
     Models MUST be retrieved directly from the provider's API.
     """
     p = (provider or "").strip().lower()
-    if p not in SUPPORTED_PROVIDERS:
+    meta = get_provider_meta(p)
+    if not meta:
         raise HTTPException(
             status_code=400,
             detail=f"Nhà cung cấp '{provider}' không được hỗ trợ. Vui lòng chọn trong danh sách được hỗ trợ.",
         )
-
-    meta = SUPPORTED_PROVIDERS[p]
     clean_host = (host or "").strip() or meta["default_host"]
     clean_host = clean_host.rstrip("/")
     clean_key = (api_key or "").strip()
