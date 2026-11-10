@@ -7,6 +7,11 @@ import logging
 import threading
 from typing import Any, Dict, Optional, Tuple
 
+from app.agent.patch_langchain import apply_langchain_patches
+
+# Ensure provider patches are active
+apply_langchain_patches()
+
 logger = logging.getLogger(__name__)
 
 _llm_cache_lock = threading.Lock()

@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.services.file_storage import init_minio
 from app.routers import router
+from app.agent.patch_langchain import apply_langchain_patches
 
 logger = logging.getLogger("app.main")
 

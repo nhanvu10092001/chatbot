@@ -17,6 +17,10 @@ from app.const import (
     MAX_TOOL_OUTPUT_LEN as _MAX_TOOL_OUTPUT_LEN,
 )
 from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler
+from app.agent.patch_langchain import apply_langchain_patches
+
+# Ensure LangChain chat models preserve reasoning/thinking tokens
+apply_langchain_patches()
 
 logger = logging.getLogger("BE.services.chat_stream_service")
 
@@ -211,10 +215,11 @@ def _build_turn_feature_directives(cfg_dict: dict[str, Any]) -> str:
 
 
 class ThinkingTagSplitter:
-    """Stateful stream splitter that routes `<thinking>...</thinking>` content into thinking deltas."""
+    """Stateful stream splitter that routes `<thinking>...</thinking>` and `<think>...</think>` content into thinking deltas."""
 
     def __init__(self) -> None:
         self.in_thinking = False
+        self.current_closing_tag = ""
         self.buffer = ""
 
     def feed(self, text: str) -> tuple[str, str]:
@@ -227,17 +232,27 @@ class ThinkingTagSplitter:
 
         while self.buffer:
             if not self.in_thinking:
-                idx = self.buffer.find("<thinking>")
-                if idx != -1:
+                idx_thinking = self.buffer.find("<thinking>")
+                idx_think = self.buffer.find("<think>")
+                candidates = []
+                if idx_thinking != -1:
+                    candidates.append((idx_thinking, "<thinking>", "</thinking>"))
+                if idx_think != -1:
+                    candidates.append((idx_think, "<think>", "</think>"))
+
+                if candidates:
+                    candidates.sort(key=lambda c: c[0])
+                    idx, open_tag, close_tag = candidates[0]
                     text_out += self.buffer[:idx]
-                    self.buffer = self.buffer[idx + len("<thinking>") :]
+                    self.buffer = self.buffer[idx + len(open_tag) :]
                     self.in_thinking = True
+                    self.current_closing_tag = close_tag
                 else:
                     partial = 0
-                    tag = "<thinking>"
-                    for i in range(1, len(tag)):
-                        if self.buffer.endswith(tag[:i]):
-                            partial = i
+                    for tag in ("<thinking>", "<think>"):
+                        for i in range(1, len(tag)):
+                            if self.buffer.endswith(tag[:i]):
+                                partial = max(partial, i)
                     if partial:
                         text_out += self.buffer[:-partial]
                         self.buffer = self.buffer[-partial:]
@@ -246,17 +261,26 @@ class ThinkingTagSplitter:
                         self.buffer = ""
                     break
             else:
-                idx = self.buffer.find("</thinking>")
+                close_tag = self.current_closing_tag or "</thinking>"
+                idx = self.buffer.find(close_tag)
+                alt_close = "</think>" if close_tag == "</thinking>" else "</thinking>"
+                if idx == -1:
+                    idx_alt = self.buffer.find(alt_close)
+                    if idx_alt != -1:
+                        idx = idx_alt
+                        close_tag = alt_close
+
                 if idx != -1:
                     thinking_out += self.buffer[:idx]
-                    self.buffer = self.buffer[idx + len("</thinking>") :].lstrip("\n")
+                    self.buffer = self.buffer[idx + len(close_tag) :].lstrip("\n")
                     self.in_thinking = False
+                    self.current_closing_tag = ""
                 else:
                     partial = 0
-                    tag = "</thinking>"
-                    for i in range(1, len(tag)):
-                        if self.buffer.endswith(tag[:i]):
-                            partial = i
+                    for tag in (close_tag, alt_close):
+                        for i in range(1, len(tag)):
+                            if self.buffer.endswith(tag[:i]):
+                                partial = max(partial, i)
                     if partial:
                         thinking_out += self.buffer[:-partial]
                         self.buffer = self.buffer[-partial:]
@@ -572,14 +596,38 @@ async def stream_chat_to_ws(
                         elif isinstance(raw_c, list):
                             for p in raw_c:
                                 if isinstance(p, dict):
-                                    if p.get("type") == "thinking" and p.get("thinking"):
-                                        chunk_thinking += p["thinking"]
-                                    elif p.get("text"):
+                                    if p.get("type") in ("thinking", "thought") and (p.get("thinking") or p.get("thought")):
+                                        chunk_thinking += str(p.get("thinking") or p.get("thought") or "")
+                                    elif p.get("thinking"):
+                                        chunk_thinking += str(p["thinking"])
+                                    elif p.get("thought"):
+                                        chunk_thinking += str(p["thought"])
+                                    elif p.get("type") == "text" and p.get("text"):
                                         chunk_text += str(p["text"])
+                                    elif "text" in p and isinstance(p["text"], str):
+                                        chunk_text += str(p["text"])
+                                elif hasattr(p, "thought") and getattr(p, "thought"):
+                                    chunk_thinking += str(getattr(p, "thought"))
+                                elif hasattr(p, "text") and getattr(p, "text"):
+                                    chunk_text += str(getattr(p, "text"))
                                 else:
                                     chunk_text += str(p)
                         add_kw = getattr(chunk, "additional_kwargs", {}) or {}
-                        r_content = add_kw.get("reasoning_content") or add_kw.get("reasoning")
+                        r_content = (
+                            add_kw.get("reasoning_content")
+                            or add_kw.get("reasoning")
+                            or add_kw.get("thinking")
+                            or add_kw.get("thought")
+                        )
+                        if not r_content:
+                            resp_meta = getattr(chunk, "response_metadata", {}) or {}
+                            if isinstance(resp_meta, dict):
+                                r_content = (
+                                    resp_meta.get("reasoning_content")
+                                    or resp_meta.get("reasoning")
+                                    or resp_meta.get("thinking")
+                                    or resp_meta.get("thought")
+                                )
                         if r_content and isinstance(r_content, str):
                             chunk_thinking += r_content
 
@@ -735,19 +783,41 @@ async def stream_chat_to_ws(
                                 if isinstance(part, str):
                                     text_parts.append(part)
                                 elif isinstance(part, dict):
-                                    if part.get("type") == "text" and part.get("text"):
+                                    if part.get("type") in ("thinking", "thought") and (part.get("thinking") or part.get("thought")):
+                                        thinking_parts.append(str(part.get("thinking") or part.get("thought") or ""))
+                                    elif part.get("thinking"):
+                                        thinking_parts.append(str(part["thinking"]))
+                                    elif part.get("thought"):
+                                        thinking_parts.append(str(part["thought"]))
+                                    elif part.get("type") == "text" and part.get("text"):
                                         text_parts.append(part["text"])
-                                    elif part.get("type") == "thinking" and part.get("thinking"):
-                                        thinking_parts.append(part["thinking"])
                                     elif "text" in part and isinstance(part["text"], str):
                                         text_parts.append(part["text"])
+                                elif hasattr(part, "thought") and getattr(part, "thought"):
+                                    thinking_parts.append(str(getattr(part, "thought")))
                                 elif hasattr(part, "text") and getattr(part, "text"):
                                     text_parts.append(str(getattr(part, "text")))
+                                else:
+                                    text_parts.append(str(part))
                             extracted_text = "".join(text_parts)
                             extracted_thinking = "".join(thinking_parts)
 
                         additional_kwargs = getattr(chunk, "additional_kwargs", {}) or {}
-                        reasoning_content = additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")
+                        reasoning_content = (
+                            additional_kwargs.get("reasoning_content")
+                            or additional_kwargs.get("reasoning")
+                            or additional_kwargs.get("thinking")
+                            or additional_kwargs.get("thought")
+                        )
+                        if not reasoning_content:
+                            resp_meta = getattr(chunk, "response_metadata", {}) or {}
+                            if isinstance(resp_meta, dict):
+                                reasoning_content = (
+                                    resp_meta.get("reasoning_content")
+                                    or resp_meta.get("reasoning")
+                                    or resp_meta.get("thinking")
+                                    or resp_meta.get("thought")
+                                )
                         if reasoning_content and isinstance(reasoning_content, str):
                             extracted_thinking += reasoning_content
 
