@@ -1,25 +1,12 @@
 """Tests verifying removal of ClientAPIKey authentication and personal API keys endpoints."""
 
-import importlib.util
 import os
-from pathlib import Path
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-test-secret-key-test-secret-key-test")
 
-# Load auth_router directly to avoid uncleaned admin_router imports from Task 3
-spec = importlib.util.spec_from_file_location(
-    "auth_router_module",
-    Path(__file__).parent.parent / "app" / "routers" / "auth_router.py",
-)
-auth_router_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(auth_router_module)
-auth_router = auth_router_module.router
-
-app = FastAPI()
-app.include_router(auth_router)
+from app.main import app
 
 
 @pytest.fixture()

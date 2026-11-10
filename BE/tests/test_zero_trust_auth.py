@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-test-secret-key-test-secret-key-test")
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -314,8 +317,8 @@ def test_browser_session_rejected_when_refresh_cookie_missing_or_expired(client:
     assert files_res.status_code == 401
 
 
-def test_forgot_reset_password_profile_update_and_personal_api_keys(client: TestClient) -> None:
-    """Test Forgot/Reset Password (with account unlock & session revocation), Profile Update, and Personal API Keys."""
+def test_forgot_reset_password_and_profile_update(client: TestClient) -> None:
+    """Test Forgot/Reset Password (with account unlock & session revocation) and Profile Update."""
     import uuid
     suffix = uuid.uuid4().hex[:6]
     username = f"acct_{suffix}"
@@ -347,41 +350,7 @@ def test_forgot_reset_password_profile_update_and_personal_api_keys(client: Test
     assert prof.json()["full_name"] == "Updated Full Name"
     assert prof.json()["default_model"] == target_model
 
-    # 3. Non-admin is strictly forbidden from creating personal API keys (single-admin model)
-    create_key_res = client.post(
-        "/api/auth/api-keys",
-        headers=headers1,
-        json={"name": "My CLI Key"},
-    )
-    assert create_key_res.status_code == 403
-
-    # Admin is authorized to create, list, use, and delete API keys
-    from app.services.auth_service import DEFAULT_SEED_KEYS
-    admin_headers = {"X-API-Key": DEFAULT_SEED_KEYS[0]["key_value"]}
-    admin_key_res = client.post(
-        "/api/auth/api-keys",
-        headers=admin_headers,
-        json={"name": "Admin Key for CLI"},
-    )
-    assert admin_key_res.status_code == 200
-    personal_key_val = admin_key_res.json()["key_value"]
-    personal_key_id = admin_key_res.json()["id"]
-    assert personal_key_val.startswith("sk-claude-user-") or personal_key_val.startswith("sk-claude-")
-
-    list_keys_res = client.get("/api/auth/api-keys", headers=admin_headers)
-    assert list_keys_res.status_code == 200
-    assert any(k["id"] == personal_key_id for k in list_keys_res.json()["keys"])
-
-    # Authenticate using the newly created API key
-    key_me_res = client.get("/api/auth/me", headers={"X-API-Key": personal_key_val})
-    assert key_me_res.status_code == 200
-
-    # Delete the API key
-    del_key_res = client.delete(f"/api/auth/api-keys/{personal_key_id}", headers=admin_headers)
-    assert del_key_res.status_code == 200
-    assert client.get("/api/auth/me", headers={"X-API-Key": personal_key_val}).status_code == 401
-
-    # 4. Forgot password & Reset password (revokes old sessions and sets new password)
+    # 3. Forgot password & Reset password (revokes old sessions and sets new password)
     forgot_res = client.post("/api/auth/forgot-password", json={"identifier": email})
     assert forgot_res.status_code == 200
     otp_code = forgot_res.json()["dev_reset_code"]

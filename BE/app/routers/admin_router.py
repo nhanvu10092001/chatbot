@@ -1,44 +1,32 @@
-"""FastAPI router for Enterprise Admin Console (Users, API Keys, Upstream Models, Proxy Settings & Overview)."""
+"""FastAPI router for Enterprise Admin Console (Users, Overview, Tools & Skills)."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
-import os
 import re
-import secrets
-from typing import Any, Dict, Optional, Tuple
-import httpx
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.dependencies import require_admin
 from app.auth.security import (
     hash_password,
-    hash_token_sha256,
     validate_password_strength,
 )
-from app.config import normalize_host_url, settings
 from app.schemas.admin import (
     AdminCreateUserRequest,
     AdminUpdateUserRequest,
-    CreateApiKeyRequest,
-    UpdateApiKeyRequest,
-    UpdateModelConfigRequest,
-    UpdateUpstreamSettingsRequest,
 )
 from app.services.auth_service import (
-    _MEMORY_KEYS,
-    _MEMORY_MODELS,
     _MEMORY_SESSIONS,
     _MEMORY_USERS,
     ensure_seed_data_sync,
-    fetch_live_models_from_proxy,
-    get_upstream_base_url,
     is_db_online,
-    list_all_models_sync,
+    list_all_tools_sync,
 )
 from app.services.llm_provider_service import mask_api_key
+from app.services.workspace_service import list_all_skills_sync
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.routers.admin_router")
@@ -50,68 +38,71 @@ router = APIRouter(prefix="/api", tags=["admin"])
 async def admin_overview(_admin: Dict[str, Any] = Depends(require_admin)):
     """Return comprehensive system metrics for the Admin Console dashboard."""
     ensure_seed_data_sync()
-    models = list_all_models_sync(include_disabled=True)
-    enabled_models = [m for m in models if m.get("is_enabled", True)]
+    now = datetime.now(timezone.utc)
 
     total_users = len(_MEMORY_USERS)
     active_users = sum(1 for u in _MEMORY_USERS.values() if u.get("is_active", True))
-    total_keys = len(_MEMORY_KEYS)
-    active_keys = sum(1 for k in _MEMORY_KEYS.values() if k.get("is_active", True))
-    total_requests = sum((k.get("usage_count") or 0) for k in _MEMORY_KEYS.values())
-    indexed_files = 0
-    memories_count = 0
-    tasks_count = 0
-    projects_count = 0
-    custom_skills_count = 0
+    locked_users = sum(
+        1
+        for u in _MEMORY_USERS.values()
+        if (
+            u.get("locked_until")
+            and (
+                u["locked_until"].replace(tzinfo=timezone.utc)
+                if u["locked_until"].tzinfo is None
+                else u["locked_until"]
+            )
+            > now
+        )
+    )
+    total_files = 0
+    storage_size_bytes = 0
 
     if is_db_online():
         try:
+            from sqlalchemy import func
             from app.database import SessionLocal
-            from app.models import (
-                ApiKeyRecord,
-                CustomSkill,
-                DailyTask,
-                ProjectWorkspace,
-                StorageFile,
-                User,
-                UserMemory,
-            )
+            from app.models import StorageFile, User
 
             with SessionLocal() as db:
                 users = db.query(User).all()
                 total_users = len(users)
                 active_users = sum(1 for u in users if u.is_active)
-                keys = db.query(ApiKeyRecord).all()
-                total_keys = len(keys)
-                active_keys = sum(1 for k in keys if k.is_active)
-                total_requests = sum((k.usage_count or 0) for k in keys)
-                indexed_files = db.query(StorageFile).filter(StorageFile.status != "deleted").count()
-                memories_count = db.query(UserMemory).count()
-                tasks_count = db.query(DailyTask).count()
-                projects_count = db.query(ProjectWorkspace).count()
-                custom_skills_count = db.query(CustomSkill).count()
-        except Exception:
-            pass
+                locked_users = sum(
+                    1
+                    for u in users
+                    if u.locked_until
+                    and (
+                        u.locked_until.replace(tzinfo=timezone.utc)
+                        if u.locked_until.tzinfo is None
+                        else u.locked_until
+                    )
+                    > now
+                )
+                total_files = db.query(StorageFile).filter(StorageFile.status != "deleted").count()
+                storage_size_bytes = (
+                    db.query(func.coalesce(func.sum(StorageFile.file_size), 0))
+                    .filter(StorageFile.status != "deleted")
+                    .scalar()
+                    or 0
+                )
+        except Exception as e:
+            logger.debug(f"DB admin_overview error: {e}")
 
-    has_key, masked_key = _get_current_api_key_status()
+    tools = list_all_tools_sync(include_disabled=True)
+    total_tools = len(tools)
+
+    skills = list_all_skills_sync(user_id=None)
+    total_skills = len(skills)
 
     return {
-        "upstream_url": get_upstream_base_url(),
-        "default_model": settings.upstream_default_model,
-        "has_api_key": has_key,
-        "api_key_masked": masked_key,
-        "total_models": len(models),
-        "enabled_models": len(enabled_models),
         "total_users": total_users,
         "active_users": active_users,
-        "total_keys": total_keys,
-        "active_keys": active_keys,
-        "total_requests": total_requests,
-        "indexed_files": indexed_files,
-        "memories_count": memories_count,
-        "tasks_count": tasks_count,
-        "projects_count": projects_count,
-        "custom_skills_count": custom_skills_count,
+        "locked_users": locked_users,
+        "total_files": total_files,
+        "storage_size_bytes": storage_size_bytes,
+        "total_tools": total_tools,
+        "total_skills": total_skills,
     }
 
 
@@ -520,7 +511,6 @@ async def admin_get_user_api_key(
 @router.get("/admin/tools")
 async def admin_list_tools(_admin: Dict[str, Any] = Depends(require_admin)):
     """List all available tools in the system from PostgreSQL."""
-    from app.services.auth_service import list_all_tools_sync
     return {"tools": list_all_tools_sync(include_disabled=True)}
 
 
@@ -531,7 +521,6 @@ async def admin_update_tool(
     _admin: Dict[str, Any] = Depends(require_admin),
 ):
     """Enable or disable a tool globally."""
-    from app.services.auth_service import is_db_online
     if is_db_online():
         try:
             from app.database import SessionLocal
@@ -556,459 +545,4 @@ async def admin_update_tool(
 @router.get("/admin/skills")
 async def admin_list_skills(_admin: Dict[str, Any] = Depends(require_admin)):
     """List all system skills for Admin permission assignment."""
-    from app.services.workspace_service import list_all_skills_sync
     return {"skills": list_all_skills_sync(user_id=None)}
-
-
-@router.get("/admin/models")
-async def admin_list_models(_admin: Dict[str, Any] = Depends(require_admin)):
-    """List all upstream models (including disabled ones) for Admin management."""
-    return {
-        "upstream_url": get_upstream_base_url(),
-        "models": list_all_models_sync(include_disabled=True),
-    }
-
-
-@router.post("/admin/models/sync")
-async def admin_sync_models(_admin: Dict[str, Any] = Depends(require_admin)):
-    """Live-sync models from upstream proxy into PostgreSQL."""
-    from app.services.auth_service import sync_live_models_to_db
-
-    result = await sync_live_models_to_db()
-    if result.get("status") == "fail":
-        raise HTTPException(
-            status_code=502,
-            detail=result.get("message", "Không thể lấy danh sách models từ Upstream Proxy. Không có fallback."),
-        )
-    return result
-
-
-@router.patch("/admin/models/{model_id:path}")
-async def admin_update_model(
-    model_id: str,
-    req: UpdateModelConfigRequest,
-    _admin: Dict[str, Any] = Depends(require_admin),
-):
-    """Update model display name, enabled state, or capabilities in Admin Console."""
-    ensure_seed_data_sync()
-    clean_id = model_id.strip()
-
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import UpstreamModelConfig
-
-            with SessionLocal() as db:
-                rec = (
-                    db.query(UpstreamModelConfig)
-                    .filter(UpstreamModelConfig.id == clean_id)
-                    .first()
-                )
-                if not rec:
-                    raise HTTPException(status_code=404, detail=f"Model '{clean_id}' not found")
-                if req.display_name is not None:
-                    rec.display_name = req.display_name.strip()
-                if req.description is not None:
-                    rec.description = req.description.strip()
-                if req.supports_thinking is not None:
-                    rec.supports_thinking = bool(req.supports_thinking)
-                if req.supports_vision is not None:
-                    rec.supports_vision = bool(req.supports_vision)
-                if req.is_enabled is not None:
-                    rec.is_enabled = bool(req.is_enabled)
-                if req.sort_order is not None:
-                    rec.sort_order = int(req.sort_order)
-                db.commit()
-                db.refresh(rec)
-                return {
-                    "id": rec.id,
-                    "name": rec.display_name,
-                    "display_name": rec.display_name,
-                    "owned_by": rec.owned_by,
-                    "description": rec.description,
-                    "supports_thinking": bool(rec.supports_thinking),
-                    "supports_vision": bool(rec.supports_vision),
-                    "is_enabled": bool(rec.is_enabled),
-                    "sort_order": rec.sort_order,
-                }
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    if clean_id not in _MEMORY_MODELS:
-        raise HTTPException(status_code=404, detail=f"Model '{clean_id}' not found")
-    m = _MEMORY_MODELS[clean_id]
-    if req.display_name is not None:
-        m["display_name"] = req.display_name.strip()
-    if req.description is not None:
-        m["description"] = req.description.strip()
-    if req.supports_thinking is not None:
-        m["supports_thinking"] = bool(req.supports_thinking)
-    if req.supports_vision is not None:
-        m["supports_vision"] = bool(req.supports_vision)
-    if req.is_enabled is not None:
-        m["is_enabled"] = bool(req.is_enabled)
-    return {**m, "name": m["display_name"]}
-
-
-@router.get("/admin/api-keys")
-async def admin_list_api_keys(_admin: Dict[str, Any] = Depends(require_admin)):
-    """List all API keys and their assigned model entitlements."""
-    ensure_seed_data_sync()
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rows = db.query(ApiKeyRecord).order_by(ApiKeyRecord.created_at.desc()).all()
-                return {
-                    "api_keys": [
-                        {
-                            "id": r.id,
-                            "user_id": r.user_id,
-                            "name": r.name,
-                            "key_value": r.key_value,
-                            "key_prefix": r.key_prefix,
-                            "role": r.role,
-                            "allowed_models": r.allowed_models or ["*"],
-                            "default_model": r.default_model,
-                            "allowed_tools": r.allowed_tools or ["*"],
-                            "is_active": bool(r.is_active),
-                            "usage_count": r.usage_count or 0,
-                            "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
-                            "created_at": r.created_at.isoformat() if r.created_at else None,
-                        }
-                        for r in rows
-                    ]
-                }
-        except Exception:
-            pass
-    return {"api_keys": list(_MEMORY_KEYS.values())}
-
-
-@router.post("/admin/api-keys")
-async def admin_create_api_key(
-    req: CreateApiKeyRequest,
-    admin_user: Dict[str, Any] = Depends(require_admin),
-):
-    """Create a new API key (hashed with SHA-256) and assign specific models."""
-    ensure_seed_data_sync()
-    raw_key = (
-        req.custom_key.strip()
-        if req.custom_key and req.custom_key.strip()
-        else f"sk-claude-{secrets.token_urlsafe(18)}"
-    )
-    key_hash = hash_token_sha256(raw_key)
-    prefix = raw_key[:14]
-    role = "admin" if req.role == "admin" else "user"
-    allowed_models = req.allowed_models if req.allowed_models else ["*"]
-    default_model = req.default_model or (
-        allowed_models[0] if allowed_models and allowed_models[0] != "*" else "claude-sonnet-4-6"
-    )
-
-    new_id = uuid7_str()
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                existing = (
-                    db.query(ApiKeyRecord).filter(ApiKeyRecord.key_value == raw_key).first()
-                )
-                if existing:
-                    raise HTTPException(status_code=400, detail="API Key value already exists.")
-                rec = ApiKeyRecord(
-                    id=new_id,
-                    user_id=str(admin_user["id"]),
-                    name=req.name.strip(),
-                    key_value=raw_key,
-                    key_hash=key_hash,
-                    key_prefix=prefix,
-                    role=role,
-                    allowed_models=allowed_models,
-                    default_model=default_model,
-                    allowed_tools=req.allowed_tools or ["*"],
-                    is_active=True,
-                    usage_count=0,
-                )
-                db.add(rec)
-                db.commit()
-                db.refresh(rec)
-                _MEMORY_KEYS[raw_key] = {
-                    "id": rec.id,
-                    "user_id": rec.user_id,
-                    "name": rec.name,
-                    "key_value": rec.key_value,
-                    "key_hash": key_hash,
-                    "key_prefix": rec.key_prefix,
-                    "role": rec.role,
-                    "allowed_models": rec.allowed_models,
-                    "default_model": rec.default_model,
-                    "allowed_tools": rec.allowed_tools,
-                    "is_active": bool(rec.is_active),
-                    "usage_count": rec.usage_count,
-                    "created_at": rec.created_at.isoformat() if rec.created_at else None,
-                }
-                return _MEMORY_KEYS[raw_key]
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    item = {
-        "id": new_id,
-        "user_id": str(admin_user["id"]),
-        "name": req.name.strip(),
-        "key_value": raw_key,
-        "key_hash": key_hash,
-        "key_prefix": prefix,
-        "role": role,
-        "allowed_models": allowed_models,
-        "default_model": default_model,
-        "allowed_tools": req.allowed_tools or ["*"],
-        "is_active": True,
-        "usage_count": 0,
-        "last_used_at": None,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    _MEMORY_KEYS[raw_key] = item
-    return item
-
-
-@router.patch("/admin/api-keys/{key_id}")
-async def admin_update_api_key(
-    key_id: str,
-    req: UpdateApiKeyRequest,
-    _admin: Dict[str, Any] = Depends(require_admin),
-):
-    """Update an API key's name, role, allowed models, default model, or active status."""
-    ensure_seed_data_sync()
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rec = db.query(ApiKeyRecord).filter(ApiKeyRecord.id == key_id).first()
-                if not rec:
-                    raise HTTPException(status_code=404, detail=f"API key '{key_id}' not found")
-                if req.name is not None:
-                    rec.name = req.name.strip()
-                if req.role is not None:
-                    rec.role = "admin" if req.role == "admin" else "user"
-                if req.allowed_models is not None:
-                    rec.allowed_models = req.allowed_models
-                if req.default_model is not None:
-                    rec.default_model = req.default_model
-                if req.allowed_tools is not None:
-                    rec.allowed_tools = req.allowed_tools
-                if req.is_active is not None:
-                    rec.is_active = bool(req.is_active)
-                db.commit()
-                db.refresh(rec)
-                return {
-                    "id": rec.id,
-                    "name": rec.name,
-                    "key_value": rec.key_value,
-                    "key_prefix": rec.key_prefix,
-                    "role": rec.role,
-                    "allowed_models": rec.allowed_models,
-                    "default_model": rec.default_model,
-                    "allowed_tools": rec.allowed_tools,
-                    "is_active": bool(rec.is_active),
-                    "usage_count": rec.usage_count or 0,
-                }
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    for v in _MEMORY_KEYS.values():
-        if v.get("id") == key_id:
-            if req.name is not None:
-                v["name"] = req.name.strip()
-            if req.role is not None:
-                v["role"] = "admin" if req.role == "admin" else "user"
-            if req.allowed_models is not None:
-                v["allowed_models"] = req.allowed_models
-            if req.default_model is not None:
-                v["default_model"] = req.default_model
-            if req.allowed_tools is not None:
-                v["allowed_tools"] = req.allowed_tools
-            if req.is_active is not None:
-                v["is_active"] = bool(req.is_active)
-            return v
-    raise HTTPException(status_code=404, detail=f"API key '{key_id}' not found")
-
-
-@router.delete("/admin/api-keys/{key_id}")
-async def admin_delete_api_key(
-    key_id: str,
-    _admin: Dict[str, Any] = Depends(require_admin),
-):
-    """Delete an API key by UUIDv7 ID."""
-    ensure_seed_data_sync()
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import ApiKeyRecord
-
-            with SessionLocal() as db:
-                rec = db.query(ApiKeyRecord).filter(ApiKeyRecord.id == key_id).first()
-                if not rec:
-                    raise HTTPException(status_code=404, detail=f"API key '{key_id}' not found")
-                db.delete(rec)
-                db.commit()
-                for k in list(_MEMORY_KEYS.keys()):
-                    if _MEMORY_KEYS[k].get("id") == key_id:
-                        del _MEMORY_KEYS[k]
-                return {"deleted": True, "id": key_id}
-        except HTTPException:
-            raise
-        except Exception:
-            pass
-
-    for k in list(_MEMORY_KEYS.keys()):
-        if _MEMORY_KEYS[k].get("id") == key_id:
-            del _MEMORY_KEYS[k]
-            return {"deleted": True, "id": key_id}
-    raise HTTPException(status_code=404, detail=f"API key '{key_id}' not found")
-
-
-def _get_current_api_key_status() -> Tuple[bool, str]:
-    current_key = (
-        os.getenv("UPSTREAM_API_KEY")
-        or getattr(settings, "upstream_api_key", "")
-        or os.getenv("ANTHROPIC_API_KEY")
-        or os.getenv("OPENAI_API_KEY")
-        or ""
-    ).strip()
-    has_key = bool(current_key and current_key != "test")
-    masked_key = ""
-    if has_key:
-        if len(current_key) <= 8:
-            masked_key = "••••••••"
-        else:
-            masked_key = f"{current_key[:4]}••••••••{current_key[-4:]}"
-    return has_key, masked_key
-
-
-@router.get("/admin/settings")
-async def admin_get_settings(_admin: Dict[str, Any] = Depends(require_admin)):
-    """Return upstream proxy configuration and runtime model settings."""
-    has_key, masked_key = _get_current_api_key_status()
-    return {
-        "upstream_url": get_upstream_base_url(),
-        "provider": settings.upstream_provider,
-        "default_model": settings.upstream_default_model,
-        "temperature": settings.upstream_temperature,
-        "recursion_limit": settings.recursion_limit,
-        "has_api_key": has_key,
-        "api_key_masked": masked_key,
-    }
-
-
-@router.put("/admin/settings")
-async def admin_update_settings(
-    req: UpdateUpstreamSettingsRequest,
-    _admin: Dict[str, Any] = Depends(require_admin),
-):
-    """Update runtime upstream proxy URL, provider, default model, temperature, or API key."""
-    from app.agent.llm import clear_user_llm_cache
-
-    if req.upstream_url is not None and req.upstream_url.strip():
-        clean_url = normalize_host_url(req.upstream_url.strip())
-        settings.upstream_url = clean_url
-        os.environ["UPSTREAM_PROXY_URL"] = clean_url
-
-    if req.provider is not None and req.provider.strip():
-        p = req.provider.strip().lower()
-        if p in ("claude", "openai"):
-            settings.upstream_provider = p
-            os.environ["LLM_PROVIDER"] = p
-
-    if req.default_model is not None and req.default_model.strip():
-        settings.upstream_default_model = req.default_model.strip()
-        os.environ["LLM_MODEL"] = req.default_model.strip()
-
-    if req.temperature is not None:
-        settings.upstream_temperature = float(req.temperature)
-        os.environ["LLM_TEMPERATURE"] = str(req.temperature)
-
-    if req.clear_api_key:
-        settings.upstream_api_key = ""
-        os.environ["UPSTREAM_API_KEY"] = ""
-    elif req.api_key is not None and req.api_key.strip():
-        clean_key = req.api_key.strip()
-        settings.upstream_api_key = clean_key
-        os.environ["UPSTREAM_API_KEY"] = clean_key
-
-    clear_user_llm_cache(None)
-    return await admin_get_settings(_admin)
-
-
-@router.post("/admin/settings/test")
-async def admin_test_upstream_connection(
-    req: UpdateUpstreamSettingsRequest,
-    _admin: Dict[str, Any] = Depends(require_admin),
-):
-    """Test connectivity to upstream proxy and validate API key by querying models endpoint."""
-    raw_url = req.upstream_url.strip() if req.upstream_url and req.upstream_url.strip() else get_upstream_base_url()
-    target_url = normalize_host_url(raw_url).rstrip("/")
-
-    target_key = (
-        req.api_key.strip()
-        if req.api_key is not None and req.api_key.strip()
-        else (
-            os.getenv("UPSTREAM_API_KEY")
-            or getattr(settings, "upstream_api_key", "")
-            or os.getenv("ANTHROPIC_API_KEY")
-            or os.getenv("OPENAI_API_KEY")
-            or ""
-        ).strip()
-    )
-    if req.clear_api_key:
-        target_key = ""
-
-    headers: Dict[str, str] = {}
-    if target_key and target_key != "test":
-        headers["Authorization"] = f"Bearer {target_key}"
-
-    candidate_urls = [
-        f"{target_url}/v1/models",
-        f"{target_url}/models",
-    ]
-    seen = set()
-    urls = []
-    for u in candidate_urls:
-        if u not in seen:
-            seen.add(u)
-            urls.append(u)
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        last_error = None
-        for url in urls:
-            try:
-                resp = await client.get(url, headers=headers)
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    raw_list = payload.get("data", []) if isinstance(payload, dict) else []
-                    model_count = len(raw_list) if isinstance(raw_list, list) else 0
-                    return {
-                        "ok": True,
-                        "status_code": 200,
-                        "message": f"Kết nối thành công! Đã phát hiện {model_count} models từ {url}.",
-                        "url": url,
-                        "model_count": model_count,
-                    }
-                else:
-                    last_error = f"HTTP {resp.status_code}: {resp.text[:150]}"
-            except Exception as e:
-                last_error = str(e)
-        return {
-            "ok": False,
-            "message": f"Không thể kết nối tới upstream proxy ({last_error or 'Lỗi không xác định'}).",
-        }

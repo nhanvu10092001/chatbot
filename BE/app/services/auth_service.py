@@ -212,6 +212,7 @@ def ensure_seed_data_sync() -> None:
                         existing_u.failed_login_attempts = 0
                         existing_u.locked_until = None
                         existing_u.is_active = True
+                        existing_u.password_hash = hash_password(u["raw_password"])
                 db.commit()
             except Exception as ue:
                 db.rollback()
