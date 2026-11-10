@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -65,32 +66,34 @@ function extractErrorMessage(data: any, fallback: string): string {
   return fallback;
 }
 
-const DEFAULT_WORKSPACE_ACCOUNTS = [
-  {
-    username: 'admin',
-    email: 'admin@claude.local',
-    password: 'admin123',
-    label: 'Admin Console',
-    badge: 'ADMIN',
-    roleDesc: 'Full Workspace & Admin',
-  },
-  {
-    username: 'pro_user',
-    email: 'pro@claude.local',
-    password: 'ProUser2026!',
-    label: 'Claude Pro User',
-    badge: 'PRO',
-    roleDesc: 'Flagship Reasoning Models',
-  },
-  {
-    username: 'fast_user',
-    email: 'fast@claude.local',
-    password: 'FastUser2026!',
-    label: 'Claude Fast User',
-    badge: 'FAST',
-    roleDesc: 'Daily Fast Models',
-  },
-];
+const DEFAULT_WORKSPACE_ACCOUNTS = import.meta.env.DEV
+  ? [
+      {
+        username: 'admin',
+        email: 'admin@claude.local',
+        password: 'admin123',
+        label: 'Admin Console',
+        badge: 'ADMIN',
+        roleDesc: 'Full Workspace & Admin',
+      },
+      {
+        username: 'pro_user',
+        email: 'pro@claude.local',
+        password: 'ProUser2026!',
+        label: 'Claude Pro User',
+        badge: 'PRO',
+        roleDesc: 'Flagship Reasoning Models',
+      },
+      {
+        username: 'fast_user',
+        email: 'fast@claude.local',
+        password: 'FastUser2026!',
+        label: 'Claude Fast User',
+        badge: 'FAST',
+        roleDesc: 'Daily Fast Models',
+      },
+    ]
+  : [];
 
 export default function LoginScreen({
   apiBase,
@@ -613,48 +616,50 @@ export default function LoginScreen({
                 </form>
 
                 {/* Default Seeded Workspace Accounts (1-Click Sign In with Masked Passwords) */}
-                <div className="pt-3 border-t border-[#E5E0D6] dark:border-zinc-800 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowDemoSection((v) => !v)}
-                    className="w-full flex items-center justify-between text-[11px] text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white cursor-pointer"
-                  >
-                    <span className="font-medium">Tài khoản trải nghiệm nhanh (1-Click Quick Sign In)</span>
-                    {showDemoSection ? (
-                      <ChevronUp className="size-3.5" />
-                    ) : (
-                      <ChevronDown className="size-3.5" />
+                {import.meta.env.DEV && (
+                  <div className="pt-3 border-t border-[#E5E0D6] dark:border-zinc-800 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowDemoSection((v) => !v)}
+                      className="w-full flex items-center justify-between text-[11px] text-[#5b5950] dark:text-zinc-400 hover:text-[#141413] dark:hover:text-white cursor-pointer"
+                    >
+                      <span className="font-medium">Tài khoản trải nghiệm nhanh (1-Click Quick Sign In)</span>
+                      {showDemoSection ? (
+                        <ChevronUp className="size-3.5" />
+                      ) : (
+                        <ChevronDown className="size-3.5" />
+                      )}
+                    </button>
+                    {showDemoSection && (
+                      <div className="grid grid-cols-3 gap-2">
+                        {DEFAULT_WORKSPACE_ACCOUNTS.map((acc) => (
+                          <button
+                            key={acc.username}
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() => {
+                              setIdentifier(acc.username);
+                              setPassword(acc.password);
+                              performCredentialLogin(acc.username, acc.password);
+                            }}
+                            className="flex flex-col items-start p-2 rounded-xl bg-[#EAE4D3]/55 dark:bg-zinc-800/70 hover:bg-[#EAE4D3] dark:hover:bg-zinc-800 border border-[#DCD4C2] dark:border-zinc-700 text-left transition cursor-pointer disabled:opacity-50"
+                            title={`Đăng nhập nhanh vai trò ${acc.label}`}
+                          >
+                            <span className="text-[10px] font-mono font-semibold text-[#c96442]">
+                              {acc.badge}
+                            </span>
+                            <span className="text-xs font-medium truncate w-full">
+                              {acc.username}
+                            </span>
+                            <span className="text-[10px] text-[#5b5950] dark:text-zinc-400 truncate w-full">
+                              {acc.roleDesc}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     )}
-                  </button>
-                  {showDemoSection && (
-                    <div className="grid grid-cols-3 gap-2">
-                      {DEFAULT_WORKSPACE_ACCOUNTS.map((acc) => (
-                        <button
-                          key={acc.username}
-                          type="button"
-                          disabled={isLoading}
-                          onClick={() => {
-                            setIdentifier(acc.username);
-                            setPassword(acc.password);
-                            performCredentialLogin(acc.username, acc.password);
-                          }}
-                          className="flex flex-col items-start p-2 rounded-xl bg-[#EAE4D3]/55 dark:bg-zinc-800/70 hover:bg-[#EAE4D3] dark:hover:bg-zinc-800 border border-[#DCD4C2] dark:border-zinc-700 text-left transition cursor-pointer disabled:opacity-50"
-                          title={`Đăng nhập nhanh vai trò ${acc.label}`}
-                        >
-                          <span className="text-[10px] font-mono font-semibold text-[#c96442]">
-                            {acc.badge}
-                          </span>
-                          <span className="text-xs font-medium truncate w-full">
-                            {acc.username}
-                          </span>
-                          <span className="text-[10px] text-[#5b5950] dark:text-zinc-400 truncate w-full">
-                            {acc.roleDesc}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 {/* Collapsible Personal API Key Option */}
                 <div className="pt-3 border-t border-[#E5E0D6] dark:border-zinc-800">
