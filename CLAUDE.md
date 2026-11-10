@@ -88,15 +88,12 @@ The system uses an **event-driven and out-of-process microservice architecture**
 
 ### Backend Architecture (`BE/`)
 - **Zero-Trust Authentication & Multi-Tenant Isolation (`BE/app/auth/`)**:
-  - **Mandatory Authentication**: Every user must authenticate via Email/Username + Password (`POST /api/auth/login` or `POST /api/auth/register`) or Personal/Enterprise API Key (`X-API-Key` / `Bearer`). Anonymous fallback is disabled across all REST and WebSocket endpoints.
+  - **Mandatory Authentication**: Every user must authenticate via Email/Username + Password (`POST /api/auth/login` or `POST /api/auth/register`). Client/Enterprise API keys (`X-API-Key`) and anonymous fallback have been completely removed. Web authentication strictly uses pure Zero-Trust Dual-Token (JWT Access Token in memory + rotating HttpOnly refresh cookie).
   - **Dual-Token Cryptographic Engine (`BE/app/auth/security.py`, `BE/app/auth/dependencies.py`)**:
     - **Password Hashing**: `Argon2id` (`argon2-cffi` with RFC-compliant fallback) + password policy enforcement.
     - **Short-Lived JWT Access Token (`HS256`, 15m TTL)**: Held strictly in frontend memory (`FE/src/authClient.ts`) to prevent XSS token theft; includes `sub` (`user_id`), `role`, `sid`, and `jti`.
     - **Rotating `HttpOnly` Refresh Token Cookie (`claude_refresh_token`, 14d TTL)**: 384-bit CSPRNG token stored as a `SHA-256` digest in `auth_sessions` (`AuthSessionRecord`) with `token_family_id` tracking. If a rotated refresh token is replayed, the entire token family is immediately revoked (**Token Family Reuse Detection**).
     - **Brute-Force Protection**: Locks account for 15 minutes (`HTTP 423 Locked`) after 5 consecutive failed password attempts; Admins can unlock accounts via `PATCH /api/admin/users/{user_id}`.
-  - **Single Admin & Centralized Key Issuance RBAC**:
-    - Regular users are strictly prohibited from generating personal API keys (`POST /api/auth/api-keys` returns `403 Forbidden`); only Admins can create and manage API keys for users or services.
-    - Personal API Keys UI tab in `SettingsModal` is conditionally rendered only for Admin accounts (`authSession?.role === 'admin'`).
   - **Per-User LangChain LLM Provider Architecture (Strict No-Fallback)**:
     - **No Global System LLM**: All system default LLM configurations have been completely eliminated from `.env`, `graph_rag_config.yaml`, and `BE/app/config.py`. The application operates on a strict per-user basis.
     - **Self-Configuration for Every User**: Every user (including Admin) configures their own LLM Provider, Host/Base URL, API Key, and Model via Settings (`SettingsModal` -> tab "Nhà cung cấp AI").
@@ -114,8 +111,6 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - **Strict Dynamic Model Guardrail & Zero-Fallback Policy**:
       - Users cannot manually enter arbitrary model names. Models are dynamically fetched live from the provider API + host via `POST /api/user/llm-settings/models` (or read from cached models).
       - **Strict No-Fallback**: The system contains NO fake, mock, or alias models. Presets such as `gemini-4-argon-*`, `Fable 5 argon`, `Opus 5 - 3.8 flash`, `claude-opus-4-7/4-8`, and `claude-haiku-*` are completely removed.
-      - **Live Discovery Only**: Upstream models are retrieved exclusively from the active upstream proxy (`:8080`). If the proxy is unreachable or returns no models, the check strictly returns `status: "fail"` (HTTP 502) rather than falling back to default presets.
-      - **Automatic Pruning**: During synchronization (`sync_live_models_to_db`), any models not returned by the live proxy are automatically purged from PostgreSQL `upstream_models`.
       - **UI Guardrail & Error Isolation**: If no models are authorized or available, the UI displays an empty indicator with no fallback mock selection. Crucially, validation errors from third-party LLM providers (e.g. invalid Anthropic or OpenAI API keys) return `HTTP 400 Bad Request` instead of `HTTP 401 Unauthorized` so that the frontend's Zero-Trust Fetch Interceptor does not mistake third-party API key failures for chatbot session expiration (`forceExpireToLogin`).
     - **Admin Monitoring & Self-Configuration**: Admins can inspect each user's configured provider, host, model, and masked API key in the Admin Console (`/api/admin/users`), reveal or copy the API key via `GET /api/admin/users/{user_id}/api-key`, and configure their own personal LLM settings through the standard Settings modal.
     - **Strict Gatekeeping**: If a user attempts to chat or send a message without configuring an LLM, the frontend displays a warning banner and prompts the user to configure their settings; the backend strictly rejects the execution with `RuntimeError` (`LLM_NOT_CONFIGURED`) without falling back to any default.
@@ -127,9 +122,9 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - **Per-User Multi-Tenant Isolation**: All user data tables (`files`, `user_memories`, `daily_tasks`, `projects`, `custom_skills`, `chat_threads`) and LangGraph Agent tools (`RunnableConfig["configurable"]["user_id"]`) are strictly isolated by `user_id`.
 - **UUIDv7 & Domain Data Models (`BE/app/utils/uuid7.py`, `BE/app/models/`)**:
   - Domain-driven SQLAlchemy ORM package (`BE/app/models/`) replacing the legacy monolithic `models.py`:
-    - `BE/app/models/auth.py`: `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ApiKeyRecord` (`api_keys`).
+    - `BE/app/models/auth.py`: `User` (`users`), `AuthSessionRecord` (`auth_sessions`).
     - `BE/app/models/storage.py`: `StorageFile` (`files`), `Document` alias, `FileStatus`, `FileTypeCategory`.
-    - `BE/app/models/workspace.py`: `UpstreamModelConfig` (`upstream_models`), `CustomSkill` (`custom_skills`), `ProjectWorkspace` (`projects`), `ChatThread` (`chat_threads`).
+    - `BE/app/models/workspace.py`: `CustomSkill` (`custom_skills`), `ProjectWorkspace` (`projects`), `ChatThread` (`chat_threads`).
     - `BE/app/models/memory.py`: `UserMemory` (`user_memories`), `DailyTask` (`daily_tasks`), `MemoryCategory`, `TaskStatus`, `TaskPriority`.
     - `BE/app/models/__init__.py`: Barrel export of all ORM models and enums.
   - RFC 9562 time-ordered `uuid7_str()` generator used as the primary key (`String(36)`) for `User` (`users`), `AuthSessionRecord` (`auth_sessions`), `ChatThread` (`chat_threads`), `StorageFile` (`files`), `UserMemory` (`user_memories`), and `DailyTask` (`daily_tasks`).
@@ -142,8 +137,6 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `user_id` (multi-tenant owner), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
   - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts (`id` UUIDv7, `user_id`, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
   - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks (`id` UUIDv7, `user_id`, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
-  - `ApiKeyRecord` (`__tablename__ = "api_keys"`): Stores Enterprise/Personal API keys (`id` UUIDv7, `user_id`, `name`, `key_value`, `key_hash` SHA-256, `key_prefix`, `role` [`admin` | `user`], `allowed_models` JSONB, `default_model`, `allowed_tools` JSONB, `allowed_skills` JSONB, `is_active`, `usage_count`, `last_used_at`).
-  - `UpstreamModelConfig` (`__tablename__ = "upstream_models"`): Stores models discovered from the live upstream proxy (`http://host.docker.internal:8080/v1/models`) along with admin display names, descriptions, capability flags (`supports_thinking`, `supports_vision`, `supports_tools`), and `is_enabled` status.
   - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `user_id`, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
   - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `user_id`, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
 - **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
@@ -183,7 +176,7 @@ The system uses an **event-driven and out-of-process microservice architecture**
 - **Services & Routers (`BE/app/services/`, `BE/app/routers/`, `BE/app/schemas/`)**:
   - **Domain Services (`BE/app/services/`)**:
     - `llm_provider_service.py`: Centralized LangChain multi-provider management (10 providers: OpenAI, Anthropic, Google Gemini, Groq, Mistral, Ollama, DeepSeek, OpenRouter, Together AI, Custom OpenAI). Handles dynamic model catalog querying (`fetch_provider_models`), per-user LangChain model construction (`build_user_langchain_model`), user configuration persistence, and secure API key masking (`mask_api_key`).
-    - `auth_service.py`: Default user/API key seeding, upstream model discovery (`discover_upstream_models`, `sync_upstream_models_to_db`), and model entitlement computation (`get_authorized_models_for_key`, `get_authorized_models_for_user`).
+    - `auth_service.py`: Default user seeding, user management, and model entitlement computation (`get_authorized_models_for_user`).
     - `workspace_service.py`: Claude Writing Styles (`RESPONSE_STYLES`), dynamic skill resolution (`get_all_skills_Async`, `build_skills_system_addendum`), and Project custom instructions (`get_project_system_addendum`).
     - `chat_stream_service.py`: WebSocket/SSE LangGraph execution with per-user dynamic graph compilation and LLM resolution, multimodal message attachment injection, semantic cache lookup/store, Langfuse tracing, and background AI title generation.
     - `document_service.py`, `file_storage.py`, `clip_client.py`, `mq_producer_service.py`, `semantic_cache.py`, `registry.py`.
@@ -191,8 +184,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - `user_router.py`: User-facing LLM Provider & Model settings endpoints (`GET /api/user/llm-settings/providers`, `GET /api/user/llm-settings`, `POST /api/user/llm-settings/fetch-models`, `PUT /api/user/llm-settings`, `DELETE /api/user/llm-settings`).
     - `document_router.py`: Exposes `/api/files` (and `/api/documents` aliases) for 50MB multi-format uploads, synchronous thumbnail/preview extraction, content/thumbnail streaming, chat attachments, and deletion.
     - `memory_router.py`: Exposes `/api/memories` & `/api/tasks` (`GET`, `POST`, `PATCH`, `DELETE`).
-    - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`, and `/api/auth/api-keys` Personal API Key CRUD).
-    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/models`, `/api/admin/models/sync`, `/api/admin/api-keys`, `/api/admin/settings`). Admin settings read/write the **upstream proxy config** fields (`upstream_provider`, `upstream_default_model`, `upstream_temperature`, `upstream_api_key`, `upstream_url`) defined in `BE/app/config.py` — these are for model-catalog discovery only, not per-user chat LLMs.
+    - `auth_router.py`: Zero-Trust Dual-Token authentication (`/api/auth/register`, `/api/auth/login` with `remember_me`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`, `/api/auth/me`, `PATCH /api/auth/profile`, `/api/auth/sessions`, `/api/auth/change-password`, `/api/auth/forgot-password`, `/api/auth/reset-password`).
+    - `admin_router.py`: Enterprise Admin Console endpoints (`/api/admin/users` with LLM provider/key monitoring, `GET /api/admin/users/{user_id}/api-key` with key reveal, `/api/admin/overview`, `/api/admin/tools`, `/api/admin/skills`).
     - `workspace_router.py`: Claude Capabilities, Skills, Projects, Chat Threads, Title Generator, and Prompt Enhancer (`/api/capabilities`, `/api/skills`, `/api/projects`, `/api/chat/threads`, `/api/chat/generate-title`, `/api/chat/enhance-prompt`).
     - `chat_router.py`: Slimmed WebSocket (`/ws/chat`) and REST (`/api/chat`) streaming endpoints delegating to `chat_stream_service.py` with strict `is_llm_api_key_configured(user_id)` gatekeeping.
     - `webhook_router.py`: HMAC-SHA256 task-complete webhook receiver from background Kafka workers.
@@ -207,8 +200,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `authClient.ts`: In-memory JWT access token store (`getAccessToken`, `setAccessToken`, `clearAccessToken`), silent token refresh via `HttpOnly` refresh cookie (`refreshAccessToken`), strict browser cookie enforcement (`X-Browser-Session: 1`), and automatic `window.fetch` interceptor (`installAuthFetchInterceptor`) for `Authorization: Bearer` header injection, 401 silent retry, and instant redirect to `LoginScreen` on cookie deletion/expiration.
   - `App.tsx`: Central state orchestrator with Zero-Trust auth gate, WebSocket streaming client with explicit in-frame auth handshake (`{ type: "auth", token }`, token never leaked in URL), non-blocking Toast notification system, optimized 15s visibility-aware document polling, and optimized artifact extraction memoization.
   - `LoginScreen.tsx`: Mandatory Zero-Trust Claude editorial Login, Self-Registration & Account Recovery UI with Dark Mode toggle, Remember Me (14-day persistent vs session cookie), Caps Lock detection, Forgot/Reset Password (6-digit OTP), Self-Registration with live password strength meter, mobile touch autoFocus prevention, responsive auto-fit demo accounts grid, and environment-gated demo credentials (`import.meta.env.DEV`).
-  - `SettingsModal.tsx`: 5-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management; and `Personal API Keys` self-service management for Admins).
-  - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx` with user LLM provider monitoring & API key reveal/copy, `AdminApiKeysTab.tsx`, `AdminModelsTab.tsx`, `AdminSettingsTab.tsx`, `AdminOverviewTab.tsx`): Modular 5-tab Enterprise Admin Console.
+  - `SettingsModal.tsx`: 4-tab Settings, Account & Security Hub (`Nhà cung cấp AI` with dynamic DB-backed provider dropdown selection with search, host endpoint, live API model fetching & strict dropdown selection; `Prompt & Model`; `Hồ sơ (Profile)`; `Bảo mật & Thiết bị` with password change & active device session management).
+  - `AdminDashboardModal.tsx` & `components/admin/` (`AdminUsersTab.tsx` with user LLM provider monitoring & API key reveal/copy, `AdminOverviewTab.tsx`): Modular 2-tab Enterprise Admin Console.
   - `ArtifactPanel.tsx`: Split-Screen Claude Artifacts Workspace rendering live sandboxed `HTML/CSS/JS`, `SVG`, `Mermaid`, `Markdown`, and syntax-highlighted `Code` tabs with multi-artifact switcher, Copy, Download, and Fullscreen toggle.
   - `SkillsModal.tsx`, `ProjectsModal.tsx`, `MemoryTasksModal.tsx`, `CommandPaletteModal.tsx`: Modals for browsing/creating Claude Skills (`/slug`), managing Claude Projects (custom instructions + scoped UUIDv7 files), managing Personal Memories & Daily Tasks, and `Cmd/Ctrl + K` global Command Palette.
   - `FileStorageModal.tsx`: Unified Project Knowledge & File Storage Manager modal with category tabs (`All`, `Docs`, `Images`, `Code`, `Sheets & Slides`), multi-file drag-and-drop upload, UUIDv7 copy badge, chat scope checkboxes, and an **Extracted Data Inspector** panel.
@@ -334,22 +327,6 @@ docker compose up postgres minio kafka kafka-init clip-service langfuse -d
   python -m workers.dlq_scheduler
   ```
 
-
----
-
-## Configuration: Upstream Proxy Settings
-
-`BE/app/config.py` `Settings` class exposes these fields for the **upstream model-catalog proxy** (admin model discovery only — NOT per-user chat LLMs):
-
-| Field | Env Var | Purpose |
-|---|---|---|
-| `upstream_provider` | `LLM_PROVIDER` | Proxy type hint: `"claude"` or `"openai"` |
-| `upstream_default_model` | `LLM_MODEL` | Reference model for admin display |
-| `upstream_temperature` | `LLM_TEMPERATURE` | Admin-managed default temperature |
-| `upstream_api_key` | `UPSTREAM_API_KEY` | API key for the upstream proxy |
-| `upstream_url` | `UPSTREAM_PROXY_URL` | Base URL e.g. `http://host.docker.internal:8080` |
-
-> **Do NOT confuse these with per-user LLM settings.** Per-user LLM configs live in `users.llm_provider`, `users.llm_host`, `users.llm_api_key`, `users.llm_model` (PostgreSQL) and are managed via `llm_provider_service.py`.
 
 ---
 
