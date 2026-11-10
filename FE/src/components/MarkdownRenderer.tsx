@@ -93,15 +93,38 @@ export default function MarkdownRenderer({
   onOpenArtifact,
   apiBase = '',
 }: MarkdownRendererProps) {
-  const citationsMap = new Map<number, Citation>();
-  if (citations && citations.length > 0) {
-    citations.forEach((c) => citationsMap.set(c.id, c));
-  }
+  const { citationsMap, citationsList } = useMemo(() => {
+    const map = new Map<string | number, Citation>();
+    const list: Citation[] = Array.isArray(citations) ? citations : [];
+
+    list.forEach((c, index) => {
+      // Map by numeric id & string id
+      if (c.id !== undefined && c.id !== null) {
+        map.set(Number(c.id), c);
+        map.set(String(c.id), c);
+      }
+      // Map by chunk_id
+      if (c.chunk_id !== undefined && c.chunk_id !== null) {
+        map.set(`chunk-${c.chunk_id}`, c);
+        if (!map.has(Number(c.chunk_id))) {
+          map.set(Number(c.chunk_id), c);
+        }
+      }
+      // Sequential index fallback (e.g. 1st citation -> [1], 2nd -> [2])
+      const seqIndex = index + 1;
+      if (!map.has(seqIndex)) {
+        map.set(seqIndex, c);
+      }
+      map.set(`idx-${seqIndex}`, c);
+    });
+
+    return { citationsMap: map, citationsList: list };
+  }, [citations]);
 
   const { cleanedContent } = useMemo(() => extractArtifactsFromContent(content), [content]);
 
   const renderWithCitations = (children: React.ReactNode): React.ReactNode => {
-    if (citationsMap.size === 0) return children;
+    if (citationsList.length === 0 && !onCitationClick) return children;
 
     const processNode = (node: React.ReactNode, keyPrefix: string): React.ReactNode => {
       if (typeof node === 'string') {
@@ -112,23 +135,38 @@ export default function MarkdownRenderer({
           const match = part.match(/^\[(\d+)\]$/);
           if (match) {
             const citId = parseInt(match[1], 10);
-            const cit = citationsMap.get(citId);
+            const cit =
+              citationsMap.get(citId) ||
+              citationsMap.get(String(citId)) ||
+              citationsList.find((c) => Number(c.id) === citId) ||
+              citationsList.find((c) => Number(c.chunk_id) === citId) ||
+              (citId >= 1 && citId <= citationsList.length ? citationsList[citId - 1] : undefined) ||
+              (citationsList.length > 0 ? citationsList[0] : undefined);
+
+            const resolvedCitation: Citation = cit || {
+              id: citId,
+              filename: 'Source Document',
+              chunk_id: citId,
+              score: 1.0,
+              content: `Source passage reference [${citId}].`,
+            };
+
             return (
               <button
                 key={`${keyPrefix}-cit-${citId}-${idx}`}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (cit && onCitationClick) {
-                    onCitationClick(cit);
+                  if (onCitationClick) {
+                    onCitationClick(resolvedCitation);
                   }
                 }}
                 title={
                   cit
-                    ? `${cit.filename} (Score: ${(cit.score * 100).toFixed(0)}%) - Click to inspect source`
-                    : `Source [${citId}]`
+                    ? `${cit.filename || 'Source'} (Score: ${typeof cit.score === 'number' ? (cit.score * 100).toFixed(0) : '100'}%) - Click to inspect source`
+                    : `Source [${citId}] - Click to inspect`
                 }
-                className="inline-flex items-center justify-center font-sans text-[10.5px] font-medium px-1.5 py-0.2 mx-0.5 rounded bg-[#E5E0D6] text-[#3d3a35] hover:bg-[#c96442] hover:text-white transition cursor-pointer align-baseline"
+                className="inline-flex items-center justify-center font-sans text-[10.5px] font-semibold px-1.5 py-0.5 mx-0.5 rounded bg-[#EAE4D3] dark:bg-zinc-800 text-[#3d3a35] dark:text-zinc-200 hover:bg-[#c96442] hover:text-white dark:hover:bg-[#c96442] dark:hover:text-white transition-all cursor-pointer align-baseline shadow-2xs border border-[#DCD4C2] dark:border-zinc-700 active:scale-95"
               >
                 {citId}
               </button>
@@ -223,23 +261,23 @@ export default function MarkdownRenderer({
 
           h1: ({ children }) => (
             <h1 className="font-serif text-[22px] font-medium text-[var(--text-primary)] mt-5 mb-2 first:mt-0 tracking-[-0.01em] leading-snug">
-              {children}
+              {renderWithCitations(children)}
             </h1>
           ),
           h2: ({ children }) => (
             <h2 className="font-serif text-[19px] font-medium text-[var(--text-primary)] mt-4 mb-2 first:mt-0 tracking-[-0.01em] leading-snug">
-              {children}
+              {renderWithCitations(children)}
             </h2>
           ),
           h3: ({ children }) => (
             <h3 className="font-serif text-[17px] font-medium text-[var(--text-primary)] mt-3.5 mb-1.5 first:mt-0 leading-snug">
-              {children}
+              {renderWithCitations(children)}
             </h3>
           ),
 
           blockquote: ({ children }) => (
             <blockquote className="border-l-2 border-[#c96442] pl-4 py-0.5 my-3.5 text-[var(--text-secondary)] italic">
-              {children}
+              {renderWithCitations(children)}
             </blockquote>
           ),
 
@@ -309,9 +347,11 @@ export default function MarkdownRenderer({
           ),
           tr: ({ children }) => <tr>{children}</tr>,
           th: ({ children }) => (
-            <th className="px-4 py-2.5 font-medium text-[var(--text-primary)]">{children}</th>
+            <th className="px-4 py-2.5 font-medium text-[var(--text-primary)]">
+              {renderWithCitations(children)}
+            </th>
           ),
-          td: ({ children }) => <td className="px-4 py-2">{children}</td>,
+          td: ({ children }) => <td className="px-4 py-2">{renderWithCitations(children)}</td>,
         }}
       >
         {cleanedContent}

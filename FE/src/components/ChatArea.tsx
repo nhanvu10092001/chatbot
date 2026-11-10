@@ -479,6 +479,8 @@ export default function ChatArea({
         citation={selectedCitation}
         isOpen={isCitationModalOpen}
         onClose={() => setIsCitationModalOpen(false)}
+        apiBase={apiBase}
+        scopedFileIds={selectedFileIds}
       />
     </section>
   );

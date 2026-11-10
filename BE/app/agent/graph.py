@@ -76,10 +76,11 @@ def get_compiled_graph(
     temperature: Optional[float] = None,
     enabled_tools: Optional[List[str]] = None,
     user_id: Optional[str] = None,
+    thinking_mode: bool = False,
 ):
     """Retrieve or build a compiled LangGraph agent graph for the specified configuration and user.
 
-    Caches graphs dynamically by (user_id, model_id, temperature, enabled_tools).
+    Caches graphs dynamically by (user_id, model_id, temperature, enabled_tools, thinking_mode).
     """
     tools_key = (
         ("*",)
@@ -91,6 +92,7 @@ def get_compiled_graph(
         (model_id or "").strip(),
         round(float(temperature), 2) if temperature is not None else -1.0,
         tools_key,
+        bool(thinking_mode),
     )
     with _lock:
         if cache_key in _dynamic_graphs:
@@ -100,6 +102,7 @@ def get_compiled_graph(
             temperature=temperature,
             enabled_tools=list(tools_key) if tools_key != ("*",) else None,
             user_id=user_id,
+            thinking_mode=thinking_mode,
         )
         _dynamic_graphs[cache_key] = built
         return built
@@ -110,6 +113,7 @@ def _build_graph(
     temperature: Optional[float] = None,
     enabled_tools: Optional[List[str]] = None,
     user_id: Optional[str] = None,
+    thinking_mode: bool = False,
 ):
     from app.services.registry import get_services
     from app.agent.llm import get_llm_for_model
@@ -126,7 +130,12 @@ def _build_graph(
     services = get_services()
     cfg = services.rag_config
 
-    active_llm = get_llm_for_model(model_id=model_id, temperature=temperature, user_id=user_id)
+    active_llm = get_llm_for_model(
+        model_id=model_id,
+        temperature=temperature,
+        user_id=user_id,
+        thinking_mode=thinking_mode,
+    )
 
     agent_tools = get_agent_tools(enabled_tool_names=enabled_tools)
 

@@ -30,33 +30,50 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
     import re
 
     citations: List[dict[str, Any]] = []
+    if not output_str or "<passage" not in output_str:
+        return citations
 
-    xml_pattern = re.compile(
-        r'<passage\s+id=[\"\'](\d+)[\"\']\s+file=[\"\']([^\"\']+)[\"\']\s+chunk=[\"\'](\d+)[\"\']([^>]*)>([\s\S]*?)</passage>'
-    )
+    xml_pattern = re.compile(r'<passage\s+([^>]*?)>([\s\S]*?)</passage>', re.IGNORECASE)
     for match in xml_pattern.finditer(output_str):
         try:
-            p_id = int(match.group(1))
-            fname = match.group(2).strip()
-            chunk_id = int(match.group(3))
-            attrs_raw = match.group(4) or ""
-            content = match.group(5).strip()
+            attrs_raw = match.group(1) or ""
+            content = match.group(2).strip()
+
+            id_m = re.search(r'id=["\']?(\d+)["\']?', attrs_raw)
+            p_id = int(id_m.group(1)) if id_m else (len(citations) + 1)
+
+            file_m = re.search(r'file=["\']([^"\']+)["\']', attrs_raw)
+            fname = file_m.group(1).strip() if file_m else "unknown"
+
+            chunk_m = re.search(r'chunk=["\']?(\d+)["\']?', attrs_raw)
+            chunk_id = int(chunk_m.group(1)) if chunk_m else 0
+
+            file_id_m = re.search(r'file_id=["\']([^"\']+)["\']', attrs_raw)
+            file_id = file_id_m.group(1).strip() if file_id_m else ""
 
             score_dict: dict[str, Any] = {}
-            file_id = ""
-            attr_pattern = re.compile(r'(\w+)=[\"\']([^\"\']+)[\"\']')
+            attr_pattern = re.compile(r'([a-zA-Z_0-9]+)=["\']([^"\']+)["\']')
             for attr_m in attr_pattern.finditer(attrs_raw):
                 k = attr_m.group(1)
                 v = attr_m.group(2)
-                if k == "file_id":
-                    file_id = v
+                if k in ("file_id", "id", "file", "chunk"):
                     continue
                 try:
                     score_dict[k] = float(v)
                 except ValueError:
                     score_dict[k] = v
 
-            primary_score = score_dict.get("rerank") or score_dict.get("rrf") or score_dict.get("sim") or 1.0
+            primary_score = (
+                score_dict.get("rerank")
+                or score_dict.get("rrf")
+                or score_dict.get("sim")
+                or 1.0
+            )
+            try:
+                numeric_score = float(primary_score)
+            except (ValueError, TypeError):
+                numeric_score = 1.0
+
             citations.append(
                 {
                     "id": p_id,
@@ -64,8 +81,8 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
                     "filename": fname,
                     "chunk_id": chunk_id,
                     "scores": score_dict,
-                    "score": float(primary_score) if isinstance(primary_score, (int, float)) else 1.0,
-                    "content": content[:1200],
+                    "score": numeric_score,
+                    "content": content[:1500],
                 }
             )
         except Exception as e:
@@ -209,6 +226,13 @@ def _build_turn_feature_directives(cfg_dict: dict[str, Any]) -> str:
             "first think through the problem step-by-step inside `<thinking>...</thinking>` tags, "
             "then provide your clear, comprehensive final answer after `</thinking>`.\n"
             "</extended_thinking_mode>"
+        )
+    else:
+        blocks.append(
+            "<no_thinking_mode>\n"
+            "Extended Thinking is DISABLED for this turn. Provide your direct, clear, and comprehensive answer immediately. "
+            "Do NOT include <thinking>...</thinking> or <think>...</think> tags or preliminary chain-of-thought blocks.\n"
+            "</no_thinking_mode>"
         )
 
     return "\n\n".join(blocks)
@@ -575,7 +599,12 @@ async def stream_chat_to_ws(
                 route_res = get_router_service().route(last_user_msg)
                 if route_res.route == "direct":
                     logger.info(f"Direct conversation route selected ({route_res.reason}) for: '{last_user_msg[:50]}'")
-                    llm = get_llm_for_model(model_id=effective_model_id, temperature=temperature, user_id=user_id)
+                    llm = get_llm_for_model(
+                        model_id=effective_model_id,
+                        temperature=temperature,
+                        user_id=user_id,
+                        thinking_mode=thinking_mode,
+                    )
                     direct_msgs = sanitize_and_normalize_messages(messages)
                     if not direct_msgs:
                         direct_msgs = [HumanMessage(content=last_user_msg)]
@@ -631,14 +660,14 @@ async def stream_chat_to_ws(
                         if r_content and isinstance(r_content, str):
                             chunk_thinking += r_content
 
-                        if chunk_thinking:
+                        if chunk_thinking and thinking_mode:
                             t_payload: dict[str, Any] = {"type": "thinking_delta", "content": chunk_thinking}
                             if session_id:
                                 t_payload["session_id"] = session_id
                             await websocket.send_json(t_payload)
                         if chunk_text:
                             t_out, txt_out = direct_splitter.feed(chunk_text)
-                            if t_out:
+                            if t_out and thinking_mode:
                                 t_payload = {"type": "thinking_delta", "content": t_out}
                                 if session_id:
                                     t_payload["session_id"] = session_id
@@ -655,7 +684,7 @@ async def stream_chat_to_ws(
                                 await websocket.send_json(txt_payload)
 
                     rem_think, rem_txt = direct_splitter.flush()
-                    if rem_think:
+                    if rem_think and thinking_mode:
                         t_payload = {"type": "thinking_delta", "content": rem_think}
                         if session_id:
                             t_payload["session_id"] = session_id
@@ -736,6 +765,7 @@ async def stream_chat_to_ws(
             temperature=temperature,
             enabled_tools=enabled_tools,
             user_id=user_id,
+            thinking_mode=thinking_mode,
         )
 
         async for event in active_graph.astream_events(
@@ -821,7 +851,7 @@ async def stream_chat_to_ws(
                         if reasoning_content and isinstance(reasoning_content, str):
                             extracted_thinking += reasoning_content
 
-                        if extracted_thinking:
+                        if extracted_thinking and thinking_mode:
                             t_payload = {"type": "thinking_delta", "content": extracted_thinking}
                             if session_id:
                                 t_payload["session_id"] = session_id
@@ -829,7 +859,7 @@ async def stream_chat_to_ws(
 
                         if extracted_text:
                             t_out, txt_out = agent_splitter.feed(extracted_text)
-                            if t_out:
+                            if t_out and thinking_mode:
                                 t_payload = {"type": "thinking_delta", "content": t_out}
                                 if session_id:
                                     t_payload["session_id"] = session_id
@@ -869,7 +899,7 @@ async def stream_chat_to_ws(
                     else:
                         output_str = safe_json_dumps(raw_output)
 
-                if tool_name == "search_documents":
+                if tool_name == "search_documents" or "<passage" in output_str:
                     parsed_cits = _parse_citations_from_output(output_str)
                     if parsed_cits:
                         accumulated_citations.extend(parsed_cits)
@@ -902,7 +932,7 @@ async def stream_chat_to_ws(
                         await websocket.send_json({"type": "text_delta", "text": content, "content": content})
 
         rem_think, rem_txt = agent_splitter.flush()
-        if rem_think:
+        if rem_think and thinking_mode:
             t_payload = {"type": "thinking_delta", "content": rem_think}
             if session_id:
                 t_payload["session_id"] = session_id

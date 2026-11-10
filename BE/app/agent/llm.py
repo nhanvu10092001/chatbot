@@ -43,6 +43,7 @@ def get_llm_for_model(
     model_id: Optional[str] = None,
     temperature: Optional[float] = None,
     user_id: Optional[str] = None,
+    thinking_mode: bool = False,
 ):
     """Return a cached or newly instantiated LangChain LLM for the requested user and model.
 
@@ -104,7 +105,7 @@ def get_llm_for_model(
     host = (user_cfg.get("host") or meta.get("default_host") or "").strip()
     key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16] if api_key else "nokey"
 
-    cache_key = (clean_uid, provider, effective_model, target_temp, host, key_hash)
+    cache_key = (clean_uid, provider, effective_model, target_temp, host, key_hash, bool(thinking_mode))
 
     with _llm_cache_lock:
         if cache_key in _llm_cache:
@@ -112,7 +113,7 @@ def get_llm_for_model(
 
         logger.info(
             f"Instantiating LangChain Chat Model for user={clean_uid} | provider={provider} | "
-            f"model={effective_model} | host={host}"
+            f"model={effective_model} | host={host} | thinking_mode={thinking_mode}"
         )
         instance = build_user_langchain_model(
             provider=provider,
@@ -120,6 +121,7 @@ def get_llm_for_model(
             api_key=api_key or None,
             host=host or None,
             temperature=target_temp,
+            thinking_mode=thinking_mode,
         )
         _llm_cache[cache_key] = instance
         return instance

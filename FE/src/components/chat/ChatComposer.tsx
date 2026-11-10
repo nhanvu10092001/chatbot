@@ -19,6 +19,7 @@ import {
   HardDrive,
   Eye,
   Brain,
+  Zap,
   SlidersHorizontal,
   PenTool,
   Wand2,
@@ -661,20 +662,40 @@ export default function ChatComposer({
           )}
         </button>
 
-        {/* Extended Thinking Mode Toggle (`Brain`) */}
+        {/* Extended Thinking Mode Toggle (2 Chế độ: Thinking ↔ Không thinking) */}
         <button
           type="button"
           onClick={onToggleThinkingMode}
-          title="Toggle Claude Extended Thinking (Step-by-step deep reasoning)"
+          title={
+            thinkingMode
+              ? 'Chế độ Thinking: Đang BẬT suy nghĩ từng bước. Bấm để chuyển sang Không thinking.'
+              : 'Chế độ Không thinking: Đang vô hiệu hóa suy nghĩ (phản hồi trực tiếp, nhanh hơn). Bấm để BẬT Thinking.'
+          }
+          aria-label={thinkingMode ? 'Chế độ Thinking đang bật' : 'Chế độ Không thinking đang bật'}
           className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
             thinkingMode
-              ? 'bg-[#c96442]/15 text-[#c96442] border-[#c96442]/35'
-              : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
+              ? 'bg-[#c96442]/15 text-[#c96442] border-[#c96442]/35 shadow-2xs'
+              : 'border-[var(--border-main)]/50 text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)] hover:border-[var(--border-main)]'
           }`}
           id="thinking-mode-toggle-btn"
         >
-          <Brain className="size-3.5" />
-          <span className="hidden sm:inline">Thinking</span>
+          {thinkingMode ? (
+            <>
+              <Brain className="size-3.5 text-[#c96442] shrink-0" />
+              <span>Thinking</span>
+              <span className="text-[10px] font-semibold px-1 py-0.2 rounded bg-[#c96442]/20 text-[#c96442] font-mono leading-none">
+                Bật
+              </span>
+            </>
+          ) : (
+            <>
+              <Zap className="size-3.5 text-[var(--text-secondary)] shrink-0" />
+              <span>Không thinking</span>
+              <span className="text-[10px] font-medium px-1 py-0.2 rounded bg-[#1a1a18]/5 dark:bg-white/10 text-[var(--text-secondary)] font-mono leading-none">
+                Tắt
+              </span>
+            </>
+          )}
         </button>
 
         {/* Search & Tools Popover (`SlidersHorizontal`) */}

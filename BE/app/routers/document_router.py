@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
@@ -500,3 +501,195 @@ async def delete_uploaded_document(
         "status": "accepted",
         "message": f"File {doc_id} deletion dispatched to worker queue.",
     }
+
+
+@router.get("/api/files/chunk/lookup")
+async def lookup_file_chunk(
+    file_id: Optional[str] = Query(None, description="UUIDv7 file_id or filename"),
+    filename: Optional[str] = Query(None, description="Filename to match"),
+    chunk_id: Optional[int] = Query(None, description="Exact chunk_id number"),
+    chunk_index: Optional[int] = Query(None, description="Sequential chunk index"),
+    citation_id: Optional[int] = Query(None, description="Citation pill index (1-based)"),
+    scoped_file_ids: Optional[str] = Query(None, description="Comma-separated scoped UUIDv7 file_ids"),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Lookup a specific document chunk or sequential passage by file_id / filename / chunk index / citation ID.
+    Used by CitationInspectorModal to fetch and display the real chunk content when clicked.
+    """
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+
+    # Sanitize parameter types (in case called programmatically or query string)
+    safe_fid = file_id if isinstance(file_id, str) else None
+    safe_fn = filename if isinstance(filename, str) else None
+    safe_chunk_id = int(chunk_id) if isinstance(chunk_id, (int, str)) and str(chunk_id).isdigit() else None
+    safe_chunk_idx = int(chunk_index) if isinstance(chunk_index, (int, str)) and str(chunk_index).isdigit() else None
+    safe_citation_id = int(citation_id) if isinstance(citation_id, (int, str)) and str(citation_id).isdigit() else None
+    safe_scoped = scoped_file_ids if isinstance(scoped_file_ids, str) else None
+
+    # 1. Resolve file candidate
+    target_file = None
+    if safe_fid:
+        clean_fid = safe_fid.strip()
+        target_file = db.query(StorageFile).filter(
+            (StorageFile.id == clean_fid) | (StorageFile.filename == clean_fid)
+        ).first()
+
+    if not target_file and safe_fn:
+        clean_fn = safe_fn.strip()
+        target_file = db.query(StorageFile).filter(StorageFile.filename == clean_fn).first()
+
+    if not target_file and safe_scoped:
+        s_ids = [s.strip() for s in safe_scoped.split(",") if s.strip()]
+        if s_ids:
+            target_file = db.query(StorageFile).filter(StorageFile.id.in_(s_ids)).first()
+
+    if not target_file:
+        # Fallback to most recent indexed file
+        q = db.query(StorageFile)
+        if role != "admin":
+            q = q.filter((StorageFile.user_id == uid) | (StorageFile.user_id == "system"))
+        target_file = (
+            q.filter(StorageFile.status == "indexed")
+            .order_by(StorageFile.created_at.desc())
+            .first()
+        )
+
+    resolved_file_id = target_file.id if target_file else (safe_fid or "")
+    resolved_filename = target_file.filename if target_file else (safe_fn or "Document")
+
+    # 2. Query all chunks for this file from langchain_pg_embedding
+    sql_query = text(
+        """
+        SELECT
+            e.id,
+            e.document,
+            e.cmetadata
+        FROM langchain_pg_embedding e
+        JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+        WHERE c.name = 'documents'
+          AND (
+              e.cmetadata::jsonb ->> 'file_id' = :fid
+              OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
+              OR e.cmetadata::jsonb ->> 'filename' = :fname
+          )
+        ORDER BY
+            COALESCE(
+                (e.cmetadata::jsonb ->> 'chunk_id')::int,
+                (e.cmetadata::jsonb ->> 'chunk_index')::int,
+                (e.cmetadata::jsonb ->> 'child_index')::int,
+                0
+            ) ASC,
+            e.id ASC
+        """
+    )
+    rows = db.execute(sql_query, {"fid": resolved_file_id, "fname": resolved_filename}).fetchall()
+    total_chunks = len(rows)
+
+    target_idx = safe_chunk_id if safe_chunk_id is not None else safe_chunk_idx
+    selected_row = None
+    selected_index = 0
+
+    if rows:
+        # Try matching by explicit chunk_id in metadata
+        if target_idx is not None:
+            for i, r in enumerate(rows):
+                meta = r[2] if isinstance(r[2], dict) else {}
+                c_id = meta.get("chunk_id")
+                c_idx = meta.get("chunk_index")
+                if (c_id is not None and int(c_id) == target_idx) or (c_idx is not None and int(c_idx) == target_idx):
+                    selected_row = r
+                    selected_index = i
+                    break
+
+            # Fallback by 0-based or 1-based index in rows
+            if selected_row is None:
+                if 0 <= target_idx < len(rows):
+                    selected_row = rows[target_idx]
+                    selected_index = target_idx
+                elif 1 <= target_idx <= len(rows):
+                    selected_row = rows[target_idx - 1]
+                    selected_index = target_idx - 1
+
+        # If citation_id is given and still not selected
+        if selected_row is None and safe_citation_id is not None:
+            if 1 <= safe_citation_id <= len(rows):
+                selected_row = rows[safe_citation_id - 1]
+                selected_index = safe_citation_id - 1
+            elif 0 <= safe_citation_id < len(rows):
+                selected_row = rows[safe_citation_id]
+                selected_index = safe_citation_id
+
+        # Fallback to first row
+        if selected_row is None:
+            selected_row = rows[0]
+            selected_index = 0
+
+        doc_content = selected_row[1] or ""
+        meta = selected_row[2] if isinstance(selected_row[2], dict) else {}
+        parent_content = meta.get("parent_content")
+        actual_chunk_id = meta.get("chunk_id", selected_index)
+
+        return {
+            "file_id": meta.get("file_id") or resolved_file_id,
+            "filename": meta.get("filename") or resolved_filename,
+            "chunk_index": int(actual_chunk_id) if actual_chunk_id is not None else selected_index,
+            "total_chunks": total_chunks,
+            "content": doc_content,
+            "parent_content": parent_content,
+            "metadata": meta,
+        }
+
+    # If no rows found in vector store, fallback to StorageFile text extraction
+    fallback_text = ""
+    if target_file:
+        meta_dict = (
+            target_file.extracted_metadata
+            if isinstance(target_file.extracted_metadata, dict)
+            else {}
+        )
+        fallback_text = (
+            meta_dict.get("extracted_text")
+            or meta_dict.get("content_preview")
+            or getattr(target_file, "ocr_text", None)
+            or ""
+        )
+
+    if fallback_text:
+        chunk_size = 1200
+        slices = [
+            fallback_text[i : i + chunk_size].strip()
+            for i in range(0, len(fallback_text), chunk_size)
+            if fallback_text[i : i + chunk_size].strip()
+        ]
+        s_idx = max(0, min(target_idx or 0, len(slices) - 1)) if slices else 0
+        return {
+            "file_id": resolved_file_id,
+            "filename": resolved_filename,
+            "chunk_index": s_idx,
+            "total_chunks": len(slices) or 1,
+            "content": slices[s_idx] if slices else fallback_text[:1200],
+            "parent_content": fallback_text[:3000] if len(fallback_text) > 1200 else None,
+            "metadata": {"fallback": True},
+        }
+
+    raise HTTPException(status_code=404, detail="No chunks found for the specified file.")
+
+
+@router.get("/api/files/{file_id}/chunks/{chunk_index}")
+async def get_specific_file_chunk(
+    file_id: str,
+    chunk_index: int,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Direct lookup for a specific chunk index of a file_id."""
+    return await lookup_file_chunk(
+        file_id=file_id,
+        chunk_index=chunk_index,
+        current_user=current_user,
+        db=db,
+    )
+

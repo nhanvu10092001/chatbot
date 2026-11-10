@@ -704,6 +704,49 @@ export default function App() {
 
   const handleSelectSession = (id: string) => {
     setActiveSessionId(id);
+    const target = sessions.find((s) => s.id === id);
+    if (target) {
+      if (typeof target.thinkingMode === 'boolean') {
+        setThinkingMode(target.thinkingMode);
+      }
+      if (target.modelId) {
+        setSelectedModelId(target.modelId);
+      }
+      if (target.responseStyle) {
+        setSelectedStyle(target.responseStyle);
+      }
+      if (target.activeSkillIds) {
+        setActiveSkillIds(target.activeSkillIds);
+      }
+    }
+  };
+
+  const handleToggleThinkingMode = () => {
+    setThinkingMode((prev) => {
+      const next = !prev;
+      if (activeSessionId) {
+        setSessions((prevSessions) => {
+          let updatedSession: ChatSession | undefined;
+          const nextSessions = prevSessions.map((s) => {
+            if (s.id === activeSessionId) {
+              updatedSession = { ...s, thinkingMode: next };
+              return updatedSession;
+            }
+            return s;
+          });
+          try {
+            localStorage.setItem(userSessionsStorageKey, JSON.stringify(nextSessions));
+          } catch {
+            // ignore
+          }
+          if (updatedSession) {
+            syncThreadToBackend(updatedSession);
+          }
+          return nextSessions;
+        });
+      }
+      return next;
+    });
   };
 
   const handleNewSession = (): ChatSession => {
@@ -1130,7 +1173,13 @@ export default function App() {
         updateSessionMessages();
       } else if (msgType === 'citations') {
         if (Array.isArray(parsed.citations)) {
-          accumulatedCitations = [...accumulatedCitations, ...parsed.citations];
+          const seen = new Set(
+            accumulatedCitations.map((c) => `${c.id}-${c.chunk_id}-${c.filename}`)
+          );
+          const uniqueNew = parsed.citations.filter(
+            (c: any) => !seen.has(`${c.id}-${c.chunk_id}-${c.filename}`)
+          );
+          accumulatedCitations = [...accumulatedCitations, ...uniqueNew];
           updateSessionMessages();
         }
       } else if (msgType === 'thinking_delta') {
@@ -1529,7 +1578,7 @@ export default function App() {
           selectedModelId={selectedModelId}
           onSelectModel={setSelectedModelId}
           thinkingMode={thinkingMode}
-          onToggleThinkingMode={() => setThinkingMode((v) => !v)}
+          onToggleThinkingMode={handleToggleThinkingMode}
           toolsCatalog={toolsCatalog}
           enabledTools={enabledTools}
           onSetEnabledTools={setEnabledTools}

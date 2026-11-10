@@ -183,6 +183,70 @@ def test_thinking_tag_splitter() -> None:
     assert visible_text == "Final answer here!"
 
 
+def test_turn_feature_directives_thinking_mode() -> None:
+    from app.services.chat_stream_service import _build_turn_feature_directives
+
+    dir_thinking = _build_turn_feature_directives({"thinking_mode": True})
+    assert "<extended_thinking_mode>" in dir_thinking
+
+    dir_no_thinking = _build_turn_feature_directives({"thinking_mode": False})
+    assert "<no_thinking_mode>" in dir_no_thinking
+
+
+def test_langchain_thinking_parameters() -> None:
+    from llm_utils_llm import LLMFactory
+
+    # 1. Gemini: thinking_budget=0 when thinking_mode=False; 2048 when True
+    m_gemini_no = LLMFactory.create_llm({
+        "provider": "google_genai",
+        "model": "gemini-2.0-flash",
+        "api_key": "dummy-key",
+        "thinking_mode": False,
+    })
+    assert getattr(m_gemini_no, "thinking_budget", None) == 0
+
+    m_gemini_yes = LLMFactory.create_llm({
+        "provider": "google_genai",
+        "model": "gemini-2.0-flash",
+        "api_key": "dummy-key",
+        "thinking_mode": True,
+    })
+    assert getattr(m_gemini_yes, "thinking_budget", None) == 2048
+
+    # 2. Claude: thinking=None when thinking_mode=False; thinking enabled when True
+    m_claude_no = LLMFactory.create_llm({
+        "provider": "anthropic",
+        "model": "claude-3-7-sonnet-20250219",
+        "api_key": "dummy-key",
+        "thinking_mode": False,
+    })
+    assert getattr(m_claude_no, "thinking", None) is None
+
+    m_claude_yes = LLMFactory.create_llm({
+        "provider": "anthropic",
+        "model": "claude-3-7-sonnet-20250219",
+        "api_key": "dummy-key",
+        "thinking_mode": True,
+    })
+    claude_th = getattr(m_claude_yes, "thinking", None)
+    assert isinstance(claude_th, dict) and claude_th.get("type") == "enabled"
+
+    # 3. Ollama: reasoning=False when thinking_mode=False; True when True
+    m_ollama_no = LLMFactory.create_llm({
+        "provider": "ollama",
+        "model": "deepseek-r1",
+        "thinking_mode": False,
+    })
+    assert getattr(m_ollama_no, "reasoning", None) is False
+
+    m_ollama_yes = LLMFactory.create_llm({
+        "provider": "ollama",
+        "model": "deepseek-r1",
+        "thinking_mode": True,
+    })
+    assert getattr(m_ollama_yes, "reasoning", None) is True
+
+
 def test_admin_settings_api_key_configuration(client: TestClient) -> None:
     headers = {"X-API-Key": DEFAULT_ADMIN_KEY}
 

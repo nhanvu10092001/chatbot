@@ -462,6 +462,7 @@ def build_user_langchain_model(
     api_key: Optional[str] = None,
     host: Optional[str] = None,
     temperature: float = 0.7,
+    thinking_mode: bool = False,
 ):
     """Instantiate the corresponding LangChain Chat Model for a user."""
     from llm_utils_llm import LLMFactory
@@ -472,6 +473,7 @@ def build_user_langchain_model(
         "api_key": api_key,
         "host": host,
         "temperature": temperature,
+        "thinking_mode": bool(thinking_mode),
     }
     return LLMFactory.create_llm(cfg)
 

@@ -56,12 +56,19 @@ class LLMFactory:
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 api_key = cfg.get("api_key") or cfg.get("openai_api_key") or config.get("api_key")
                 base_url = cfg.get("base_url") or cfg.get("openai_api_base") or config.get("host")
-                return ChatOpenAI(
-                    model=model,
-                    temperature=temp,
-                    api_key=api_key or None,
-                    base_url=base_url or None,
-                )
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "api_key": api_key or None,
+                    "base_url": base_url or None,
+                }
+                is_reasoning_model = any(k in model.lower() for k in ("o1", "o3", "reason"))
+                if is_reasoning_model:
+                    kwargs["reasoning_effort"] = "medium" if thinking_mode else "low"
+                else:
+                    kwargs["temperature"] = temp
+                return ChatOpenAI(**kwargs)
 
             cls.register_provider("openai", create_openai)
         except ImportError:
@@ -78,13 +85,22 @@ class LLMFactory:
                 max_tokens = int(cfg.get("max_tokens", config.get("max_tokens", 4096)))
                 api_key = cfg.get("api_key") or cfg.get("anthropic_api_key") or config.get("api_key")
                 base_url = cfg.get("base_url") or cfg.get("anthropic_api_url") or config.get("host")
-                return ChatAnthropic(
-                    model=model,
-                    temperature=temp,
-                    max_tokens=max_tokens,
-                    anthropic_api_key=api_key or None,
-                    anthropic_api_url=base_url or None,
-                )
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "anthropic_api_key": api_key or None,
+                    "anthropic_api_url": base_url or None,
+                }
+                if thinking_mode:
+                    budget = int(cfg.get("thinking_budget", 2048))
+                    kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                    kwargs["max_tokens"] = max(max_tokens, budget + 2048)
+                    kwargs["temperature"] = 1.0  # Anthropic requires temperature=1.0 with thinking
+                else:
+                    kwargs["max_tokens"] = max_tokens
+                    kwargs["temperature"] = temp
+                return ChatAnthropic(**kwargs)
 
             cls.register_provider("claude", create_claude)
             cls.register_provider("anthropic", create_claude)
@@ -100,11 +116,20 @@ class LLMFactory:
                 model = cfg.get("model") or config.get("model", "gemini-1.5-flash")
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 api_key = cfg.get("api_key") or cfg.get("google_api_key") or config.get("api_key")
-                return ChatGoogleGenerativeAI(
-                    model=model,
-                    google_api_key=api_key or None,
-                    temperature=temp,
-                )
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "google_api_key": api_key or None,
+                    "temperature": temp,
+                }
+                # Directly disable or enable thinking on Gemini 2.0+ models via LangChain param
+                if not thinking_mode:
+                    kwargs["thinking_budget"] = 0
+                else:
+                    kwargs["thinking_budget"] = int(cfg.get("thinking_budget", 2048))
+
+                return ChatGoogleGenerativeAI(**kwargs)
 
             cls.register_provider("google_genai", create_gemini)
             cls.register_provider("gemini", create_gemini)
@@ -121,11 +146,16 @@ class LLMFactory:
                 model = cfg.get("model") or config.get("model", "llama-3.3-70b-versatile")
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 api_key = cfg.get("api_key") or cfg.get("groq_api_key") or config.get("api_key")
-                return ChatGroq(
-                    model=model,
-                    api_key=api_key or None,
-                    temperature=temp,
-                )
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "api_key": api_key or None,
+                    "temperature": temp,
+                }
+                if any(k in model.lower() for k in ("r1", "reason")):
+                    kwargs["reasoning_format"] = "raw" if thinking_mode else "hidden"
+                return ChatGroq(**kwargs)
 
             cls.register_provider("groq", create_groq)
         except ImportError:
@@ -137,12 +167,16 @@ class LLMFactory:
                     model = cfg.get("model") or config.get("model", "llama-3.3-70b-versatile")
                     temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                     api_key = cfg.get("api_key") or cfg.get("groq_api_key") or config.get("api_key")
-                    return ChatOpenAI(
-                        model=model,
-                        temperature=temp,
-                        api_key=api_key or None,
-                        base_url="https://api.groq.com/openai/v1",
-                    )
+                    thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+                    kwargs: Dict[str, Any] = {
+                        "model": model,
+                        "temperature": temp,
+                        "api_key": api_key or None,
+                        "base_url": "https://api.groq.com/openai/v1",
+                    }
+                    if any(k in model.lower() for k in ("r1", "reason")) and not thinking_mode:
+                        kwargs["extra_body"] = {"reasoning_format": "hidden"}
+                    return ChatOpenAI(**kwargs)
 
                 cls.register_provider("groq", create_groq_fallback)
             except ImportError:
@@ -179,10 +213,12 @@ class LLMFactory:
                 model = cfg.get("model") or config.get("model", "llama3.2")
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 base_url = cfg.get("host") or cfg.get("base_url") or config.get("host") or "http://localhost:11434"
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
                 return ChatOllama(
                     model=model,
                     base_url=base_url,
                     temperature=temp,
+                    reasoning=thinking_mode,
                 )
 
             cls.register_provider("ollama", create_ollama)
@@ -196,12 +232,16 @@ class LLMFactory:
                     temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                     base_url = (cfg.get("host") or cfg.get("base_url") or config.get("host") or "http://localhost:11434").rstrip("/")
                     endpoint = f"{base_url}/v1" if not base_url.endswith("/v1") else base_url
-                    return ChatOpenAI(
-                        model=model,
-                        temperature=temp,
-                        api_key="ollama",
-                        base_url=endpoint,
-                    )
+                    thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+                    kwargs: Dict[str, Any] = {
+                        "model": model,
+                        "temperature": temp,
+                        "api_key": "ollama",
+                        "base_url": endpoint,
+                    }
+                    if not thinking_mode:
+                        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+                    return ChatOpenAI(**kwargs)
 
                 cls.register_provider("ollama", create_ollama_fallback)
             except ImportError:
@@ -217,12 +257,17 @@ class LLMFactory:
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 api_key = cfg.get("api_key") or cfg.get("deepseek_api_key") or config.get("api_key")
                 base_url = cfg.get("host") or cfg.get("base_url") or config.get("host") or "https://api.deepseek.com"
-                return ChatOpenAI(
-                    model=model,
-                    temperature=temp,
-                    api_key=api_key or None,
-                    base_url=base_url,
-                )
+                thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "temperature": temp,
+                    "api_key": api_key or None,
+                    "base_url": base_url,
+                }
+                # If reasoner model or thinking explicitly configured
+                if "reason" in model.lower() or "r1" in model.lower():
+                    kwargs["extra_body"] = {"thinking": {"type": "enabled" if thinking_mode else "disabled"}}
+                return ChatOpenAI(**kwargs)
 
             cls.register_provider("deepseek", create_deepseek)
         except ImportError:

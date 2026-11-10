@@ -7,6 +7,53 @@
 
 import { ChatAttachment, ChatSession, StorageFileItem } from '../types';
 
+export interface ChunkDetailResponse {
+  file_id: string;
+  filename: string;
+  chunk_index: number;
+  total_chunks: number;
+  content: string;
+  parent_content?: string | null;
+  metadata?: Record<string, any>;
+}
+
+export async function fetchChunkDetail(
+  apiBase: string,
+  params: {
+    file_id?: string;
+    filename?: string;
+    chunk_id?: number | string;
+    chunk_index?: number | string;
+    citation_id?: number | string;
+    scoped_file_ids?: string[];
+  }
+): Promise<ChunkDetailResponse | null> {
+  const query = new URLSearchParams();
+  if (params.file_id) query.set('file_id', params.file_id);
+  if (params.filename) query.set('filename', params.filename);
+  if (params.chunk_id !== undefined && params.chunk_id !== null) {
+    query.set('chunk_id', String(params.chunk_id));
+  }
+  if (params.chunk_index !== undefined && params.chunk_index !== null) {
+    query.set('chunk_index', String(params.chunk_index));
+  }
+  if (params.citation_id !== undefined && params.citation_id !== null) {
+    query.set('citation_id', String(params.citation_id));
+  }
+  if (params.scoped_file_ids && params.scoped_file_ids.length > 0) {
+    query.set('scoped_file_ids', params.scoped_file_ids.join(','));
+  }
+
+  const endpoint = `${apiBase || ''}/api/files/chunk/lookup?${query.toString()}`;
+  try {
+    const res = await fetch(endpoint);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchWorkspaceCapabilities(apiBase: string, apiKey?: string) {
   const res = await fetch(`${apiBase}/api/capabilities`, {
     headers: apiKey ? { 'X-API-Key': apiKey } : {},
