@@ -571,53 +571,16 @@ async def admin_list_models(_admin: Dict[str, Any] = Depends(require_admin)):
 
 @router.post("/admin/models/sync")
 async def admin_sync_models(_admin: Dict[str, Any] = Depends(require_admin)):
-    """Live-sync models from `http://host.docker.internal:8080/v1/models` into PostgreSQL."""
-    ensure_seed_data_sync()
-    live_models = await fetch_live_models_from_proxy()
+    """Live-sync models from upstream proxy into PostgreSQL."""
+    from app.services.auth_service import sync_live_models_to_db
 
-    if is_db_online():
-        try:
-            from app.database import SessionLocal
-            from app.models import UpstreamModelConfig
-
-            with SessionLocal() as db:
-                existing_map = {m.id: m for m in db.query(UpstreamModelConfig).all()}
-                for m in live_models:
-                    mid = m["id"]
-                    if mid in existing_map:
-                        rec = existing_map[mid]
-                        rec.owned_by = m.get("owned_by", rec.owned_by)
-                        if not rec.description:
-                            rec.description = m.get("description", "")
-                    else:
-                        db.add(
-                            UpstreamModelConfig(
-                                id=mid,
-                                display_name=m["display_name"],
-                                owned_by=m.get("owned_by", "anthropic"),
-                                description=m.get("description", ""),
-                                provider_type=m.get("provider_type", "claude"),
-                                supports_thinking=bool(m.get("supports_thinking", False)),
-                                supports_vision=bool(m.get("supports_vision", True)),
-                                is_enabled=True,
-                                sort_order=int(m.get("sort_order", 100)),
-                            )
-                        )
-                    _MEMORY_MODELS[mid] = dict(m)
-                db.commit()
-        except Exception as e:
-            logger.debug(f"Synced models to memory fallback: {e}")
-
-    for m in live_models:
-        _MEMORY_MODELS[m["id"]] = dict(m)
-
-    all_models = list_all_models_sync(include_disabled=True)
-    return {
-        "synced_count": len(live_models),
-        "total_models": len(all_models),
-        "upstream_url": get_upstream_base_url(),
-        "models": all_models,
-    }
+    result = await sync_live_models_to_db()
+    if result.get("status") == "fail":
+        raise HTTPException(
+            status_code=502,
+            detail=result.get("message", "Không thể lấy danh sách models từ Upstream Proxy. Không có fallback."),
+        )
+    return result
 
 
 @router.patch("/admin/models/{model_id:path}")

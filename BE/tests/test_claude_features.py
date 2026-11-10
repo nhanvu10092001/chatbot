@@ -260,7 +260,7 @@ def test_rbac_tools_and_skills_scoping(client: TestClient) -> None:
             "email": "scoped_user_qa@claude.local",
             "password": "SecurePassword123!",
             "role": "user",
-            "allowed_models": ["claude-haiku-1"],
+            "allowed_models": ["claude-sonnet-4-6"],
             "allowed_tools": ["search_web"],
             "allowed_skills": ["deep-research"],
         },

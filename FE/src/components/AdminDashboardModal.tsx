@@ -54,7 +54,7 @@ export default function AdminDashboardModal({
   const [overview, setOverview] = useState<AdminOverviewStats | null>(null);
   const [upstreamUrl, setUpstreamUrl] = useState('http://host.docker.internal:8080');
   const [provider, setProvider] = useState('claude');
-  const [defaultModel, setDefaultModel] = useState('claude-sonnet-4-6');
+  const [defaultModel, setDefaultModel] = useState('');
   const [temperature, setTemperature] = useState(0.7);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [maskedApiKey, setMaskedApiKey] = useState('');
@@ -76,7 +76,7 @@ export default function AdminDashboardModal({
       if (data.settings) {
         setUpstreamUrl(data.settings.upstream_url || 'http://host.docker.internal:8080');
         setProvider(data.settings.provider || 'claude');
-        setDefaultModel(data.settings.default_model || 'claude-sonnet-4-6');
+        setDefaultModel(data.settings.default_model || (data.models && data.models[0]?.id) || '');
         setTemperature(data.settings.temperature ?? 0.7);
         setHasApiKey(Boolean(data.settings.has_api_key));
         setMaskedApiKey(data.settings.api_key_masked || '');
@@ -105,12 +105,17 @@ export default function AdminDashboardModal({
     setIsSyncing(true);
     try {
       const data = await syncAdminModels(apiBase);
+      if (data.status === 'fail') {
+        showNotice(`Thất bại: ${data.message || 'Không tìm thấy model nào từ upstream proxy. Không có fallback.'}`);
+        return;
+      }
       setModels(data.models || []);
       showNotice(`Đã đồng bộ ${data.synced_count ?? data.models?.length ?? 0} models trực tiếp từ ${data.upstream_url || upstreamUrl}/v1/models!`);
       onModelsOrKeysUpdated();
       fetchAllAdminData();
-    } catch (e) {
+    } catch (e: any) {
       console.error('Model sync failed:', e);
+      showNotice(`Lỗi đồng bộ: ${e.message || 'Không thể đồng bộ models từ upstream proxy'}`);
     } finally {
       setIsSyncing(false);
     }

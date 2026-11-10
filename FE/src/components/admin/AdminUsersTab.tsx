@@ -59,7 +59,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'user' | 'admin'>('user');
-  const [defaultModel, setDefaultModel] = useState('claude-sonnet-4-6');
+  const [defaultModel, setDefaultModel] = useState(models[0]?.id || '');
 
   // Models Scoping
   const [grantAllModels, setGrantAllModels] = useState(true);
@@ -85,7 +85,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
     setFullName('');
     setPassword('');
     setRole('user');
-    setDefaultModel(models[0]?.id || 'claude-sonnet-4-6');
+    setDefaultModel(models[0]?.id || '');
 
     setGrantAllModels(true);
     setSelectedModelIds(models.map((m) => m.id));
@@ -106,7 +106,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
     setFullName(u.full_name);
     setPassword('');
     setRole(u.role);
-    setDefaultModel(u.default_model || models[0]?.id || 'claude-sonnet-4-6');
+    setDefaultModel(u.default_model || models[0]?.id || '');
 
     // Models
     const isAllModels = (u.allowed_models || []).includes('*');

@@ -109,7 +109,12 @@ The system uses an **event-driven and out-of-process microservice architecture**
       8. `openrouter` (`langchain-openai` via OpenRouter API base)
       9. `together` (`langchain-openai` via Together API base)
       10. `custom_openai` (any custom OpenAI-compatible server like vLLM, LM Studio, Ollama OpenAI proxy)
-    - **Strict Dynamic Model Guardrail (No Manual Model Typing)**: Users cannot manually enter arbitrary model names. Models are dynamically fetched live from the provider API + host via `POST /api/user/llm-settings/fetch-models` (or read from cached models), and the user selects their desired model from the fetched list via a dropdown menu.
+    - **Strict Dynamic Model Guardrail & Zero-Fallback Policy**:
+      - Users cannot manually enter arbitrary model names. Models are dynamically fetched live from the provider API + host via `POST /api/user/llm-settings/models` (or read from cached models).
+      - **Strict No-Fallback**: The system contains NO fake, mock, or alias models. Presets such as `gemini-4-argon-*`, `Fable 5 argon`, `Opus 5 - 3.8 flash`, `claude-opus-4-7/4-8`, and `claude-haiku-*` are completely removed.
+      - **Live Discovery Only**: Upstream models are retrieved exclusively from the active upstream proxy (`:8080`). If the proxy is unreachable or returns no models, the check strictly returns `status: "fail"` (HTTP 502) rather than falling back to default presets.
+      - **Automatic Pruning**: During synchronization (`sync_live_models_to_db`), any models not returned by the live proxy are automatically purged from PostgreSQL `upstream_models`.
+      - **UI Guardrail**: If no models are authorized or available, the UI displays an empty indicator with no fallback mock selection.
     - **Admin Monitoring & Self-Configuration**: Admins can inspect each user's configured provider, host, model, and masked API key in the Admin Console (`/api/admin/users`), reveal or copy the API key via `GET /api/admin/users/{user_id}/api-key`, and configure their own personal LLM settings through the standard Settings modal.
     - **Strict Gatekeeping**: If a user attempts to chat or send a message without configuring an LLM, the frontend displays a warning banner and prompts the user to configure their settings; the backend strictly rejects the execution with `RuntimeError` (`LLM_NOT_CONFIGURED`) without falling back to any default.
     - **Worker Multimodal Vision Integration**: Background index worker (`workers/index_worker.py`) queries the file owner's configured LLM from the `users` table to perform vision captioning and tagging, safely skipping captioning if the owner has not configured an LLM.

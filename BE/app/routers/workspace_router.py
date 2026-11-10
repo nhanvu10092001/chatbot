@@ -49,7 +49,7 @@ async def get_capabilities(
     role = current_user.get("role") or "user"
     models = current_user.get("models", [])
     default_model = current_user.get("default_model") or (
-        models[0]["id"] if models else "claude-sonnet-4-6"
+        models[0]["id"] if models else ""
     )
 
     # 1. Filter tools from DB by user.allowed_tools

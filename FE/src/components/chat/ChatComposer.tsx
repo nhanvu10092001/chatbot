@@ -179,12 +179,12 @@ export default function ChatComposer({
   const activeModelObj =
     models.find((m) => m.id === selectedModelId) ||
     models[0] || {
-      id: selectedModelId || 'claude-sonnet-4-6',
-      display_name: selectedModelId || 'Claude Sonnet 4.6',
-      description: 'Authorized model from host.docker.internal:8080',
-      supports_thinking: true,
-      supports_vision: true,
-      supports_tools: true,
+      id: selectedModelId || '',
+      display_name: selectedModelId || (models.length > 0 ? models[0].display_name : 'Chưa có model'),
+      description: 'Chưa có model khả dụng từ upstream proxy',
+      supports_thinking: false,
+      supports_vision: false,
+      supports_tools: false,
     };
 
   const activeStyleObj =
@@ -1088,29 +1088,35 @@ export default function ChatComposer({
                   <span>Authorized Models (`:8080`)</span>
                   <span className="font-mono text-[#c96442]">{models.length} available</span>
                 </div>
-                {models.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectModel(m.id);
-                      setIsModelDropdownOpen(false);
-                    }}
-                    className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]/60 transition-colors cursor-pointer"
-                  >
-                    <span className="mt-0.5 flex size-4 items-center justify-center text-[#c96442] shrink-0">
-                      {m.id === selectedModelId ? <Check className="size-3.5" /> : null}
-                    </span>
-                    <span className="flex flex-1 flex-col min-w-0">
-                      <span className="font-serif text-sm text-[var(--text-primary)] truncate">
-                        {m.display_name}
+                {models.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-[var(--text-secondary)]">
+                    Không có model khả dụng từ upstream proxy (:8080).
+                  </div>
+                ) : (
+                  models.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectModel(m.id);
+                        setIsModelDropdownOpen(false);
+                      }}
+                      className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]/60 transition-colors cursor-pointer"
+                    >
+                      <span className="mt-0.5 flex size-4 items-center justify-center text-[#c96442] shrink-0">
+                        {m.id === selectedModelId ? <Check className="size-3.5" /> : null}
                       </span>
-                      <span className="text-[10.5px] font-mono text-[var(--text-secondary)] truncate">
-                        {m.id}
+                      <span className="flex flex-1 flex-col min-w-0">
+                        <span className="font-serif text-sm text-[var(--text-primary)] truncate">
+                          {m.display_name}
+                        </span>
+                        <span className="text-[10.5px] font-mono text-[var(--text-secondary)] truncate">
+                          {m.id}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  ))
+                )}
               </div>
             )}
           </div>

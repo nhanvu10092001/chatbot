@@ -129,7 +129,7 @@ export default function App() {
 
   // Claude Capabilities State
   const [models, setModels] = useState<UpstreamModelItem[]>([]);
-  const [selectedModelId, setSelectedModelId] = useState<string>('claude-sonnet-4-6');
+  const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [thinkingMode, setThinkingMode] = useState<boolean>(false);
   const [toolsCatalog, setToolsCatalog] = useState<ToolCatalogItem[]>([]);
   const [enabledTools, setEnabledTools] = useState<string[]>([]);
@@ -203,6 +203,9 @@ export default function App() {
               ? prev
               : data.default_model_id || data.models[0].id
           );
+        } else {
+          setModels([]);
+          setSelectedModelId('');
         }
         if (Array.isArray(data.tools)) {
           setToolsCatalog(data.tools);
@@ -240,6 +243,9 @@ export default function App() {
       if (sessionData.models && sessionData.models.length > 0) {
         setModels(sessionData.models);
         setSelectedModelId(sessionData.models[0].id);
+      } else {
+        setModels([]);
+        setSelectedModelId('');
       }
       fetchCapabilities(sessionData.api_key);
       if (openAdmin && sessionData.role === 'admin') {
@@ -303,6 +309,8 @@ export default function App() {
         setAuthSession(refreshed);
         if (refreshed.models && refreshed.models.length > 0) {
           setModels(refreshed.models);
+        } else {
+          setModels([]);
         }
       },
       () => {
@@ -320,6 +328,9 @@ export default function App() {
           if (restored.models && restored.models.length > 0) {
             setModels(restored.models);
             setSelectedModelId(restored.models[0].id);
+          } else {
+            setModels([]);
+            setSelectedModelId('');
           }
         } else {
           forceExpireToLogin();
@@ -604,7 +615,7 @@ export default function App() {
             title: t.title || 'Conversation',
             starred: Boolean(t.starred ?? t.isStarred),
             projectId: t.projectId || undefined,
-            modelId: t.modelId || 'claude-sonnet-4-6',
+            modelId: t.modelId || models[0]?.id || '',
             systemInstruction: t.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION,
             temperature: t.temperature ?? 0.7,
             messages: Array.isArray(t.messages) ? t.messages : [],

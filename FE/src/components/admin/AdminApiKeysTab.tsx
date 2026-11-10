@@ -46,7 +46,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({
   const [customKeyValue, setCustomKeyValue] = useState('');
   const [grantAllModels, setGrantAllModels] = useState(false);
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
-  const [keyDefaultModel, setKeyDefaultModel] = useState('claude-sonnet-4-6');
+  const [keyDefaultModel, setKeyDefaultModel] = useState(models[0]?.id || '');
 
   const openCreateKeyForm = () => {
     setEditingKeyId(null);
@@ -56,7 +56,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({
     setGrantAllModels(false);
     const defaultChecked = models.slice(0, 5).map((m) => m.id);
     setSelectedModelIds(defaultChecked);
-    setKeyDefaultModel(defaultChecked[0] || 'claude-sonnet-4-6');
+    setKeyDefaultModel(defaultChecked[0] || models[0]?.id || '');
     setIsKeyFormOpen(true);
   };
 
@@ -68,7 +68,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({
     const isAll = item.allowed_models.includes('*');
     setGrantAllModels(isAll);
     setSelectedModelIds(isAll ? models.map((m) => m.id) : [...item.allowed_models]);
-    setKeyDefaultModel(item.default_model || models[0]?.id || 'claude-sonnet-4-6');
+    setKeyDefaultModel(item.default_model || models[0]?.id || '');
     setIsKeyFormOpen(true);
   };
 
@@ -91,7 +91,7 @@ export const AdminApiKeysTab: React.FC<AdminApiKeysTabProps> = ({
     const effectiveDefault =
       grantAllModels || allowed.includes(keyDefaultModel)
         ? keyDefaultModel
-        : allowed[0] || 'claude-sonnet-4-6';
+        : allowed[0] || models[0]?.id || '';
 
     try {
       if (editingKeyId) {

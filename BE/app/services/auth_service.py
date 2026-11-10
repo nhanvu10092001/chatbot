@@ -30,7 +30,7 @@ from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.services.auth_service")
 
-_MEMORY_MODELS: Dict[str, Dict[str, Any]] = {m["id"]: dict(m) for m in DEFAULT_UPSTREAM_MODELS}
+_MEMORY_MODELS: Dict[str, Dict[str, Any]] = {}
 _MEMORY_USERS: Dict[str, Dict[str, Any]] = {}
 _MEMORY_SESSIONS: Dict[str, Dict[str, Any]] = {}
 _MEMORY_KEYS: Dict[str, Dict[str, Any]] = {}
@@ -106,9 +106,6 @@ def get_upstream_base_url() -> str:
 
 
 def _infer_display_name(model_id: str, description: str) -> str:
-    for preset in DEFAULT_UPSTREAM_MODELS:
-        if preset["id"] == model_id:
-            return preset["display_name"]
     if description and "->" not in description and description != model_id:
         return description
     return model_id.replace("-", " ").title()
@@ -118,7 +115,7 @@ def _infer_supports_thinking(model_id: str, description: str) -> bool:
     combined = f"{model_id} {description}".lower()
     return any(
         kw in combined
-        for kw in ("thinking", "opus", "sonnet-4", "argon-high", "argon-medium", "flash-high", "pro-high")
+        for kw in ("thinking", "opus", "sonnet", "flash-high", "pro-high", "reason")
     )
 
 
@@ -172,12 +169,20 @@ def list_all_tools_sync(include_disabled: bool = False) -> List[Dict[str, Any]]:
 
 
 async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
-    """Fetch live models from `http://localhost:8080/v1/models`."""
+    """Fetch live models from `http://host.docker.internal:8080/v1/models` or local proxy.
+
+    STRICT NO-FALLBACK RULE:
+    Returns ONLY live models directly retrieved from the proxy.
+    If proxy is unreachable or returns no models, returns an empty list [] - NEVER falls back.
+    """
     base_url = get_upstream_base_url()
     candidate_urls = [
         f"{base_url}/v1/models",
         f"{base_url}/models",
+        "http://host.docker.internal:8080/v1/models",
+        "http://host.docker.internal:8080/models",
         "http://localhost:8080/v1/models",
+        "http://localhost:8080/models",
     ]
     seen = set()
     urls = []
@@ -231,7 +236,81 @@ async def fetch_live_models_from_proxy() -> List[Dict[str, Any]]:
             except Exception as e:
                 logger.debug(f"Could not fetch live models from {url}: {e}")
 
-    return [dict(m) for m in DEFAULT_UPSTREAM_MODELS]
+    # STRICT NO FALLBACK: return empty list if proxy unavailable
+    return []
+
+
+async def sync_live_models_to_db() -> Dict[str, Any]:
+    """Live-sync models from upstream proxy into PostgreSQL and memory cache.
+
+    STRICT NO-FALLBACK RULE:
+    - If proxy check fails or returns no models, returns status: 'fail' immediately.
+    - Never falls back to preset or fake models.
+    - Prunes any models from DB that are no longer present in upstream proxy.
+    """
+    live_models = await fetch_live_models_from_proxy()
+    if not live_models:
+        return {
+            "status": "fail",
+            "message": "Không tìm thấy model nào từ upstream proxy (:8080). Không thực hiện fallback.",
+            "synced_count": 0,
+            "total_models": len(list_all_models_sync(include_disabled=True)),
+            "upstream_url": get_upstream_base_url(),
+            "models": list_all_models_sync(include_disabled=True),
+        }
+
+    live_ids = {m["id"] for m in live_models}
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import UpstreamModelConfig
+
+            with SessionLocal() as db:
+                # 1. Prune models from DB that do not exist upstream (removes all fake fallback models)
+                db.query(UpstreamModelConfig).filter(~UpstreamModelConfig.id.in_(live_ids)).delete(synchronize_session=False)
+
+                # 2. Add or update live models
+                existing_map = {m.id: m for m in db.query(UpstreamModelConfig).all()}
+                for m in live_models:
+                    mid = m["id"]
+                    if mid in existing_map:
+                        rec = existing_map[mid]
+                        rec.display_name = m.get("display_name", rec.display_name)
+                        rec.owned_by = m.get("owned_by", rec.owned_by)
+                        rec.description = m.get("description", rec.description)
+                        rec.sort_order = int(m.get("sort_order", 100))
+                    else:
+                        db.add(
+                            UpstreamModelConfig(
+                                id=mid,
+                                display_name=m["display_name"],
+                                owned_by=m.get("owned_by", "anthropic"),
+                                description=m.get("description", ""),
+                                provider_type=m.get("provider_type", "claude"),
+                                supports_thinking=bool(m.get("supports_thinking", False)),
+                                supports_vision=bool(m.get("supports_vision", True)),
+                                is_enabled=True,
+                                sort_order=int(m.get("sort_order", 100)),
+                            )
+                        )
+                db.commit()
+        except Exception as e:
+            logger.error(f"Error syncing live models to DB: {e}")
+
+    # Synchronize in-memory cache strictly with live models
+    _MEMORY_MODELS.clear()
+    for m in live_models:
+        _MEMORY_MODELS[m["id"]] = dict(m)
+
+    all_models = list_all_models_sync(include_disabled=True)
+    return {
+        "status": "success",
+        "synced_count": len(live_models),
+        "total_models": len(all_models),
+        "upstream_url": get_upstream_base_url(),
+        "models": all_models,
+    }
 
 
 def ensure_seed_data_sync() -> None:
@@ -267,26 +346,25 @@ def ensure_seed_data_sync() -> None:
 
         with SessionLocal() as db:
             try:
-                existing_models = {m.id for m in db.query(UpstreamModelConfig).all()}
-                for m in DEFAULT_UPSTREAM_MODELS:
-                    if m["id"] not in existing_models:
-                        db.add(
-                            UpstreamModelConfig(
-                                id=m["id"],
-                                display_name=m["display_name"],
-                                owned_by=m.get("owned_by", "anthropic"),
-                                description=m.get("description", ""),
-                                provider_type="claude",
-                                supports_thinking=bool(m.get("supports_thinking", False)),
-                                supports_vision=bool(m.get("supports_vision", True)),
-                                is_enabled=bool(m.get("is_enabled", True)),
-                                sort_order=int(m.get("sort_order", 100)),
-                            )
-                        )
+                known_fake_ids = {
+                    "gemini-4-argon-high",
+                    "gemini-4-argon-medium",
+                    "gemini-4-argon-low",
+                    "gemini-3.1-pro-high",
+                    "claude-opus-4-7",
+                    "claude-opus-4-8",
+                    "claude-opus-4-6",
+                    "claude-haiku-1",
+                    "claude-haiku-2",
+                    "claude-haiku-3",
+                    "Fable 5 argon",
+                    "Opus 5 - 3.8 flash",
+                }
+                db.query(UpstreamModelConfig).filter(UpstreamModelConfig.id.in_(known_fake_ids)).delete(synchronize_session=False)
                 db.commit()
             except Exception as me:
                 db.rollback()
-                logger.debug(f"Model seeding warning: {me}")
+                logger.debug(f"Model purge warning: {me}")
 
             try:
                 from app.agent.tools.catalog import TOOLS_CATALOG
@@ -430,7 +508,7 @@ def _filter_models_for_entitlements(
 
     resolved_default = default_model
     if not resolved_default or not any(m["id"] == resolved_default for m in filtered_models):
-        resolved_default = filtered_models[0]["id"] if filtered_models else settings.llm_model
+        resolved_default = filtered_models[0]["id"] if filtered_models else ""
     return filtered_models, resolved_default
 
 

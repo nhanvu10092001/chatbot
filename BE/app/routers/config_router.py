@@ -26,14 +26,9 @@ async def get_config():
 @router.get("/v1/models", response_model=ModelListResponse)
 @router.get("/models", response_model=ModelListResponse)
 async def list_models():
+    """Return enabled models directly from the system. Strict no-fallback policy."""
     models = list_all_models_sync(include_disabled=False)
-    if models:
-        return ModelListResponse(data=[ModelInfo(id=m["id"]) for m in models])
-    current_model = settings.llm_model or "claude-sonnet-4-6"
-    model_ids = list(set([current_model, "claude-sonnet-4-6", "claude-opus-4-6-thinking", "claude-haiku-1"]))
-    return ModelListResponse(
-        data=[ModelInfo(id=mid) for mid in model_ids]
-    )
+    return ModelListResponse(data=[ModelInfo(id=m["id"]) for m in models])
 
 
 @router.post("/api/verify-key")

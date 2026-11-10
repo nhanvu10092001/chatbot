@@ -232,7 +232,7 @@ async def fetch_provider_models(
 async def _fetch_anthropic_models(
     client: httpx.AsyncClient, host: str, api_key: str
 ) -> List[Dict[str, Any]]:
-    """Fetch models from Anthropic Claude API."""
+    """Fetch models from Anthropic Claude API (Strict No-Fallback)."""
     url = f"{host}/v1/models" if not host.endswith("/v1") else f"{host}/models"
     headers = {
         "x-api-key": api_key,
@@ -242,8 +242,10 @@ async def _fetch_anthropic_models(
     if resp.status_code == 401:
         raise HTTPException(status_code=401, detail="API Key của Anthropic không chính xác hoặc đã hết hạn.")
     if resp.status_code != 200:
-        # Fallback to curated Anthropic models if /v1/models is restricted or proxy doesn't implement it
-        return _get_fallback_anthropic_models()
+        raise HTTPException(
+            status_code=resp.status_code if resp.status_code in (400, 401, 403, 404) else 502,
+            detail=f"Lỗi khi truy vấn danh sách models từ Anthropic API (HTTP {resp.status_code}): {resp.text[:150]}. Không có fallback.",
+        )
 
     try:
         data = resp.json().get("data", [])
@@ -262,35 +264,19 @@ async def _fetch_anthropic_models(
                     "supports_thinking": "3-7" in mid.lower() or "thinking" in mid.lower(),
                 }
             )
-        return models if models else _get_fallback_anthropic_models()
-    except Exception:
-        return _get_fallback_anthropic_models()
-
-
-def _get_fallback_anthropic_models() -> List[Dict[str, Any]]:
-    return [
-        {
-            "id": "claude-3-5-sonnet-20241022",
-            "name": "Claude 3.5 Sonnet (Latest)",
-            "description": "Mô hình thông minh và cân bằng nhất của Anthropic",
-            "supports_vision": True,
-            "supports_thinking": False,
-        },
-        {
-            "id": "claude-3-5-haiku-20241022",
-            "name": "Claude 3.5 Haiku",
-            "description": "Tốc độ phản hồi cực nhanh, tối ưu chi phí",
-            "supports_vision": True,
-            "supports_thinking": False,
-        },
-        {
-            "id": "claude-3-opus-20240229",
-            "name": "Claude 3 Opus",
-            "description": "Mô hình lý luận phức tạp, phân tích sâu",
-            "supports_vision": True,
-            "supports_thinking": False,
-        },
-    ]
+        if not models:
+            raise HTTPException(
+                status_code=404,
+                detail="Không tìm thấy model chat nào khả dụng từ Anthropic API. Không có fallback.",
+            )
+        return models
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Lỗi phân tích cú pháp phản hồi từ Anthropic API: {str(e)}. Không có fallback.",
+        )
 
 
 async def _fetch_gemini_models(

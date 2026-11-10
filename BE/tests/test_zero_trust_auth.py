@@ -337,14 +337,15 @@ def test_forgot_reset_password_profile_update_and_personal_api_keys(client: Test
     headers1 = {"Authorization": f"Bearer {token1}"}
 
     # 2. Update profile (full_name & default_model)
+    target_model = "claude-sonnet-4-6"
     prof = client.patch(
         "/api/auth/profile",
         headers=headers1,
-        json={"full_name": "Updated Full Name", "default_model": "claude-haiku-1"},
+        json={"full_name": "Updated Full Name", "default_model": target_model},
     )
     assert prof.status_code == 200
     assert prof.json()["full_name"] == "Updated Full Name"
-    assert prof.json()["default_model"] == "claude-haiku-1"
+    assert prof.json()["default_model"] == target_model
 
     # 3. Non-admin is strictly forbidden from creating personal API keys (single-admin model)
     create_key_res = client.post(
