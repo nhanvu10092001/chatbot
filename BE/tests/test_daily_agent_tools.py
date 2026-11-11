@@ -50,7 +50,7 @@ def test_agent_tools_registration():
 
 
 def test_coordinator_system_prompt_v3_loaded():
-    """Verify coordinator_system.md loads cleanly and includes all 4 Daily Agent intent modes."""
+    """Verify coordinator_system.md loads cleanly, includes all 4 modes, and strictly avoids hardcoding tool names."""
     from app.prompts import load_prompt
 
     prompt = load_prompt("coordinator_system.md")
@@ -59,8 +59,11 @@ def test_coordinator_system_prompt_v3_loaded():
     assert "Mode B: Personal Memory, Daily Tasks & Morning Briefings" in prompt
     assert "Mode C: Real-Time World, Web Search, URLs, YouTube & Calculation" in prompt
     assert "Mode D: Workspace Files & Multimodal Image Storage" in prompt
-    assert "generate_daily_briefing" in prompt
-    assert "save_memory" in prompt
+    # Guardrail rule: No tool names allowed in the system prompt
+    assert "generate_daily_briefing" not in prompt
+    assert "save_memory" not in prompt
+    assert "search_documents" not in prompt
+    assert "list_indexed_documents" not in prompt
 
 
 def test_get_current_time_tool():
@@ -271,3 +274,98 @@ def test_memory_and_task_rest_endpoints():
     # Delete task via REST
     del_t = client.delete(f"/api/tasks/{task_id}", headers=headers)
     assert del_t.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_search_web_brave_provider():
+    """Verify search_web uses Brave Search API when BRAVE_SEARCH_API_KEY is configured."""
+    from app.agent.tools.web_tools import _search_web_async
+
+    fake_brave_payload = {
+        "web": {
+            "results": [
+                {
+                    "title": "Brave Search Engine",
+                    "url": "https://brave.com/search",
+                    "description": "Private, independent web search.",
+                }
+            ]
+        }
+    }
+    mock_resp = AsyncMock()
+    mock_resp.status_code = 200
+    mock_resp.json = lambda: fake_brave_payload
+    mock_resp.raise_for_status = lambda: None
+
+    with patch.dict(os.environ, {"BRAVE_SEARCH_API_KEY": "test_brave_key"}), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_resp)):
+        res = await _search_web_async("brave search", max_results=2, provider="brave")
+        assert res["provider"] == "brave"
+        assert len(res["results"]) == 1
+        assert res["results"][0]["title"] == "Brave Search Engine"
+        assert res["results"][0]["url"] == "https://brave.com/search"
+
+
+@pytest.mark.asyncio
+async def test_search_web_auto_fallback_to_brave_then_duckduckgo():
+    """Verify auto provider prioritizes Brave Search if key exists, else falls back cleanly."""
+    from app.agent.tools.web_tools import _search_web_async
+
+    mock_resp = AsyncMock()
+    mock_resp.status_code = 200
+    mock_resp.json = lambda: {
+        "web": {
+            "results": [
+                {"title": "FastAPI Docs", "url": "https://fastapi.tiangolo.com", "description": "FastAPI framework"}
+            ]
+        }
+    }
+    mock_resp.raise_for_status = lambda: None
+
+    # 1. With Brave key in auto mode
+    with patch.dict(os.environ, {"BRAVE_SEARCH_API_KEY": "test_brave_key", "TAVILY_API_KEY": ""}), \
+         patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_resp)):
+        res = await _search_web_async("fastapi", max_results=1, provider="auto")
+        assert res["provider"] == "brave"
+        assert res["results"][0]["title"] == "FastAPI Docs"
+
+    # 2. Missing Brave key with explicit provider="brave" returns helpful configuration error
+    with patch.dict(os.environ, {"BRAVE_SEARCH_API_KEY": "", "BRAVE_API_KEY": ""}):
+        err_res = await _search_web_async("fastapi", max_results=1, provider="brave")
+        assert "error" in err_res
+        assert "Brave Search API key not configured" in err_res["error"]
+
+
+@pytest.mark.asyncio
+async def test_read_webpage_crawl4ai_and_fallbacks():
+    """Verify read_webpage extracts clean markdown via Crawl4AI and falls back to Jina Reader on error."""
+    from app.agent.tools.web_tools import read_webpage_async
+
+    # 1. Mock Crawl4AI success
+    fake_crawl_result = AsyncMock()
+    fake_crawl_result.success = True
+    fake_crawl_result.markdown = "# Example Heading\n\nThis is scraped via Crawl4AI."
+    fake_crawl_result.metadata = {"title": "Example Domain"}
+
+    mock_crawler = AsyncMock()
+    mock_crawler.__aenter__.return_value.arun = AsyncMock(return_value=fake_crawl_result)
+
+    with patch("crawl4ai.AsyncWebCrawler", return_value=mock_crawler):
+        raw = await read_webpage_async("https://example.com", max_chars=1000, extractor="crawl4ai")
+        data = json.loads(raw)
+        assert data["extractor"] == "crawl4ai"
+        assert "Example Heading" in data["content"]
+        assert data["title"] == "Example Domain"
+
+    # 2. Fallback to Jina Reader when Crawl4AI fails
+    with patch("app.agent.tools.web_tools._fetch_with_crawl4ai", new=AsyncMock(return_value=None)):
+        mock_jina_resp = AsyncMock()
+        mock_jina_resp.status_code = 200
+        mock_jina_resp.text = "# Jina Markdown Content\n\nFetched through Jina Reader."
+
+        with patch("httpx.AsyncClient.get", new=AsyncMock(return_value=mock_jina_resp)):
+            raw_fallback = await read_webpage_async("https://fallback.com", max_chars=1000, extractor="auto")
+            data_fallback = json.loads(raw_fallback)
+            assert data_fallback["extractor"] == "jina-reader"
+            assert "Jina Markdown Content" in data_fallback["content"]
+

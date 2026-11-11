@@ -64,7 +64,7 @@ class Settings:
 
         # Server Config
         server_dict = config_dict.get("server", {})
-        self.server_host = os.getenv("SERVER_HOST") or server_dict.get("host") or None
+        self.server_host = os.getenv("SERVER_HOST") or server_dict.get("host") or "0.0.0.0"
         self.server_port = int(os.getenv("SERVER_PORT") or server_dict.get("port") or 8000)
 
         cors_env = os.getenv("CORS_ORIGINS")
@@ -77,9 +77,9 @@ class Settings:
             elif isinstance(raw_origins, str):
                 self.cors_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
             else:
-                self.cors_origins = []
+                self.cors_origins = ["*"]
         else:
-            self.cors_origins = []
+            self.cors_origins = ["*"]
 
         # Postgres Config
         pg_dict = config_dict.get("postgres", {})

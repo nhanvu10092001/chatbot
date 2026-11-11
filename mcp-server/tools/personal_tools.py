@@ -311,8 +311,8 @@ def get_daily_agent_tools() -> List[StructuredTool]:
             coroutine=search_web_async,
             name="search_web",
             description=(
-                "Search the live web for current events, news, real-time facts, technical documentation, or external information. "
-                "Do NOT use for general knowledge you already know or for searching uploaded workspace files."
+                "Search the live web for current events, news, real-time facts, technical documentation, or external information "
+                "via Brave Search, Tavily, DuckDuckGo, or Wikipedia. Do NOT use for general knowledge you already know or for searching uploaded workspace files."
             ),
             args_schema=SearchWebInput,
         ),
@@ -321,8 +321,8 @@ def get_daily_agent_tools() -> List[StructuredTool]:
             coroutine=read_webpage_async,
             name="read_webpage",
             description=(
-                "Fetch and read the clean Markdown/text content of any HTTP/HTTPS webpage or article URL shared by the user "
-                "or discovered via `search_web`."
+                "Fetch and read the clean Markdown/text content of any HTTP/HTTPS webpage or article URL using Crawl4AI (headless browser "
+                "with dynamic JS rendering) or Jina Reader. Handles SPAs and complex web pages."
             ),
             args_schema=ReadWebpageInput,
         ),

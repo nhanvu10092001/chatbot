@@ -41,13 +41,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Enable CORS for frontend integration using explicit origins from configuration
+# Enable CORS for frontend integration and external callers across all hosts
+cors_origins = settings.cors_origins if settings.cors_origins else ["*"]
+allow_all = "*" in cors_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=cors_origins,
+    allow_origin_regex=".*" if allow_all else None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_private_network=True,
 )
 
 

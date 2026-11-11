@@ -11,10 +11,11 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("BE.main")
 
 if __name__ == "__main__":
-    logger.info(f"Starting FastAPI server via bootstrapper on {settings.server_host}:{settings.server_port}")
+    host = settings.server_host or "0.0.0.0"
+    logger.info(f"Starting FastAPI server via bootstrapper on {host}:{settings.server_port}")
     uvicorn.run(
         "app.main:app",
-        host=settings.server_host,
+        host=host,
         port=settings.server_port,
         reload=True
     )

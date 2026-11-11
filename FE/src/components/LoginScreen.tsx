@@ -397,7 +397,7 @@ export default function LoginScreen({
         <div className="flex items-center gap-3">
           <div className="text-xs text-[#5b5950] dark:text-zinc-400 hidden sm:flex items-center gap-1.5">
             <ShieldCheck className="size-3.5 text-[#2c6e49] dark:text-emerald-400" />
-            <span>Argon2id + Rotating HttpOnly Session</span>
+            <span>Secured</span>
           </div>
           {onToggleTheme && (
             <button
@@ -1073,7 +1073,7 @@ export default function LoginScreen({
       {/* Footer */}
       <footer className="text-center text-xs text-[#8a8780] py-2 flex items-center justify-center gap-2">
         <CheckCircle2 className="size-3.5 text-[#2c6e49] dark:text-emerald-400" />
-        <span>Zero-Trust Multi-Tenant Auth • Argon2id • Rotating HttpOnly Session</span>
+        <span>A Powered Agentic System</span>
       </footer>
     </div>
   );

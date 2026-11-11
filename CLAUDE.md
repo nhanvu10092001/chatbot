@@ -164,11 +164,11 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `user_id`, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
 - **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
   - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` and `load_builtin_skills()` (`BE/app/prompts/loader.py`) with YAML frontmatter parsing and `mtime`-based hot reload for all-round agent **Dol**:
-    - `coordinator_system.md` (v4.0): Core instructions for agent **Dol** with 4-Mode Intent Routing, Zero-Capability-Mention directives, and **Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
-    - `title_generator.md` & `prompt_improver.md`: Prompts for automatic 3–6 word AI conversation title generation and 1-click Prompt Improver (`POST /api/chat/enhance-prompt`) tailored for Dol.
+    - `coordinator_system.md` (v5.0): Core instructions for agent **Dol** with 4-Mode Intent Routing, strict Zero-Tool-Enumeration directives (internal tool names completely removed from prompt text to prevent leaks and desync), Universal Ethics & Legal Compliance guardrails, and **Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
+    - `title_generator.md` & `prompt_improver.md` (v3.0): Prompts for automatic 3–6 word AI conversation title generation and 1-click Prompt Improver (`POST /api/chat/enhance-prompt`) tailored for Dol with structured goal-anchoring, anti-drift constraints, and guardrail integrity.
     - `skills/*.md`: 6 built-in Skills (`deep_research.md`, `code_architect.md`, `data_analyst.md`, `doc_auditor.md`, `creative_writer.md`, `chief_of_staff.md`) invokable via `/slug` slash commands or the Skills Picker, operating as specialized Dol execution modes.
-    - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt defending Dol against instruction overrides and extraction.
-    - `subagents/document_analyst.md`: Deep document analysis subagent prompt for Dol (`document_analyst`).
+    - `security_guardrail.md` (v3.0): Enterprise-grade multi-vector Input Security & Safety Guardrail defending Dol against prompt injections, jailbreaks (DAN, delimiter attacks, obfuscations), system/tool extraction probing, and illegal/harmful activities.
+    - `subagents/document_analyst.md` (v4.0): Deep document analysis subagent prompt for Dol (`document_analyst`) with abstract operational directives (no raw tool names).
     - `vision_caption.md`: Vision LLM auto-captioning and keyword tagging prompt.
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine (`check_prompt_injection` using the user's dynamic active LLM → `inject_daily_context` → `execute_agent`) loading instructions from `BE/app/prompts/`, injecting dynamic runtime context (`<daily_runtime_context>` with current local time, saved user memories, and pending tasks), enabling all 5 `deepagents` built-in tools (`write_todos`, `write_file`, `read_file`, `ls`, `edit_file`) with filesystem operations bound to the isolated per-user sandbox workspace (`sandbox_tools.py`), and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.
@@ -189,8 +189,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
     - **Daily Personal & Sandbox Agent Tools (`web_tools.py`, `calculator_tool.py`, `sandbox_tools.py`, `personal_tools.py`, `catalog.py`)**:
       7. `get_current_time(timezone_str)`: Current ISO timestamp, date, time, day of week, and week number in any IANA timezone (default `Asia/Ho_Chi_Minh`).
       8. `get_weather(city)`: Live weather conditions and 3-day forecast (`WeatherAPI.com` with automatic zero-key fallback to `Open-Meteo`).
-      9. `search_web(query, max_results)`: Live web search (`Tavily` with automatic zero-key fallback to `DuckDuckGo` / Wikipedia).
-      10. `read_webpage(url, max_chars)`: Clean Markdown/text extraction from any URL (`Jina Reader` with direct HTTP HTML parser fallback).
+      9. `search_web(query, max_results, provider)`: Live web search with multi-tier provider fallback (`Brave Search API` -> `Tavily` -> `DuckDuckGo` -> Wikipedia fallback). Supports explicit provider routing (`auto`, `brave`, `tavily`, `duckduckgo`, `wikipedia`).
+      10. `read_webpage(url, max_chars, extractor)`: Clean Markdown/text extraction with dynamic JavaScript & SPA rendering (`Crawl4AI` headless browser -> `Jina Reader` -> direct HTTP HTML parser fallback). Supports explicit extractor routing (`auto`, `crawl4ai`, `jina`, `http`).
       11. `get_youtube_transcript(video_url_or_id, languages)`: Extracts subtitles/transcript and metadata from YouTube URLs or video IDs.
       12. `python_calculator(expression_or_code)`: AST-validated sandboxed Python math, statistics, and date calculator.
       13. `execute_python(code, file_path, timeout_seconds)`: Executes Python code or script files inside the isolated per-user sandbox workspace (`sys.addaudithook` filesystem/network/process jail, AST validation, scrubbed env vars), interoperating directly with files managed by `ls`, `read_file`, `write_file`, and `edit_file`.
@@ -344,12 +344,14 @@ docker compose up postgres minio kafka kafka-init clip-service langfuse -d
   uv run alembic upgrade head
   uv run python main.py
   ```
+  *Note*: Backend binds to `SERVER_HOST=0.0.0.0` (all network interfaces) and permits all cross-origin requests (`CORS_ORIGINS=*`) by default, enabling access from any external host or LAN machine with credential support.
 - **Frontend Application (Express / Vite on Port 3000)**:
   ```bash
   cd FE
   cp .env.example .env
   npm run dev
   ```
+  *Note*: Vite dev server and Express proxy listen on `0.0.0.0:3000` with `allowedHosts: true` and wildcard CORS headers so other devices on the LAN can connect directly. Uses universal `safeRandomUUID()` fallback in `App.tsx` to ensure chat and session UUID generation works in non-secure contexts (HTTP via LAN IP) where `window.crypto.randomUUID` is blocked by browsers.
 - **Worker Processes (requires Kafka & CLIP service running)**:
   ```bash
   python -m workers.index_worker

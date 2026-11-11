@@ -209,7 +209,7 @@ TOOLS_CATALOG = [
         "label": "Live Web Search",
         "category": "web_research",
         "category_label": "Web Search & Media",
-        "description": "Search the live internet via Tavily / DuckDuckGo / Wikipedia.",
+        "description": "Search the live internet via Brave / Tavily / DuckDuckGo / Wikipedia.",
         "default_enabled": True,
     },
     {
@@ -217,7 +217,7 @@ TOOLS_CATALOG = [
         "label": "Webpage Markdown Reader",
         "category": "web_research",
         "category_label": "Web Search & Media",
-        "description": "Extract clean full-text Markdown from any URL via Jina Reader.",
+        "description": "Extract clean full-text Markdown from any URL via Crawl4AI / Jina Reader.",
         "default_enabled": True,
     },
     {

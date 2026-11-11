@@ -9,6 +9,7 @@ from typing import List
 import open_clip
 import torch
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from pydantic import BaseModel
 
@@ -57,6 +58,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="OpenCLIP ViT-L-14 Embedding Service", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_private_network=True,
+)
 
 
 class TextEmbeddingRequest(BaseModel):

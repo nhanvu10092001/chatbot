@@ -76,8 +76,9 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
 
         coord = load_prompt("coordinator_system.md")
         self.assertFalse(coord.startswith("---"))
-        self.assertIn("list_indexed_documents", coord)
-        self.assertIn("search_documents", coord)
+        # Guardrail rule: No tool names allowed in the system prompt
+        self.assertNotIn("list_indexed_documents", coord)
+        self.assertNotIn("search_documents", coord)
         self.assertNotIn("provided in your context", coord)
 
         subagent = load_prompt("subagents/document_analyst.md")

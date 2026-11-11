@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from urllib.parse import quote_plus, unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -212,7 +212,7 @@ def get_weather(city: str = "Ho Chi Minh City") -> str:
 
 
 # =====================================================================
-# 3. Web Search Tool (Tavily + DuckDuckGo + Wikipedia Fallback)
+# 3. Web Search Tool (Brave + Tavily + DuckDuckGo + Wikipedia Fallback)
 # =====================================================================
 
 
@@ -227,6 +227,13 @@ class SearchWebInput(BaseModel):
         ge=1,
         le=10,
         description="Maximum number of web search results to return (default: 5, max: 10).",
+    )
+    provider: str = Field(
+        default="auto",
+        description=(
+            "Search provider to prioritize: 'auto' (tries Brave/Tavily API if key configured -> DuckDuckGo -> Wikipedia), "
+            "'brave', 'tavily', 'duckduckgo', or 'wikipedia'. Defaults to 'auto'."
+        ),
     )
 
 
@@ -247,47 +254,73 @@ def _extract_ddg_redirect_url(raw_href: str) -> str:
     return raw_href
 
 
-async def _search_web_async(query: str, max_results: int = 5) -> Dict[str, Any]:
-    clean_q = (query or "").strip()
-    if not clean_q:
-        return {"error": "Search query cannot be empty."}
-    k = max(1, min(10, int(max_results or 5)))
+async def _search_brave_async(clean_q: str, k: int, brave_key: str) -> Optional[Dict[str, Any]]:
+    """Search the web using the official Brave Search API."""
+    headers = {
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",
+        "X-Subscription-Token": brave_key,
+    }
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
+        resp = await client.get(
+            "https://api.search.brave.com/res/v1/web/search",
+            params={"q": clean_q, "count": k},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        raw_results = data.get("web", {}).get("results", [])
+        results = [
+            {
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "snippet": item.get("description", ""),
+            }
+            for item in raw_results[:k]
+        ]
+        if results:
+            return {
+                "provider": "brave",
+                "query": clean_q,
+                "results": results,
+            }
+    return None
 
-    # 1. Try Tavily API if configured
-    tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
-    if tavily_key:
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    "https://api.tavily.com/search",
-                    json={
-                        "api_key": tavily_key,
-                        "query": clean_q,
-                        "max_results": k,
-                        "include_answer": True,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                results = [
-                    {
-                        "title": item.get("title", ""),
-                        "url": item.get("url", ""),
-                        "snippet": item.get("content", ""),
-                    }
-                    for item in data.get("results", [])[:k]
-                ]
-                if results:
-                    return {
-                        "provider": "tavily",
-                        "query": clean_q,
-                        "answer_summary": data.get("answer"),
-                        "results": results,
-                    }
-        except Exception as e:
-            logger.warning(f"Tavily search failed, falling back to DuckDuckGo: {e}")
 
-    # 2. Try duckduckgo_search / ddgs package if installed
+async def _search_tavily_async(clean_q: str, k: int, tavily_key: str) -> Optional[Dict[str, Any]]:
+    """Search the web using the Tavily Search API."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.tavily.com/search",
+            json={
+                "api_key": tavily_key,
+                "query": clean_q,
+                "max_results": k,
+                "include_answer": True,
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        results = [
+            {
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "snippet": item.get("content", ""),
+            }
+            for item in data.get("results", [])[:k]
+        ]
+        if results:
+            return {
+                "provider": "tavily",
+                "query": clean_q,
+                "answer_summary": data.get("answer"),
+                "results": results,
+            }
+    return None
+
+
+async def _search_duckduckgo_async(clean_q: str, k: int) -> Optional[Dict[str, Any]]:
+    """Search the web using DuckDuckGo (via duckduckgo_search library or zero-key HTML scrape)."""
+    # 1. Try duckduckgo_search / ddgs package if installed
     try:
         from duckduckgo_search import DDGS  # type: ignore
 
@@ -312,7 +345,7 @@ async def _search_web_async(query: str, max_results: int = 5) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # 3. Zero-dependency DuckDuckGo HTML scraping fallback via httpx
+    # 2. Zero-dependency DuckDuckGo HTML scraping fallback via httpx
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -349,7 +382,18 @@ async def _search_web_async(query: str, max_results: int = 5) -> Dict[str, Any]:
         except Exception as e:
             logger.debug(f"DuckDuckGo HTML search failed: {e}")
 
-        # 4. Wikipedia API fallback so informational queries still return grounded results
+    return None
+
+
+async def _search_wikipedia_async(clean_q: str, k: int) -> Optional[Dict[str, Any]]:
+    """Search Wikipedia as a zero-key knowledge fallback."""
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        )
+    }
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, headers=headers) as client:
         try:
             wiki_resp = await client.get(
                 "https://en.wikipedia.org/w/api.php",
@@ -379,21 +423,101 @@ async def _search_web_async(query: str, max_results: int = 5) -> Dict[str, Any]:
                 }
         except Exception as e:
             logger.debug(f"Wikipedia search fallback failed: {e}")
+    return None
+
+
+async def _search_web_async(
+    query: str, max_results: int = 5, provider: str = "auto"
+) -> Dict[str, Any]:
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return {"error": "Search query cannot be empty."}
+    k = max(1, min(10, int(max_results or 5)))
+    prov = (provider or "auto").strip().lower()
+
+    brave_key = (os.getenv("BRAVE_SEARCH_API_KEY", "").strip() or os.getenv("BRAVE_API_KEY", "").strip())
+    tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
+
+    # Path 1: Explicit provider selection
+    if prov == "brave":
+        if not brave_key:
+            return {
+                "error": "Brave Search API key not configured. Set BRAVE_SEARCH_API_KEY or BRAVE_API_KEY in .env (free 2,000 queries/month at https://brave.com/search/api)."
+            }
+        try:
+            b_res = await _search_brave_async(clean_q, k, brave_key)
+            if b_res:
+                return b_res
+        except Exception as e:
+            return {"error": f"Brave search failed: {str(e)}"}
+        return {"query": clean_q, "results": [], "note": f"Brave search returned no results for '{clean_q}'."}
+
+    if prov == "tavily":
+        if not tavily_key:
+            return {"error": "Tavily Search API key not configured. Set TAVILY_API_KEY in .env."}
+        try:
+            t_res = await _search_tavily_async(clean_q, k, tavily_key)
+            if t_res:
+                return t_res
+        except Exception as e:
+            return {"error": f"Tavily search failed: {str(e)}"}
+        return {"query": clean_q, "results": [], "note": f"Tavily search returned no results for '{clean_q}'."}
+
+    if prov in ("ddg", "duckduckgo"):
+        d_res = await _search_duckduckgo_async(clean_q, k)
+        if d_res:
+            return d_res
+        return {"query": clean_q, "results": [], "note": f"DuckDuckGo returned no results for '{clean_q}'."}
+
+    if prov == "wikipedia":
+        w_res = await _search_wikipedia_async(clean_q, k)
+        if w_res:
+            return w_res
+        return {"query": clean_q, "results": [], "note": f"Wikipedia returned no results for '{clean_q}'."}
+
+    # Path 2: Auto fallback chain
+    # Tier 1: Brave Search if key configured
+    if brave_key:
+        try:
+            b_res = await _search_brave_async(clean_q, k, brave_key)
+            if b_res and b_res.get("results"):
+                return b_res
+        except Exception as e:
+            logger.warning(f"Brave search failed, falling back: {e}")
+
+    # Tier 2: Tavily if key configured
+    if tavily_key:
+        try:
+            t_res = await _search_tavily_async(clean_q, k, tavily_key)
+            if t_res and t_res.get("results"):
+                return t_res
+        except Exception as e:
+            logger.warning(f"Tavily search failed, falling back to DuckDuckGo: {e}")
+
+    # Tier 3: DuckDuckGo (free library or HTML scrape)
+    d_res = await _search_duckduckgo_async(clean_q, k)
+    if d_res and d_res.get("results"):
+        return d_res
+
+    # Tier 4: Wikipedia fallback
+    w_res = await _search_wikipedia_async(clean_q, k)
+    if w_res and w_res.get("results"):
+        return w_res
 
     return {"query": clean_q, "results": [], "note": "No web results found for this query."}
 
 
-async def search_web_async(query: str, max_results: int = 5) -> str:
-    res = await _search_web_async(query=query, max_results=max_results)
+async def search_web_async(query: str, max_results: int = 5, provider: str = "auto") -> str:
+    res = await _search_web_async(query=query, max_results=max_results, provider=provider)
     return json.dumps(res, ensure_ascii=False, indent=2)
 
 
-def search_web(query: str, max_results: int = 5) -> str:
-    return asyncio.run(search_web_async(query=query, max_results=max_results))
+def search_web(query: str, max_results: int = 5, provider: str = "auto") -> str:
+    return asyncio.run(search_web_async(query=query, max_results=max_results, provider=provider))
 
 
 # =====================================================================
-# 4. Webpage Reader Tool (Jina Reader + HTTP HTML Fallback)
+# 4. Webpage Reader Tool (Crawl4AI + Jina Reader + HTTP HTML Fallback)
 # =====================================================================
 
 
@@ -409,45 +533,104 @@ class ReadWebpageInput(BaseModel):
         le=25000,
         description="Maximum number of characters to return from the page (default: 8000).",
     )
-
-
-async def read_webpage_async(url: str, max_chars: int = 8000) -> str:
-    clean_url = (url or "").strip()
-    if not clean_url.startswith(("http://", "https://")):
-        clean_url = "https://" + clean_url
-    limit = max(500, min(25000, int(max_chars or 8000)))
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    extractor: str = Field(
+        default="auto",
+        description=(
+            "Extraction engine to use: 'auto' (tries Crawl4AI -> Jina Reader -> HTTP parser), "
+            "'crawl4ai' (headless browser with dynamic JS rendering), 'jina' (Jina Reader Markdown), "
+            "or 'http' (direct HTTP GET). Defaults to 'auto'."
         ),
-        "Accept": "text/plain, text/markdown, text/html;q=0.9",
-    }
+    )
 
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
-        # 1. Try Jina Reader for clean Markdown extraction
+
+async def _fetch_with_crawl4ai(clean_url: str, limit: int) -> Optional[Dict[str, Any]]:
+    """Extract webpage Markdown using Crawl4AI (remote REST service or local AsyncWebCrawler)."""
+    # 1. Check for remote/containerized Crawl4AI service (e.g., CRAWL4AI_API_URL=http://crawl4ai:11235)
+    crawl4ai_service_url = os.getenv("CRAWL4AI_API_URL", "").strip().rstrip("/")
+    if crawl4ai_service_url:
         try:
-            jina_url = f"https://r.jina.ai/{clean_url}"
-            resp = await client.get(jina_url)
-            if resp.status_code == 200 and len(resp.text.strip()) > 80:
-                text = resp.text.strip()
-                truncated = len(text) > limit
-                return json.dumps(
-                    {
-                        "url": clean_url,
-                        "extractor": "jina-reader",
-                        "truncated": truncated,
-                        "content": text[:limit],
-                    },
-                    ensure_ascii=False,
-                    indent=2,
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(
+                    f"{crawl4ai_service_url}/crawl",
+                    json={"urls": [clean_url], "priority": 10},
                 )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    res_list = data if isinstance(data, list) else data.get("results", [data])
+                    if res_list:
+                        item = res_list[0]
+                        content = (item.get("markdown") or item.get("content") or "").strip()
+                        if content:
+                            title = ""
+                            if isinstance(item.get("metadata"), dict):
+                                title = item.get("metadata", {}).get("title") or ""
+                            return {
+                                "url": clean_url,
+                                "title": title,
+                                "extractor": "crawl4ai-service",
+                                "truncated": len(content) > limit,
+                                "content": content[:limit],
+                            }
         except Exception as e:
-            logger.debug(f"Jina reader fallback to direct HTTP fetch for '{clean_url}': {e}")
+            logger.debug(f"Crawl4AI service fetch failed for '{clean_url}': {e}")
 
-        # 2. Direct HTTP fetch + HTML text extraction fallback
-        try:
+    # 2. Local AsyncWebCrawler from crawl4ai library
+    try:
+        os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
+        from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig  # type: ignore
+
+        browser_cfg = BrowserConfig(headless=True, verbose=False)
+        run_cfg = CrawlerRunConfig()
+        async with AsyncWebCrawler(config=browser_cfg) as crawler:
+            result = await crawler.arun(url=clean_url, config=run_cfg)
+            if result and getattr(result, "success", False):
+                raw_md = getattr(result, "markdown", "")
+                if hasattr(raw_md, "raw_markdown"):
+                    content = raw_md.raw_markdown or str(raw_md)
+                else:
+                    content = str(raw_md or "")
+                content = content.strip()
+                if content:
+                    page_title = ""
+                    meta = getattr(result, "metadata", None)
+                    if isinstance(meta, dict):
+                        page_title = meta.get("title") or ""
+                    return {
+                        "url": clean_url,
+                        "title": page_title,
+                        "extractor": "crawl4ai",
+                        "truncated": len(content) > limit,
+                        "content": content[:limit],
+                    }
+    except Exception as e:
+        logger.debug(f"Local Crawl4AI extraction failed for '{clean_url}': {e}")
+
+    return None
+
+
+async def _fetch_with_jina_reader(clean_url: str, limit: int, headers: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Extract webpage Markdown using Jina Reader (r.jina.ai)."""
+    jina_url = f"https://r.jina.ai/{clean_url}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
+            resp = await client.get(jina_url)
+            if resp.status_code == 200 and len(resp.text.strip()) > 20:
+                text = resp.text.strip()
+                return {
+                    "url": clean_url,
+                    "extractor": "jina-reader",
+                    "truncated": len(text) > limit,
+                    "content": text[:limit],
+                }
+    except Exception as e:
+        logger.debug(f"Jina reader failed for '{clean_url}': {e}")
+    return None
+
+
+async def _fetch_with_direct_http(clean_url: str, limit: int, headers: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Fetch webpage directly via HTTP GET and strip HTML tags."""
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
             resp = await client.get(clean_url)
             resp.raise_for_status()
             ctype = resp.headers.get("content-type", "").lower()
@@ -460,27 +643,73 @@ async def read_webpage_async(url: str, max_chars: int = 8000) -> str:
                 page_title = ""
                 extracted = raw_text.strip()
 
-            truncated = len(extracted) > limit
-            return json.dumps(
-                {
-                    "url": clean_url,
-                    "title": page_title,
-                    "extractor": "direct-http",
-                    "truncated": truncated,
-                    "content": extracted[:limit],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        except Exception as e:
-            return json.dumps(
-                {"url": clean_url, "error": f"Failed to read webpage: {str(e)}"},
-                ensure_ascii=False,
-            )
+            return {
+                "url": clean_url,
+                "title": page_title,
+                "extractor": "direct-http",
+                "truncated": len(extracted) > limit,
+                "content": extracted[:limit],
+            }
+    except Exception as e:
+        logger.debug(f"Direct HTTP fetch failed for '{clean_url}': {e}")
+    return None
 
 
-def read_webpage(url: str, max_chars: int = 8000) -> str:
-    return asyncio.run(read_webpage_async(url=url, max_chars=max_chars))
+async def read_webpage_async(url: str, max_chars: int = 8000, extractor: str = "auto") -> str:
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        clean_url = "https://" + clean_url
+    limit = max(500, min(25000, int(max_chars or 8000)))
+    eng = (extractor or "auto").strip().lower()
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/plain, text/markdown, text/html;q=0.9",
+    }
+
+    # 1. Explicit extractor requests
+    if eng == "crawl4ai":
+        res = await _fetch_with_crawl4ai(clean_url, limit)
+        if res:
+            return json.dumps(res, ensure_ascii=False, indent=2)
+        return json.dumps({"url": clean_url, "error": "Crawl4AI extraction failed or is not available."}, ensure_ascii=False)
+
+    if eng == "jina":
+        res = await _fetch_with_jina_reader(clean_url, limit, headers)
+        if res:
+            return json.dumps(res, ensure_ascii=False, indent=2)
+        return json.dumps({"url": clean_url, "error": "Jina Reader extraction failed."}, ensure_ascii=False)
+
+    if eng == "http":
+        res = await _fetch_with_direct_http(clean_url, limit, headers)
+        if res:
+            return json.dumps(res, ensure_ascii=False, indent=2)
+        return json.dumps({"url": clean_url, "error": "Direct HTTP extraction failed."}, ensure_ascii=False)
+
+    # 2. Auto fallback chain: Crawl4AI -> Jina Reader -> Direct HTTP
+    c4ai_res = await _fetch_with_crawl4ai(clean_url, limit)
+    if c4ai_res:
+        return json.dumps(c4ai_res, ensure_ascii=False, indent=2)
+
+    jina_res = await _fetch_with_jina_reader(clean_url, limit, headers)
+    if jina_res:
+        return json.dumps(jina_res, ensure_ascii=False, indent=2)
+
+    http_res = await _fetch_with_direct_http(clean_url, limit, headers)
+    if http_res:
+        return json.dumps(http_res, ensure_ascii=False, indent=2)
+
+    return json.dumps(
+        {"url": clean_url, "error": f"Failed to read webpage '{clean_url}' via all extractors (Crawl4AI, Jina, HTTP)."},
+        ensure_ascii=False,
+    )
+
+
+def read_webpage(url: str, max_chars: int = 8000, extractor: str = "auto") -> str:
+    return asyncio.run(read_webpage_async(url=url, max_chars=max_chars, extractor=extractor))
 
 
 # =====================================================================

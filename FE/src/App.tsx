@@ -73,6 +73,32 @@ function getWsUrl(): string {
   return `${protocol}//${loc.host}/ws/chat`;
 }
 
+/**
+ * Universal cryptographically-safe UUID generator.
+ * Works seamlessly in both Secure Contexts (https, localhost) and Non-Secure Contexts (http over LAN IP)
+ * where window.crypto.randomUUID is undefined.
+ */
+function safeRandomUUID(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40; // RFC 4122 version 4
+      bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export default function App() {
   // Authentication & Zero-Trust Session State
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
@@ -159,7 +185,7 @@ export default function App() {
   // Floating Toast Notifications (BUG-008)
   const [toast, setToast] = useState<{ id: string; message: string; type: 'error' | 'success' | 'info' } | null>(null);
   const showToast = useCallback((message: string, type: 'error' | 'success' | 'info' = 'error') => {
-    setToast({ id: crypto.randomUUID(), message, type });
+    setToast({ id: safeRandomUUID(), message, type });
   }, []);
 
   useEffect(() => {
@@ -873,7 +899,7 @@ export default function App() {
 
   const handleNewSession = (): ChatSession => {
     const newSession: ChatSession = {
-      id: crypto.randomUUID(),
+      id: safeRandomUUID(),
       title: 'New Conversation',
       messages: [],
       systemInstruction: config.systemInstruction,
@@ -945,9 +971,9 @@ export default function App() {
 
     const forked: ChatSession = {
       ...currentSession,
-      id: crypto.randomUUID(),
+      id: safeRandomUUID(),
       title: `${currentSession.title} (Fork)`,
-      messages: messagesToCopy.map((m) => ({ ...m, id: crypto.randomUUID() })),
+      messages: messagesToCopy.map((m) => ({ ...m, id: safeRandomUUID() })),
       createdAt: Date.now(),
     };
 
@@ -1043,7 +1069,7 @@ export default function App() {
 
     if (!currentSession) {
       sessionToUse = {
-        id: crypto.randomUUID(),
+        id: safeRandomUUID(),
         title: 'New Conversation',
         messages: [],
         systemInstruction: config.systemInstruction,
@@ -1062,7 +1088,7 @@ export default function App() {
       scopedIds ?? (selectedFileIds.length > 0 ? selectedFileIds : undefined);
 
     const userMessage: Message = {
-      id: crypto.randomUUID(),
+      id: safeRandomUUID(),
       role: 'user',
       content: text,
       timestamp: Date.now(),
@@ -1083,7 +1109,7 @@ export default function App() {
 
     const updatedMessages = [...sessionToUse.messages, userMessage];
 
-    const assistantMessageId = crypto.randomUUID();
+    const assistantMessageId = safeRandomUUID();
     const assistantPlaceholderMessage: Message = {
       id: assistantMessageId,
       role: 'model',
