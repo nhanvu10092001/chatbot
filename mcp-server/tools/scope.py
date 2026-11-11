@@ -58,6 +58,13 @@ def _get_turn_scope(config: Optional[RunnableConfig]) -> tuple[bool, List[str]]:
             if s and s not in clean_ids:
                 clean_ids.append(s)
 
+    thread_file_ids = cfg_dict.get("thread_file_ids") or []
+    if thread_file_ids and isinstance(thread_file_ids, list):
+        for fid in thread_file_ids:
+            s = str(fid).strip() if fid else ""
+            if s and s not in clean_ids:
+                clean_ids.append(s)
+
     if clean_ids:
         return True, clean_ids
     if strict_empty:

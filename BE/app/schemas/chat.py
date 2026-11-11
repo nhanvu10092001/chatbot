@@ -22,3 +22,4 @@ class ChatStreamRequest(BaseModel):
     messages: List[Message]
     model: Optional[str] = None
     selected_file_ids: Optional[List[str]] = None
+    thread_id: Optional[str] = None

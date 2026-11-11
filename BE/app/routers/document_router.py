@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -100,6 +100,8 @@ def _process_and_store_uploaded_file(
     uid: str,
     db: Session,
     background_tasks: Optional[BackgroundTasks] = None,
+    scope_type: str = "global",
+    thread_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Unified upload pipeline: MinIO upload, sync thumbnail/text preview extraction, DB save, and Kafka/BG dispatch."""
     file_id = uuid7_str()
@@ -187,6 +189,8 @@ def _process_and_store_uploaded_file(
         extracted_metadata=extracted_meta,
         status=initial_status,
         chunk_count=initial_chunks,
+        scope_type=scope_type,
+        thread_id=thread_id,
         db=db,
     )
 
@@ -230,12 +234,23 @@ def _process_and_store_uploaded_file(
 async def get_documents(
     file_type: Optional[str] = Query(default=None, description="Filter by file_type (document, image, code, spreadsheet, presentation)"),
     status: Optional[str] = Query(default=None, description="Filter by status (indexed, processing, pending, failed)"),
+    scope: Optional[str] = Query(default=None, description="Filter by scope: 'global', 'thread', or 'all'"),
+    thread_id: Optional[str] = Query(default=None, description="Thread ID filter (used with scope='thread')"),
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     uid = str(current_user["id"])
-    logger.info(f"Listing storage files for user {uid} (file_type={file_type}, status={status})...")
-    return list_documents(file_type=file_type, status=status, user_id=uid, db=db)
+    logger.info(f"Listing storage files for user {uid} (file_type={file_type}, status={status}, scope={scope})...")
+    results = list_documents(file_type=file_type, status=status, user_id=uid, db=db)
+    if scope == "thread":
+        if not thread_id or not thread_id.strip():
+            return []
+        clean_tid = thread_id.strip()
+        results = [r for r in results if r.get("scope_type") == "thread" and r.get("thread_id") == clean_tid]
+    elif scope != "all":
+        # Default to global files so thread-scoped files never leak into global storage modals or other threads
+        results = [r for r in results if (r.get("scope_type") or "global") == "global"]
+    return results
 
 
 @router.post("/api/files/chat-image")
@@ -243,11 +258,27 @@ async def get_documents(
 async def upload_chat_image_attachment(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    thread_id: Optional[str] = Form(None),
     current_user: Dict[str, Any] = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Upload any supported file or image directly from the chat input for multimodal & RAG analysis."""
     uid = str(current_user["id"])
+    clean_tid = thread_id.strip() if (thread_id and thread_id.strip()) else None
+
+    if clean_tid:
+        from app.services.thread_file_service import (
+            ThreadFileAccessError,
+            ThreadFileLimitError,
+            check_thread_file_capacity,
+        )
+        try:
+            check_thread_file_capacity(clean_tid, uid, db=db)
+        except ThreadFileAccessError as ae:
+            raise HTTPException(status_code=403, detail=str(ae)) from ae
+        except ThreadFileLimitError as le:
+            raise HTTPException(status_code=400, detail=str(le)) from le
+
     filename = file.filename or "chat_attachment"
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALL_ALLOWED_EXTENSIONS:
@@ -272,8 +303,25 @@ async def upload_chat_image_attachment(
         uid=uid,
         db=db,
         background_tasks=background_tasks,
+        scope_type="thread" if clean_tid else "global",
+        thread_id=clean_tid,
     )
     file_id = doc_metadata["id"]
+    thread_file_meta: Optional[Dict[str, Any]] = None
+
+    if clean_tid:
+        try:
+            from app.services.thread_file_service import attach_file_to_thread
+            thread_file_meta = attach_file_to_thread(
+                clean_tid,
+                file_id,
+                user_id=uid,
+                db=db,
+                auto_create_thread=True,
+            )
+        except Exception as tf_err:
+            logger.warning(f"Failed to attach file {file_id} to thread {clean_tid}: {tf_err}")
+
     minio_key = doc_metadata["minio_key"]
     file_type = doc_metadata["file_type"]
     thumbnail_url = doc_metadata.get("thumbnail_url")
@@ -296,6 +344,9 @@ async def upload_chat_image_attachment(
         "file_size": len(file_bytes),
         "width": doc_metadata.get("width"),
         "height": doc_metadata.get("height"),
+        "scope_type": doc_metadata.get("scope_type", "global"),
+        "thread_id": clean_tid,
+        "thread_file": thread_file_meta,
         "document": doc_metadata,
     }
 

@@ -31,6 +31,9 @@ class StorageFile(Base):
     ocr_text = Column(Text, nullable=True)
     extracted_metadata = Column(JSONB, default=dict)
 
+    scope_type = Column(String(20), nullable=False, default="global", index=True)
+    thread_id = Column(String(36), nullable=True, index=True)
+
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
     updated_at = Column(
         DateTime,

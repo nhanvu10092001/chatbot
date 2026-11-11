@@ -5,7 +5,7 @@
  * Workspace, Chat Threads, Capabilities & File Storage API Service Layer.
  */
 
-import { ChatAttachment, ChatSession, StorageFileItem } from '../types';
+import { ChatAttachment, ChatSession, StorageFileItem, ThreadFileItem } from '../types';
 
 export interface ChunkDetailResponse {
   file_id: string;
@@ -61,9 +61,79 @@ export async function fetchWorkspaceCapabilities(apiBase: string, _apiKey?: stri
 }
 
 export async function fetchStorageFiles(apiBase: string): Promise<StorageFileItem[]> {
-  const res = await fetch(`${apiBase}/api/files`);
+  const res = await fetch(`${apiBase}/api/files?scope=global`);
   if (!res.ok) return [];
   return res.json();
+}
+
+export async function fetchThreadFilesApi(
+  apiBase: string,
+  threadId: string
+): Promise<ThreadFileItem[]> {
+  const res = await fetch(
+    `${apiBase}/api/chat/threads/${encodeURIComponent(threadId)}/files`
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.files) ? data.files : [];
+}
+
+export async function attachFileToThreadApi(
+  apiBase: string,
+  threadId: string,
+  fileId: string
+): Promise<ThreadFileItem> {
+  const res = await fetch(
+    `${apiBase}/api/chat/threads/${encodeURIComponent(threadId)}/files`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to attach file to thread');
+  }
+  return res.json();
+}
+
+export async function toggleThreadFileApi(
+  apiBase: string,
+  threadId: string,
+  fileId: string,
+  isActive: boolean
+): Promise<ThreadFileItem> {
+  const res = await fetch(
+    `${apiBase}/api/chat/threads/${encodeURIComponent(threadId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: isActive }),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to toggle thread file');
+  }
+  return res.json();
+}
+
+export async function removeThreadFileApi(
+  apiBase: string,
+  threadId: string,
+  fileId: string
+): Promise<void> {
+  const res = await fetch(
+    `${apiBase}/api/chat/threads/${encodeURIComponent(threadId)}/files/${encodeURIComponent(fileId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to remove thread file');
+  }
 }
 
 export async function deleteStorageFile(apiBase: string, fileId: string): Promise<Response> {
@@ -82,18 +152,21 @@ export async function uploadStorageFile(apiBase: string, file: File): Promise<Re
 export async function uploadChatAttachmentFile(
   apiBase: string,
   file: File,
-  onUploaded?: (fileId?: string) => void
+  onUploaded?: (fileId?: string) => void,
+  threadId?: string
 ): Promise<ChatAttachment | null> {
   const formData = new FormData();
   formData.append('file', file);
-  const res = await fetch(`${apiBase}/api/files/chat-image`, {
+  if (threadId) {
+    formData.append('thread_id', threadId);
+  }
+  const res = await fetch(`${apiBase}/api/files/chat-attachment`, {
     method: 'POST',
     body: formData,
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    alert(`File upload failed: ${err.detail || 'Unknown error'}`);
-    return null;
+    throw new Error(err.detail || 'File upload failed');
   }
   const data = await res.json();
   const mkey = data.minio_key || data.temp_key || '';

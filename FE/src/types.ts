@@ -60,6 +60,8 @@ export interface StorageFileItem {
   caption?: string | null;
   ocr_text?: string | null;
   extracted_metadata?: Record<string, any>;
+  scope_type?: 'global' | 'thread';
+  thread_id?: string | null;
   created_at: string;
   updated_at?: string | null;
 }
@@ -322,6 +324,24 @@ export interface IntegrationAppItem {
   account_identifier?: string;
   connected_at?: string;
   status?: string;
+}
+
+export interface ThreadFileItem {
+  id?: string;
+  thread_file_id: string;
+  thread_id: string;
+  file_id: string;
+  is_active: boolean;
+  attached_at: string | null;
+  filename: string;
+  file_type: string;
+  mime_type: string;
+  extension?: string;
+  file_size: number;
+  status: string;
+  scope_type: 'global' | 'thread';
+  thumbnail_url?: string | null;
+  content_url?: string | null;
 }
 
 export interface ConnectAccountResponse {

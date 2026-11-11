@@ -89,6 +89,8 @@ def serialize_file(f: StorageFile) -> Dict[str, Any]:
         "caption": f.caption,
         "ocr_text": f.ocr_text,
         "extracted_metadata": f.extracted_metadata or {},
+        "scope_type": getattr(f, "scope_type", "global") or "global",
+        "thread_id": getattr(f, "thread_id", None),
         "created_at": f.created_at.isoformat() if f.created_at else "",
         "updated_at": f.updated_at.isoformat() if f.updated_at else None,
     }
@@ -110,6 +112,8 @@ def save_document_metadata(
     extracted_metadata: Optional[Dict[str, Any]] = None,
     status: str = "queued",
     chunk_count: int = 0,
+    scope_type: str = "global",
+    thread_id: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> Dict[str, Any]:
     """Saves initial file metadata to Postgres using UUIDv7 primary key and owner user_id."""
@@ -138,6 +142,8 @@ def save_document_metadata(
                 status=status,
                 chunk_count=chunk_count,
                 extracted_metadata=meta,
+                scope_type=scope_type,
+                thread_id=thread_id,
             )
             db.add(doc)
             db.commit()
@@ -173,6 +179,8 @@ def save_document_metadata(
             "caption": caption,
             "ocr_text": ocr_text,
             "extracted_metadata": meta,
+            "scope_type": scope_type,
+            "thread_id": thread_id,
             "created_at": now_iso,
             "updated_at": now_iso,
         }

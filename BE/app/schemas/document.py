@@ -24,6 +24,8 @@ class DocumentResponse(BaseModel):
     caption: Optional[str] = None
     ocr_text: Optional[str] = None
     extracted_metadata: Dict[str, Any] = Field(default_factory=dict)
+    scope_type: str = "global"
+    thread_id: Optional[str] = None
     created_at: str
     updated_at: Optional[str] = None
 

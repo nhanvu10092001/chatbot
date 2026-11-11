@@ -27,6 +27,7 @@ import {
   MicOff,
   FolderKanban,
   Server,
+  Pin,
 } from 'lucide-react';
 import {
   StorageFileItem,
@@ -82,6 +83,10 @@ export interface ChatComposerProps {
   activeProject?: ProjectItem | null;
   onOpenProjectsModal?: () => void;
   onOpenSettings?: (initialTab?: any) => void;
+  activeThreadFilesCount?: number;
+  totalThreadFilesCount?: number;
+  isThreadFilesPanelOpen?: boolean;
+  onToggleThreadFilesPanel?: () => void;
 }
 
 export default function ChatComposer({
@@ -120,6 +125,10 @@ export default function ChatComposer({
   activeProject,
   onOpenProjectsModal,
   onOpenSettings,
+  activeThreadFilesCount = 0,
+  totalThreadFilesCount = 0,
+  isThreadFilesPanelOpen = false,
+  onToggleThreadFilesPanel,
 }: ChatComposerProps) {
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isFileDropdownOpen, setIsFileDropdownOpen] = useState(false);
@@ -457,8 +466,10 @@ export default function ChatComposer({
         placeholder={
           attachments.length > 0
             ? 'Ask about the attached file(s) or image(s)...'
-            : selectedFileIds.length > 0
-              ? `Reply to Claude (${selectedFileIds.length} UUIDv7 file${selectedFileIds.length > 1 ? 's' : ''} scoped)...`
+            : selectedFileIds.length + activeThreadFilesCount > 0
+              ? `Reply to Claude (${selectedFileIds.length + activeThreadFilesCount} file${
+                  selectedFileIds.length + activeThreadFilesCount > 1 ? 's' : ''
+                } active in scope)...`
               : isEmptyStateView
                 ? 'How can I help you today? (Attach files, paste, or type / for Skills)'
                 : 'Reply to Claude... (Attach files, paste, or type / for Skills)'
@@ -817,15 +828,15 @@ export default function ChatComposer({
                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
             }`}
             id="file-scope-dropdown-btn"
-            title="Scope conversation to specific UUIDv7 files in storage"
+            title="Scope conversation to Global Storage files (per-turn)"
           >
             <FolderOpen className="size-3.5" />
             <span className="hidden sm:inline">
               {selectedFileIds.length === 0
                 ? files.length > 0
-                  ? `Files (${files.length})`
-                  : 'Files'
-                : `${selectedFileIds.length} scoped`}
+                  ? `Global (${files.length})`
+                  : 'Global Files'
+                : `${selectedFileIds.length} global`}
             </span>
           </button>
 
@@ -985,6 +996,28 @@ export default function ChatComposer({
             </div>
           )}
         </div>
+
+        {/* Thread Files Inline Panel Toggle */}
+        {onToggleThreadFilesPanel && (
+          <button
+            type="button"
+            onClick={onToggleThreadFilesPanel}
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
+              activeThreadFilesCount > 0 || isThreadFilesPanelOpen
+                ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
+                : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
+            }`}
+            id="thread-files-toggle-btn"
+            title="Manage files scoped exclusively to this thread (max 10)"
+          >
+            <Pin className="size-3.5" />
+            <span className="hidden sm:inline">
+              {totalThreadFilesCount > 0
+                ? `Thread (${activeThreadFilesCount}/${totalThreadFilesCount})`
+                : 'Thread Files'}
+            </span>
+          </button>
+        )}
 
         {/* Prompt Improver Magic Wand (`Wand2`) */}
         <button

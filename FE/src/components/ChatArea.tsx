@@ -16,9 +16,12 @@ import {
   ResponseStyleItem,
   ArtifactItem,
   ProjectItem,
+  ThreadFileItem,
 } from '../types';
 import { extractArtifactsFromContent } from './MarkdownRenderer';
 import CitationInspectorModal from './CitationInspectorModal';
+import ThreadFilesPanel from './ThreadFilesPanel';
+import { withAuthUrl } from '../authClient';
 import {
   ChatHeader,
   ChatComposer,
@@ -78,6 +81,13 @@ interface ChatAreaProps {
   onToggleArtifactDrawer?: () => void;
   hasLlmConfigured?: boolean;
   onOpenSettings?: (tab?: any) => void;
+  // Thread-scoped Files Props
+  threadFiles?: ThreadFileItem[];
+  isUploadingThreadFile?: boolean;
+  onToggleThreadFile?: (fileId: string, isActive: boolean) => void;
+  onRemoveThreadFile?: (fileId: string) => void;
+  onUploadThreadFile?: (files: FileList | File[]) => void;
+  onPinGlobalFileToThread?: (fileId: string) => void;
 }
 
 export default function ChatArea({
@@ -123,11 +133,18 @@ export default function ChatArea({
   onToggleArtifactDrawer,
   hasLlmConfigured = true,
   onOpenSettings,
+  threadFiles = [],
+  isUploadingThreadFile = false,
+  onToggleThreadFile,
+  onRemoveThreadFile,
+  onUploadThreadFile,
+  onPinGlobalFileToThread,
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null);
   const [isCitationModalOpen, setIsCitationModalOpen] = useState(false);
+  const [showEmptyThreadFilesPanel, setShowEmptyThreadFilesPanel] = useState(false);
 
   // Chat file & image attachments state
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -237,6 +254,7 @@ export default function ChatArea({
       const target = prev[idx];
       if (target?.file_id) {
         onSetSelectedFileIds(selectedFileIds.filter((id) => id !== target.file_id));
+        onRemoveThreadFile?.(target.file_id);
       }
       return prev.filter((_, i) => i !== idx);
     });
@@ -294,6 +312,39 @@ export default function ChatArea({
 
   const isEmptyThread = !session || session.messages.length === 0;
 
+  const activeThreadFilesCount = threadFiles.filter((f) => f.is_active).length;
+  const shouldShowThreadFilesPanel =
+    threadFiles.length > 0 || showEmptyThreadFilesPanel;
+  const mergedScopedFileIds = Array.from(
+    new Set([
+      ...selectedFileIds,
+      ...threadFiles.filter((f) => f.is_active).map((f) => f.file_id),
+    ])
+  );
+
+  const threadFilesElement =
+    shouldShowThreadFilesPanel && onToggleThreadFile && onRemoveThreadFile && onUploadThreadFile ? (
+      <ThreadFilesPanel
+        threadId={session?.id}
+        files={threadFiles}
+        globalFiles={files}
+        onToggle={onToggleThreadFile}
+        onRemove={onRemoveThreadFile}
+        onUpload={onUploadThreadFile}
+        onPinGlobalFile={onPinGlobalFileToThread}
+        onInspectFile={(fid) => {
+          const tf = threadFiles.find((f) => f.file_id === fid);
+          if (tf && tf.scope_type === 'thread') {
+            window.open(withAuthUrl(`${apiBase}/api/files/${fid}/content`), '_blank', 'noopener,noreferrer');
+          } else {
+            onOpenStorageModal(fid);
+          }
+        }}
+        isUploading={isUploadingThreadFile}
+        maxFiles={10}
+      />
+    ) : null;
+
   const sharedComposerProps = {
     input,
     onChangeInput: setInput,
@@ -329,6 +380,10 @@ export default function ChatArea({
     activeProject,
     onOpenProjectsModal,
     onOpenSettings,
+    activeThreadFilesCount,
+    totalThreadFilesCount: threadFiles.length,
+    isThreadFilesPanelOpen: shouldShowThreadFilesPanel,
+    onToggleThreadFilesPanel: () => setShowEmptyThreadFilesPanel((v) => !v),
   };
 
   return (
@@ -390,6 +445,7 @@ export default function ChatArea({
       {isEmptyThread ? (
         <ChatEmptyState
           onSendMessage={onSendMessage}
+          threadFilesSlot={threadFilesElement}
           {...sharedComposerProps}
         />
       ) : (
@@ -448,6 +504,7 @@ export default function ChatArea({
                 </button>
               </div>
             )}
+            {threadFilesElement}
             <ChatComposer isEmptyStateView={false} {...sharedComposerProps} />
             <p className="pt-2 text-center text-[11.5px] text-[#8a8780] font-sans">
               Claude can make mistakes. Please double-check responses.
@@ -473,7 +530,7 @@ export default function ChatArea({
         isOpen={isCitationModalOpen}
         onClose={() => setIsCitationModalOpen(false)}
         apiBase={apiBase}
-        scopedFileIds={selectedFileIds}
+        scopedFileIds={mergedScopedFileIds}
       />
     </section>
   );

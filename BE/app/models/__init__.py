@@ -13,6 +13,7 @@ from app.models.storage import Document, SemanticQueryCache, StorageFile
 from app.models.workspace import ChatThread, CustomSkill, ProjectWorkspace
 from app.models.mcp import UserMCPServer
 from app.models.account import UserConnectedAccount
+from app.models.thread_file import ThreadFile
 
 __all__ = [
     "Base",
@@ -31,4 +32,5 @@ __all__ = [
     "DailyTask",
     "UserMCPServer",
     "UserConnectedAccount",
+    "ThreadFile",
 ]

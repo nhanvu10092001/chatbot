@@ -484,6 +484,7 @@ async def stream_chat_to_ws(
     custom_system_instruction: Optional[str] = None,
     temperature: Optional[float] = None,
     generate_title: Optional[bool] = None,
+    thread_id: Optional[str] = None,
 ) -> None:
     """Orchestrate a chat turn over WebSocket: Auth validation, Cache check, Router check, and LangGraph streaming."""
     from langchain_core.messages import AIMessage, HumanMessage
@@ -602,14 +603,39 @@ async def stream_chat_to_ws(
             if proj_files and not selected_file_ids:
                 selected_file_ids = list(proj_files)
 
-    merged_file_ids: List[str] = list(selected_file_ids or [])
-    if last_attachments:
-        for att in last_attachments:
-            if isinstance(att, dict):
-                att_fid = str(att.get("file_id") or "").strip()
-                if att_fid and att_fid not in merged_file_ids:
-                    merged_file_ids.append(att_fid)
-    selected_file_ids = merged_file_ids
+    effective_thread_id = (thread_id or session_id or "").strip() or None
+    thread_file_ids: List[str] = []
+    try:
+        from app.services.auth_service import is_db_online
+        if is_db_online():
+            from app.services.thread_file_service import resolve_turn_file_scope
+            selected_file_ids, thread_file_ids, filtered_attachments = resolve_turn_file_scope(
+                selected_file_ids=selected_file_ids,
+                last_attachments=last_attachments,
+                thread_id=effective_thread_id,
+                user_id=user_id,
+            )
+            if last_attachments is not None:
+                last_attachments = filtered_attachments
+        else:
+            merged_fallback: List[str] = list(selected_file_ids or [])
+            if last_attachments:
+                for att in last_attachments:
+                    if isinstance(att, dict):
+                        att_fid = str(att.get("file_id") or "").strip()
+                        if att_fid and att_fid not in merged_fallback:
+                            merged_fallback.append(att_fid)
+            selected_file_ids = merged_fallback
+    except Exception as tf_err:
+        logger.debug(f"Fallback turn file scope resolution for thread={effective_thread_id}: {tf_err}")
+        merged_fallback = list(selected_file_ids or [])
+        if last_attachments:
+            for att in last_attachments:
+                if isinstance(att, dict):
+                    att_fid = str(att.get("file_id") or "").strip()
+                    if att_fid and att_fid not in merged_fallback:
+                        merged_fallback.append(att_fid)
+        selected_file_ids = merged_fallback
 
     turn_cfg_dict: dict[str, Any] = {
         "user_id": user_id,
@@ -623,6 +649,8 @@ async def stream_chat_to_ws(
         "project_id": project_id,
         "project_instructions": project_instructions,
         "custom_system_instruction": custom_system_instruction,
+        "thread_id": effective_thread_id,
+        "thread_file_ids": thread_file_ids,
     }
     has_custom_turn_features = bool(
         thinking_mode

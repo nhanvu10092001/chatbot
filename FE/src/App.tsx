@@ -29,6 +29,7 @@ import {
   ResponseStyleItem,
   ProjectItem,
   ArtifactItem,
+  ThreadFileItem,
 } from './types';
 import {
   getAccessToken,
@@ -36,6 +37,7 @@ import {
   clearAccessToken,
   refreshAccessToken,
   installAuthFetchInterceptor,
+  withAuthUrl,
 } from './authClient';
 import {
   fetchWorkspaceCapabilities,
@@ -47,6 +49,10 @@ import {
   upsertChatThread,
   deleteChatThread,
   generateChatTitle,
+  fetchThreadFilesApi,
+  attachFileToThreadApi,
+  toggleThreadFileApi,
+  removeThreadFileApi,
 } from './api';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
@@ -145,6 +151,10 @@ export default function App() {
   const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
   const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
   const [inspectFileId, setInspectFileId] = useState<string | null>(null);
+
+  // Thread-scoped Files
+  const [threadFiles, setThreadFiles] = useState<ThreadFileItem[]>([]);
+  const [isUploadingThreadFile, setIsUploadingThreadFile] = useState(false);
 
   // Floating Toast Notifications (BUG-008)
   const [toast, setToast] = useState<{ id: string; message: string; type: 'error' | 'success' | 'info' } | null>(null);
@@ -536,6 +546,74 @@ export default function App() {
     return () => clearInterval(interval);
   }, [authSession, fetchDocuments]);
 
+  // Fetch thread-scoped files when active session changes
+  const fetchThreadFiles = useCallback(async (threadId: string) => {
+    try {
+      const items = await fetchThreadFilesApi(API_BASE, threadId);
+      setThreadFiles(items);
+    } catch {
+      setThreadFiles([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authSession || !activeSessionId) {
+      setThreadFiles([]);
+      return;
+    }
+    fetchThreadFiles(activeSessionId);
+  }, [authSession, activeSessionId, fetchThreadFiles]);
+
+  // Fast-poll thread files while any thread file is queued or processing
+  useEffect(() => {
+    if (!authSession || !activeSessionId) return;
+    const hasPending = threadFiles.some(
+      (f) => f.status === 'queued' || f.status === 'pending' || f.status === 'processing'
+    );
+    if (!hasPending) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchThreadFiles(activeSessionId);
+      }
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [authSession, activeSessionId, threadFiles, fetchThreadFiles]);
+
+  const handleToggleThreadFile = useCallback(
+    async (fileId: string, isActive: boolean) => {
+      const tid = activeSessionIdRef.current;
+      if (!tid) return;
+      // Optimistic update
+      setThreadFiles((prev) =>
+        prev.map((f) => (f.file_id === fileId ? { ...f, is_active: isActive } : f))
+      );
+      try {
+        await toggleThreadFileApi(API_BASE, tid, fileId, isActive);
+      } catch (err: any) {
+        console.error('Failed to toggle thread file:', err);
+        showToast(err?.message || 'Không thể cập nhật trạng thái tệp trong thread.', 'error');
+        fetchThreadFiles(tid);
+      }
+    },
+    [fetchThreadFiles, showToast]
+  );
+
+  const handleRemoveThreadFile = useCallback(
+    async (fileId: string) => {
+      const tid = activeSessionIdRef.current;
+      if (!tid) return;
+      setThreadFiles((prev) => prev.filter((f) => f.file_id !== fileId));
+      try {
+        await removeThreadFileApi(API_BASE, tid, fileId);
+      } catch (err: any) {
+        console.error('Failed to remove thread file:', err);
+        showToast(err?.message || 'Không thể xoá tệp khỏi thread.', 'error');
+        fetchThreadFiles(tid);
+      }
+    },
+    [fetchThreadFiles, showToast]
+  );
+
   const handleToggleSelectFile = (id: string) => {
     setSelectedFileIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -592,26 +670,63 @@ export default function App() {
     }
   };
 
+  const ensureActiveThreadSession = (): ChatSession => {
+    const existing = sessions.find((s) => s.id === activeSessionIdRef.current);
+    if (existing) return existing;
+    return handleNewSession();
+  };
+
   const handleUploadChatImage = async (file: File): Promise<ChatAttachment | null> => {
     try {
-      const attachment = await uploadChatAttachmentFile(API_BASE, file, (fileId) => {
-        fetchDocuments();
-        if (fileId) {
-          setSelectedFileIds((prev) =>
-            prev.includes(fileId) ? prev : [...prev, fileId]
-          );
-        }
-      });
-      if (attachment?.file_id) {
-        setSelectedFileIds((prev) =>
-          prev.includes(attachment.file_id!) ? prev : [...prev, attachment.file_id!]
-        );
-      }
+      const targetSession = ensureActiveThreadSession();
+      await syncThreadToBackend(targetSession);
+      const attachment = await uploadChatAttachmentFile(
+        API_BASE,
+        file,
+        undefined,
+        targetSession.id
+      );
+      await fetchThreadFiles(targetSession.id);
       return attachment;
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error uploading chat attachment:', e);
-      showToast('Connection error when uploading file!', 'error');
+      showToast(e?.message || 'Lỗi khi tải tệp lên thread!', 'error');
       return null;
+    }
+  };
+
+  const handleUploadThreadFile = async (files: FileList | File[]) => {
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    setIsUploadingThreadFile(true);
+    try {
+      const targetSession = ensureActiveThreadSession();
+      await syncThreadToBackend(targetSession);
+      for (const file of fileArr) {
+        try {
+          await uploadChatAttachmentFile(API_BASE, file, undefined, targetSession.id);
+        } catch (err: any) {
+          console.error('Failed to upload thread file:', err);
+          showToast(err?.message || `Không thể tải "${file.name}" vào thread.`, 'error');
+          break;
+        }
+      }
+      await fetchThreadFiles(targetSession.id);
+    } finally {
+      setIsUploadingThreadFile(false);
+    }
+  };
+
+  const handlePinGlobalFileToThread = async (fileId: string) => {
+    try {
+      const targetSession = ensureActiveThreadSession();
+      await syncThreadToBackend(targetSession);
+      await attachFileToThreadApi(API_BASE, targetSession.id, fileId);
+      await fetchThreadFiles(targetSession.id);
+      showToast('Đã gắn tệp Global vào cuộc hội thoại này.', 'success');
+    } catch (err: any) {
+      console.error('Failed to pin global file to thread:', err);
+      showToast(err?.message || 'Không thể gắn tệp vào thread.', 'error');
     }
   };
 
@@ -1357,6 +1472,7 @@ export default function App() {
         skill_ids: activeSkillIds,
         response_style: selectedStyle,
         project_id: activeProjectId || sessionToUse.projectId || undefined,
+        thread_id: activeSessionId || sessionToUse.id,
         selected_file_ids: activeScopedIds || [],
         messages: sanitizedOutgoing,
         config: {
@@ -1602,6 +1718,12 @@ export default function App() {
             setSettingsTab(tab);
             setIsSettingsOpen(true);
           }}
+          threadFiles={threadFiles}
+          isUploadingThreadFile={isUploadingThreadFile}
+          onToggleThreadFile={handleToggleThreadFile}
+          onRemoveThreadFile={handleRemoveThreadFile}
+          onUploadThreadFile={handleUploadThreadFile}
+          onPinGlobalFileToThread={handlePinGlobalFileToThread}
           onToggleArtifactDrawer={() => {
             if (activeArtifact) {
               setActiveArtifact(null);

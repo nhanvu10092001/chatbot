@@ -142,7 +142,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
 - **UUIDv7 & Domain Data Models (`BE/app/utils/uuid7.py`, `BE/app/models/`)**:
   - Domain-driven SQLAlchemy ORM package (`BE/app/models/`) replacing the legacy monolithic `models.py`:
     - `BE/app/models/auth.py`: `User` (`users`), `AuthSessionRecord` (`auth_sessions`).
-    - `BE/app/models/storage.py`: `StorageFile` (`files`), `Document` alias, `FileStatus`, `FileTypeCategory`.
+    - `BE/app/models/storage.py`: `StorageFile` (`files`, with `scope_type` [`global` | `thread`] and `thread_id`), `Document` alias, `FileStatus`, `FileTypeCategory`.
+    - `BE/app/models/thread_file.py`: `ThreadFile` (`thread_files` junction table with `thread_id`, `file_id`, `is_active`, `attached_at`).
     - `BE/app/models/workspace.py`: `CustomSkill` (`custom_skills`), `ProjectWorkspace` (`projects`), `ChatThread` (`chat_threads`).
     - `BE/app/models/memory.py`: `UserMemory` (`user_memories`), `DailyTask` (`daily_tasks`), `MemoryCategory`, `TaskStatus`, `TaskPriority`.
     - `BE/app/models/__init__.py`: Barrel export of all ORM models and enums.
@@ -155,7 +156,8 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `SystemTool` (`__tablename__ = "system_tools"`): Persists all 18 agent tools (`id`, `name`, `category`, `category_label`, `description`, `is_enabled`, `created_at`, `updated_at`) in PostgreSQL so that Admins can toggle them globally or assign specific subsets to users.
   - `AuthSessionRecord` (`__tablename__ = "auth_sessions"`): Stores rotating refresh token sessions (`id` UUIDv7, `user_id`, `token_family_id`, `refresh_token_hash` SHA-256, `replaced_by_id`, `user_agent`, `ip_address`, `expires_at`, `revoked_at`).
   - `ChatThread` (`__tablename__ = "chat_threads"`): Stores server-persisted multi-tenant chat conversations (`id`, `user_id`, `title`, `starred`, `project_id`, `model_id`, `system_instruction`, `temperature`, `messages_json`).
-  - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `user_id` (multi-tenant owner), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, and `extracted_metadata` (JSONB).
+  - `StorageFile` (`__tablename__ = "files"`): Stores `id` (UUIDv7), `user_id` (multi-tenant owner), `filename`, `file_type` (`document` | `image` | `code` | `spreadsheet` | `presentation`), `mime_type`, `extension`, `file_size`, `minio_key`, `thumbnail_key`, `status`, `chunk_count`, `width`, `height`, `caption`, `ocr_text`, `extracted_metadata` (JSONB), `scope_type` (`global` | `thread`), and `thread_id` (nullable UUIDv7 for thread-scoped files).
+  - `ThreadFile` (`__tablename__ = "thread_files"`): Junction table (`id` UUIDv7, `thread_id`, `file_id`, `is_active`, `attached_at`, unique `(thread_id, file_id)`, migrated via Alembic `g1h2i3j4k5l6`) linking up to `MAX_FILES_PER_THREAD = 10` files per conversation thread with server-persisted active/inactive toggles.
   - `UserMemory` (`__tablename__ = "user_memories"`): Stores long-term persistent user facts (`id` UUIDv7, `user_id`, `category`, `content`, `importance` 1–5, `created_at`, `updated_at`).
   - `DailyTask` (`__tablename__ = "daily_tasks"`): Stores personal daily tasks (`id` UUIDv7, `user_id`, `title`, `description`, `status` [`todo` | `in_progress` | `done`], `priority` [`low` | `medium` | `high`], `due_date`, `created_at`, `updated_at`).
   - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `user_id`, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
@@ -412,8 +414,12 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
 
 ---
 
-## File Storage & Upload Configuration
+## File Storage & Two-Tier Scoping (Global Files vs Thread Files)
 - **MinIO Bucket Default**: Standardized to `documents` via `DEFAULT_MINIO_BUCKET` in `BE/app/const.py`, fallback in `BE/app/config.py`, `minio.bucket` in `graph_rag_config.yaml`, and `MINIO_BUCKET: ${MINIO_BUCKET:-documents}` across `docker-compose.yml`, `docker-compose.mac.yml`, and `.env*`.
+- **Two-Tier File Scoping (`BE/app/services/thread_file_service.py`, `BE/app/agent/tools/scope.py`, `mcp-server/tools/scope.py`)**:
+  - **Global Files (`scope_type='global'`)**: Uploaded via `POST /api/files/upload` (`FileStorageModal` / Sidebar), visible in `GET /api/files?scope=global`, selectable per-turn via `selected_file_ids` across any thread, and optionally pinnable to specific threads via `POST /api/chat/threads/{thread_id}/files`.
+  - **Thread Files (`scope_type='thread'`, `thread_id`)**: Uploaded from inside a thread via `POST /api/files/chat-attachment` with `thread_id` (`ChatComposer` attachment / drag-drop / paste or inline `ThreadFilesPanel.tsx`). Strictly isolated to their owning `thread_id` (max `10` files/thread); users toggle `is_active` via `PATCH /api/chat/threads/{thread_id}/files/{file_id}`.
+  - **Zero-Trust Turn Scope & Cascade Delete**: `resolve_turn_file_scope` in `chat_stream_service.py` strips cross-thread and deactivated thread files while merging active thread files into `selected_file_ids` (and forwarding `thread_file_ids` via `mcp_client.py` to `mcp-server`). Deleting a thread (`DELETE /api/chat/threads/{thread_id}`) or removing a thread-scoped file (`DELETE /api/chat/threads/{thread_id}/files/{file_id}`) marks thread-scoped `StorageFile` records as `deleting` and dispatches Kafka deletion tasks (`send_delete_task` to `document.delete`, with MinIO fallback if Kafka is offline) while leaving pinned Global files intact.
 - **UI File Picker Trigger**: File inputs (`type="file"`) must use explicit `ref.current?.click()` on a `<button type="button">` control rather than nesting `display: none` inputs inside `<label>` without `htmlFor`, guaranteeing consistent OS native file picker activation across desktop browsers.
 
 ---

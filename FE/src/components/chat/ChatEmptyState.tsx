@@ -54,11 +54,13 @@ interface ChatEmptyStateProps extends Omit<ChatComposerProps, 'isEmptyStateView'
     attachments?: ChatAttachment[],
     selectedFileIds?: string[]
   ) => void;
+  threadFilesSlot?: React.ReactNode;
 }
 
 export default function ChatEmptyState({
   onSendMessage,
   selectedFileIds,
+  threadFilesSlot,
   ...composerProps
 }: ChatEmptyStateProps) {
   return (
@@ -70,12 +72,15 @@ export default function ChatEmptyState({
           <span>How can I help you today?</span>
         </p>
 
-        {/* Centered Claude Composer */}
-        <ChatComposer
-          isEmptyStateView={true}
-          selectedFileIds={selectedFileIds}
-          {...composerProps}
-        />
+        {/* Centered Claude Composer + Optional Inline Thread Files Panel */}
+        <div>
+          {threadFilesSlot}
+          <ChatComposer
+            isEmptyStateView={true}
+            selectedFileIds={selectedFileIds}
+            {...composerProps}
+          />
+        </div>
 
         {/* Claude Mode / Starter Pills */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">

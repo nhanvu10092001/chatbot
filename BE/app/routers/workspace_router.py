@@ -567,14 +567,17 @@ async def delete_chat_thread(
     thread_id: str,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Delete a conversation thread owned by the authenticated user."""
+    """Delete a conversation thread owned by the authenticated user and cascade-delete thread files via Kafka."""
     uid = str(current_user["id"])
     clean_tid = thread_id.strip()
 
     if is_db_online():
         try:
             from app.database import SessionLocal
-            from app.models import ChatThread
+            from app.models import ChatThread, StorageFile
+            from app.services.file_storage import delete_file_from_minio
+            from app.services.mq_producer_service import get_mq_producer
+            from app.services.thread_file_service import delete_all_thread_files
 
             with SessionLocal() as db:
                 rec = (
@@ -584,10 +587,41 @@ async def delete_chat_thread(
                 )
                 if not rec:
                     raise HTTPException(status_code=404, detail="Chat thread not found.")
+
+                file_infos = delete_all_thread_files(clean_tid, uid, db=db)
+                for fi in file_infos:
+                    dispatched = False
+                    try:
+                        cid = get_mq_producer().send_delete_task(
+                            doc_id=fi["doc_id"],
+                            filename=fi["filename"],
+                            minio_key=fi["minio_key"],
+                            file_type=fi["file_type"],
+                            thumbnail_key=fi.get("thumbnail_key"),
+                        )
+                        dispatched = bool(cid)
+                    except Exception as mq_err:
+                        logger.warning(f"Kafka delete dispatch failed for thread file {fi['doc_id']}: {mq_err}")
+
+                    if not dispatched:
+                        try:
+                            delete_file_from_minio(fi["minio_key"])
+                            if fi.get("thumbnail_key"):
+                                delete_file_from_minio(fi["thumbnail_key"])
+                            doc_row = db.query(StorageFile).filter(StorageFile.id == fi["doc_id"]).first()
+                            if doc_row:
+                                db.delete(doc_row)
+                        except Exception as fb_err:
+                            logger.warning(f"Fallback delete cleanup error for thread file {fi['doc_id']}: {fb_err}")
+
                 db.delete(rec)
                 db.commit()
                 _MEMORY_THREADS.pop(clean_tid, None)
-                return {"deleted": True, "id": clean_tid}
+                return {
+                    "deleted": True,
+                    "id": clean_tid,
+                    "deleted_files_count": len(file_infos),
+                }
         except HTTPException:
             raise
         except Exception:
@@ -596,8 +630,216 @@ async def delete_chat_thread(
     th = _MEMORY_THREADS.get(clean_tid)
     if th and th.get("user_id") == uid:
         del _MEMORY_THREADS[clean_tid]
-        return {"deleted": True, "id": clean_tid}
+        return {"deleted": True, "id": clean_tid, "deleted_files_count": 0}
     raise HTTPException(status_code=404, detail="Chat thread not found.")
+
+
+# ──── Thread Files API ────
+
+
+@router.get("/chat/threads/{thread_id}/files")
+async def list_thread_files_endpoint(
+    thread_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """List all files associated with a thread."""
+    uid = str(current_user["id"])
+    clean_tid = thread_id.strip()
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import ChatThread
+            from app.services.thread_file_service import MAX_FILES_PER_THREAD, list_thread_files
+
+            with SessionLocal() as db:
+                rec = db.query(ChatThread).filter(ChatThread.id == clean_tid).first()
+                if rec and rec.user_id != uid:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Bạn không có quyền truy cập cuộc hội thoại này.",
+                    )
+                if not rec:
+                    # Brand-new client-side thread not yet persisted in DB
+                    return {"files": [], "thread_id": clean_tid, "max_files": MAX_FILES_PER_THREAD}
+
+                return {
+                    "files": list_thread_files(clean_tid, db=db),
+                    "thread_id": clean_tid,
+                    "max_files": MAX_FILES_PER_THREAD,
+                }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"list_thread_files_endpoint error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to list thread files.")
+
+    return {"files": [], "thread_id": clean_tid, "max_files": 10}
+
+
+@router.post("/chat/threads/{thread_id}/files")
+async def attach_file_to_thread_endpoint(
+    thread_id: str,
+    req: dict,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Attach an existing global file (or same-thread file) to a thread."""
+    uid = str(current_user["id"])
+    clean_tid = thread_id.strip()
+    file_id = str(req.get("file_id") or "").strip()
+    if not file_id:
+        raise HTTPException(status_code=400, detail="file_id is required.")
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.services.thread_file_service import (
+                ThreadFileAccessError,
+                ThreadFileLimitError,
+                ThreadFileNotFoundError,
+                attach_file_to_thread,
+            )
+
+            with SessionLocal() as db:
+                result = attach_file_to_thread(
+                    clean_tid,
+                    file_id,
+                    user_id=uid,
+                    db=db,
+                    auto_create_thread=True,
+                )
+                return result
+        except ThreadFileAccessError as ae:
+            raise HTTPException(status_code=403, detail=str(ae))
+        except ThreadFileLimitError as le:
+            raise HTTPException(status_code=400, detail=str(le))
+        except ThreadFileNotFoundError as ne:
+            raise HTTPException(status_code=404, detail=str(ne))
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"attach_file_to_thread_endpoint error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to attach file to thread.")
+
+    raise HTTPException(status_code=503, detail="Database is offline.")
+
+
+@router.patch("/chat/threads/{thread_id}/files/{file_id}")
+async def toggle_thread_file_endpoint(
+    thread_id: str,
+    file_id: str,
+    req: dict,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Toggle is_active for a thread file."""
+    uid = str(current_user["id"])
+    clean_tid = thread_id.strip()
+    is_active = req.get("is_active", True)
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import ChatThread
+            from app.services.thread_file_service import ThreadFileNotFoundError, toggle_thread_file
+
+            with SessionLocal() as db:
+                rec = (
+                    db.query(ChatThread)
+                    .filter(ChatThread.id == clean_tid, ChatThread.user_id == uid)
+                    .first()
+                )
+                if not rec:
+                    raise HTTPException(status_code=404, detail="Chat thread not found.")
+
+                result = toggle_thread_file(clean_tid, file_id.strip(), bool(is_active), db=db)
+                return result
+        except HTTPException:
+            raise
+        except (ThreadFileNotFoundError, ValueError) as ve:
+            raise HTTPException(status_code=404, detail=str(ve))
+        except Exception as e:
+            logger.warning(f"toggle_thread_file_endpoint error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to toggle thread file.")
+
+    raise HTTPException(status_code=503, detail="Database is offline.")
+
+
+@router.delete("/chat/threads/{thread_id}/files/{file_id}")
+async def detach_thread_file_endpoint(
+    thread_id: str,
+    file_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Detach a file from a thread (and delete underlying storage via Kafka if thread-scoped)."""
+    uid = str(current_user["id"])
+    clean_tid = thread_id.strip()
+    clean_fid = file_id.strip()
+
+    if is_db_online():
+        try:
+            from app.database import SessionLocal
+            from app.models import ChatThread, StorageFile
+            from app.services.file_storage import delete_file_from_minio
+            from app.services.mq_producer_service import get_mq_producer
+            from app.services.thread_file_service import remove_file_from_thread
+
+            with SessionLocal() as db:
+                rec = (
+                    db.query(ChatThread)
+                    .filter(ChatThread.id == clean_tid, ChatThread.user_id == uid)
+                    .first()
+                )
+                if not rec:
+                    raise HTTPException(status_code=404, detail="Chat thread not found.")
+
+                removed, delete_info = remove_file_from_thread(
+                    clean_tid,
+                    clean_fid,
+                    user_id=uid,
+                    db=db,
+                )
+                if not removed:
+                    raise HTTPException(status_code=404, detail="Thread file association not found.")
+
+                if delete_info:
+                    dispatched = False
+                    try:
+                        cid = get_mq_producer().send_delete_task(
+                            doc_id=delete_info["doc_id"],
+                            filename=delete_info["filename"],
+                            minio_key=delete_info["minio_key"],
+                            file_type=delete_info["file_type"],
+                            thumbnail_key=delete_info.get("thumbnail_key"),
+                        )
+                        dispatched = bool(cid)
+                    except Exception as mq_err:
+                        logger.warning(f"Kafka delete dispatch failed for removed thread file {clean_fid}: {mq_err}")
+
+                    if not dispatched:
+                        try:
+                            delete_file_from_minio(delete_info["minio_key"])
+                            if delete_info.get("thumbnail_key"):
+                                delete_file_from_minio(delete_info["thumbnail_key"])
+                            doc_row = db.query(StorageFile).filter(StorageFile.id == delete_info["doc_id"]).first()
+                            if doc_row:
+                                db.delete(doc_row)
+                                db.commit()
+                        except Exception as fb_err:
+                            logger.warning(f"Fallback delete cleanup error for {clean_fid}: {fb_err}")
+
+                return {
+                    "detached": True,
+                    "deleted_storage": bool(delete_info),
+                    "thread_id": clean_tid,
+                    "file_id": clean_fid,
+                }
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"detach_thread_file_endpoint error: {e}")
+            raise HTTPException(status_code=500, detail="Failed to detach thread file.")
+
+    raise HTTPException(status_code=503, detail="Database is offline.")
 
 
 @router.post("/chat/generate-title")

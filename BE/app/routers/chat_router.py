@@ -73,6 +73,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                 skill_ids = raw.get("skill_ids") or []
                 response_style = raw.get("response_style") or "normal"
                 project_id = raw.get("project_id")
+                thread_id = raw.get("thread_id")
                 api_key = (
                     raw.get("access_token")
                     or raw.get("token")
@@ -149,6 +150,7 @@ async def ws_chat(websocket: WebSocket) -> None:
                         custom_system_instruction=custom_sys,
                         temperature=float(temp_val) if temp_val is not None else None,
                         generate_title=generate_title,
+                        thread_id=thread_id,
                     )
                 )
                 streaming_tasks[task_key] = task

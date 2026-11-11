@@ -62,6 +62,8 @@ def _extract_serializable_configurable(config: Optional[RunnableConfig]) -> Dict
     allowed_keys = (
         "user_id",
         "selected_file_ids",
+        "thread_file_ids",
+        "thread_id",
         "strict_empty_file_scope",
         "session_id",
         "model_id",
