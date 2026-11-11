@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.config import settings
-from app.const import BINARY_CONTAINER_EXTENSIONS
+from app.const import BINARY_CONTAINER_EXTENSIONS, IMAGE_EXTENSIONS
 from app.utils.uuid7 import uuid7_str
 
 logger = logging.getLogger("BE.services.file_storage")

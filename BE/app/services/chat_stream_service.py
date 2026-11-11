@@ -172,7 +172,7 @@ def _prepare_multimodal_image_blocks(
 
     import os
     from app.agent.tools.image_tools import _load_image_bytes_and_record
-    from app.services.file_storage import IMAGE_EXTENSIONS
+    from app.const import IMAGE_EXTENSIONS
 
     image_blocks: list[dict[str, Any]] = []
 
