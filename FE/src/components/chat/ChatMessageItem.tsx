@@ -313,6 +313,9 @@ export default function ChatMessageItem({
                 <ToolCallGroup
                   toolCalls={message.toolCalls as Record<number, ToolCallState>}
                   isStreaming={isStreaming && isLastMessage}
+                  onOpenArtifact={onOpenArtifact}
+                  apiBase={apiBase}
+                  threadId={message.session_id}
                 />
               </div>
             )}

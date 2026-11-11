@@ -74,6 +74,9 @@ export interface ArtifactItem {
   content: string;
   messageId?: string;
   version?: number;
+  filePath?: string;
+  source?: 'tag' | 'sandbox' | 'tool';
+  size?: number;
 }
 
 export interface ModelItem {

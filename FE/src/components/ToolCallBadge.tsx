@@ -1,12 +1,21 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Check, AlertCircle } from 'lucide-react';
-import { ToolCallState } from '../types';
+import { ChevronDown, ChevronRight, Loader2, Check, AlertCircle, Eye, Download } from 'lucide-react';
+import { ToolCallState, ArtifactItem } from '../types';
+import { downloadSandboxFile } from '../api/workspaceApi';
 
 interface ToolCallBadgeProps {
   toolCall: ToolCallState;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
+  apiBase?: string;
+  threadId?: string;
 }
 
-export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
+export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({
+  toolCall,
+  onOpenArtifact,
+  apiBase,
+  threadId,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
 
   if (!toolCall) return null;
@@ -92,6 +101,36 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
 
   const queryPreview = getQueryPreview();
 
+  const isFileTool = toolCall.name === 'write_file' || toolCall.name === 'edit_file';
+  let extractedFilePath = '';
+  let extractedContent = '';
+  if (isFileTool && toolCall.input && typeof toolCall.input === 'object') {
+    extractedFilePath = (toolCall.input as any).file_path || (toolCall.input as any).filename || '';
+    extractedContent = typeof (toolCall.input as any).content === 'string' ? (toolCall.input as any).content : '';
+  }
+
+  const cleanPath = extractedFilePath.replace(/^[./\\]+/, '');
+  const filename = cleanPath.split('/').pop() || cleanPath;
+  const ext = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() || '' : '';
+  let artType = 'code';
+  if (ext === 'md' || ext === 'markdown') artType = 'markdown';
+  else if (ext === 'html' || ext === 'htm') artType = 'html';
+  else if (ext === 'svg') artType = 'svg';
+  else if (ext === 'mmd' || ext === 'mermaid') artType = 'mermaid';
+
+  const fileArtifact: ArtifactItem | null = cleanPath
+    ? {
+        id: `sandbox-${cleanPath}`,
+        title: filename,
+        type: artType,
+        language: ext,
+        content: extractedContent,
+        filePath: cleanPath,
+        source: 'sandbox',
+        size: extractedContent ? extractedContent.length : undefined,
+      }
+    : null;
+
   return (
     <div className="rounded-lg border border-[#E5E0D6] bg-white/75 overflow-hidden text-xs max-w-full font-sans">
       <button
@@ -113,13 +152,40 @@ export const ToolCallBadge: React.FC<ToolCallBadgeProps> = ({ toolCall }) => {
           </span>
 
           {queryPreview && (
-            <span className="text-[#8a8780] font-mono truncate text-[11px] max-w-[180px] sm:max-w-[320px]">
+            <span className="text-[#8a8780] font-mono truncate text-[11px] max-w-[160px] sm:max-w-[280px]">
               {queryPreview}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 text-[#8a8780]">
+          {fileArtifact && (
+            <div
+              className="flex items-center gap-1 mr-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {onOpenArtifact && (
+                <button
+                  type="button"
+                  onClick={() => onOpenArtifact(fileArtifact)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#FAF9F5] hover:bg-[#EAE4D3] text-[#c96442] border border-[#E5E0D6] transition cursor-pointer"
+                  title="Mở trong bảng Artifact"
+                >
+                  <Eye className="size-3" />
+                  <span className="hidden sm:inline">Artifact</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => downloadSandboxFile(apiBase || '', cleanPath, filename, threadId)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#FAF9F5] hover:bg-[#EAE4D3] text-[#5b5950] border border-[#E5E0D6] transition cursor-pointer"
+                title="Tải file về máy"
+              >
+                <Download className="size-3" />
+                <span className="hidden sm:inline">Tải</span>
+              </button>
+            </div>
+          )}
           {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
         </div>
       </button>

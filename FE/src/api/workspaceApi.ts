@@ -268,3 +268,94 @@ export async function enhanceChatPrompt(
   const data = await res.json();
   return data.enhanced_prompt || null;
 }
+
+export interface SandboxFileItem {
+  file_path: string;
+  filename: string;
+  size: number;
+  modified_at: number;
+  extension: string;
+  download_url: string;
+}
+
+export async function listSandboxFiles(
+  apiBase: string = '',
+  threadId?: string
+): Promise<SandboxFileItem[]> {
+  try {
+    const q = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : '';
+    const res = await fetch(`${apiBase}/api/chat/sandbox/files${q}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.files) ? data.files : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function downloadSandboxFile(
+  apiBase: string = '',
+  filePath: string,
+  filename?: string,
+  threadId?: string
+): Promise<void> {
+  const q = new URLSearchParams({ file_path: filePath });
+  if (threadId) q.set('thread_id', threadId);
+  const targetUrl = `${apiBase}/api/chat/sandbox/download?${q.toString()}`;
+  try {
+    const res = await fetch(targetUrl);
+    if (!res.ok) throw new Error('Download failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || filePath.split('/').pop() || 'download';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    // Fallback: direct window navigation
+    window.open(targetUrl, '_blank');
+  }
+}
+
+export async function fetchSandboxFileContent(
+  apiBase: string = '',
+  filePath: string,
+  threadId?: string
+): Promise<{ content: string; filename: string; size: number } | null> {
+  try {
+    const q = new URLSearchParams({ file_path: filePath });
+    if (threadId) q.set('thread_id', threadId);
+    const res = await fetch(`${apiBase}/api/chat/sandbox/file-content?${q.toString()}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadSandboxZip(
+  apiBase: string = '',
+  threadId?: string
+): Promise<void> {
+  const q = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : '';
+  const targetUrl = `${apiBase}/api/chat/sandbox/download-zip${q}`;
+  try {
+    const res = await fetch(targetUrl);
+    if (!res.ok) throw new Error('Download ZIP failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'workspace-artifacts.zip';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    window.open(targetUrl, '_blank');
+  }
+}
+

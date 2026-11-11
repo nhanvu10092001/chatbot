@@ -1,14 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Check } from 'lucide-react';
 import { ToolCallBadge } from './ToolCallBadge';
-import { ToolCallState } from '../types';
+import { ToolCallState, ArtifactItem } from '../types';
 
 interface ToolCallGroupProps {
   toolCalls: Record<number, ToolCallState>;
   isStreaming: boolean;
+  onOpenArtifact?: (artifact: ArtifactItem) => void;
+  apiBase?: string;
+  threadId?: string;
 }
 
-export const ToolCallGroup: React.FC<ToolCallGroupProps> = ({ toolCalls, isStreaming }) => {
+export const ToolCallGroup: React.FC<ToolCallGroupProps> = ({
+  toolCalls,
+  isStreaming,
+  onOpenArtifact,
+  apiBase,
+  threadId,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const prevStreamingRef = useRef(isStreaming);
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -84,7 +93,13 @@ export const ToolCallGroup: React.FC<ToolCallGroupProps> = ({ toolCalls, isStrea
       {isExpanded && (
         <div className="mt-1 pl-3.5 border-l-2 border-[#DCD4C2] space-y-1.5">
           {entries.map((tc, idx) => (
-            <ToolCallBadge key={tc.id || idx} toolCall={tc} />
+            <ToolCallBadge
+              key={tc.id || idx}
+              toolCall={tc}
+              onOpenArtifact={onOpenArtifact}
+              apiBase={apiBase}
+              threadId={threadId}
+            />
           ))}
         </div>
       )}

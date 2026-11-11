@@ -209,7 +209,7 @@ async function startServer() {
     }
   });
 
-  // Binary file content / thumbnail / temp image streaming proxy
+  // Binary file content / thumbnail / temp image / sandbox file download streaming proxy
   app.get(
     [
       "/api/files/:id/content",
@@ -217,6 +217,8 @@ async function startServer() {
       "/api/documents/:id/content",
       "/api/documents/:id/thumbnail",
       "/api/files/temp/*",
+      "/api/chat/sandbox/download",
+      "/api/chat/sandbox/download-zip",
     ],
     async (req, res) => {
       try {
@@ -227,6 +229,8 @@ async function startServer() {
         res.status(response.status);
         const contentType = response.headers.get("content-type");
         if (contentType) res.setHeader("Content-Type", contentType);
+        const contentDisposition = response.headers.get("content-disposition");
+        if (contentDisposition) res.setHeader("Content-Disposition", contentDisposition);
         const cacheControl = response.headers.get("cache-control");
         if (cacheControl) res.setHeader("Cache-Control", cacheControl);
         const arrayBuffer = await response.arrayBuffer();

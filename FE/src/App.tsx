@@ -54,6 +54,11 @@ import {
   toggleThreadFileApi,
   removeThreadFileApi,
 } from './api';
+import {
+  listSandboxFiles,
+  downloadSandboxZip,
+  SandboxFileItem,
+} from './api/workspaceApi';
 
 const DEFAULT_SYSTEM_INSTRUCTION =
   'You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. ' +
@@ -170,6 +175,7 @@ export default function App() {
 
   // Split-Screen Claude Artifact State
   const [activeArtifact, setActiveArtifact] = useState<ArtifactItem | null>(null);
+  const [sandboxFiles, setSandboxFiles] = useState<SandboxFileItem[]>([]);
 
   // Storage & RAG Files
   const [documents, setDocuments] = useState<StorageFileItem[]>([]);
@@ -589,6 +595,24 @@ export default function App() {
     }
     fetchThreadFiles(activeSessionId);
   }, [authSession, activeSessionId, fetchThreadFiles]);
+
+  // Fetch sandbox files (artifacts) when active session changes or agent creates files
+  const fetchSandboxFiles = useCallback(async (threadId?: string) => {
+    try {
+      const items = await listSandboxFiles(API_BASE, threadId);
+      setSandboxFiles(items);
+    } catch {
+      setSandboxFiles([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authSession) {
+      setSandboxFiles([]);
+      return;
+    }
+    fetchSandboxFiles(activeSessionId || undefined);
+  }, [authSession, activeSessionId, fetchSandboxFiles]);
 
   // Fast-poll thread files while any thread file is queued or processing
   useEffect(() => {
@@ -1241,11 +1265,43 @@ export default function App() {
       const finalToolCallsSnapshot =
         Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
 
-      // Auto-open Claude Artifact if the assistant created one in this turn
+      // Auto-open Claude Artifact or Sandbox file created in this turn
       const { artifacts } = extractArtifactsFromContent(accumulatedText);
       if (artifacts.length > 0) {
         setActiveArtifact(artifacts[artifacts.length - 1]);
+      } else if (finalToolCallsSnapshot) {
+        const fileToolCall = Object.values(finalToolCallsSnapshot).reverse().find(
+          (tc) => (tc.name === 'write_file' || tc.name === 'edit_file') && tc.status === 'completed'
+        );
+        if (fileToolCall && fileToolCall.input && typeof fileToolCall.input === 'object') {
+          const fp = (fileToolCall.input as any).file_path || (fileToolCall.input as any).filename;
+          if (fp && typeof fp === 'string') {
+            const cleanPath = fp.replace(/^[./\\]+/, '');
+            const filename = cleanPath.split('/').pop() || cleanPath;
+            const ext = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() || '' : '';
+            let artType = 'code';
+            if (ext === 'md' || ext === 'markdown') artType = 'markdown';
+            else if (ext === 'html' || ext === 'htm') artType = 'html';
+            else if (ext === 'svg') artType = 'svg';
+            else if (ext === 'mmd' || ext === 'mermaid') artType = 'mermaid';
+
+            const fileContent = typeof (fileToolCall.input as any).content === 'string' ? (fileToolCall.input as any).content : '';
+            setActiveArtifact({
+              id: `sandbox-${cleanPath}`,
+              title: filename,
+              type: artType,
+              language: ext,
+              content: fileContent,
+              filePath: cleanPath,
+              source: 'sandbox',
+              size: fileContent ? fileContent.length : undefined,
+            });
+          }
+        }
       }
+
+      // Refresh live sandbox files list
+      fetchSandboxFiles(sessionToUse.id);
 
       setSessions((prevSessions) => {
         let completedSession: ChatSession | undefined;
@@ -1611,18 +1667,105 @@ export default function App() {
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
 
-  // Collect all artifacts generated in the active session
+  // Collect all artifacts generated in the active session (combining <artifact> tags, tool write_file/edit_file, and sandbox disk files)
   const sessionArtifacts = useMemo(() => {
-    if (!activeSession) return [];
-    const list: ArtifactItem[] = [];
-    activeSession.messages.forEach((m) => {
-      if (m.role === 'model' && m.content) {
-        const { artifacts } = extractArtifactsFromContent(m.content);
-        list.push(...artifacts);
+    const seenMap = new Map<string, ArtifactItem>();
+
+    // 1. Tag-based artifacts (<artifact ...>...</artifact>)
+    if (activeSession) {
+      activeSession.messages.forEach((m) => {
+        if (m.role === 'model' && m.content) {
+          const { artifacts } = extractArtifactsFromContent(m.content);
+          artifacts.forEach((art) => {
+            const key = art.filePath || art.title || art.id;
+            seenMap.set(key, { ...art, source: 'tag' });
+          });
+        }
+
+        // 2. Sandbox file artifacts from toolCalls (write_file / edit_file)
+        if (m.toolCalls && typeof m.toolCalls === 'object') {
+          const tcs = Object.values(m.toolCalls);
+          tcs.forEach((tc) => {
+            if (!tc || (tc.name !== 'write_file' && tc.name !== 'edit_file')) return;
+            const input = tc.input as any;
+            const filePath = input?.file_path || input?.filename;
+            if (!filePath || typeof filePath !== 'string') return;
+
+            const cleanPath = filePath.replace(/^[./\\]+/, '');
+            const filename = cleanPath.split('/').pop() || cleanPath;
+            const ext = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() || '' : '';
+
+            let type = 'code';
+            if (ext === 'md' || ext === 'markdown') type = 'markdown';
+            else if (ext === 'html' || ext === 'htm') type = 'html';
+            else if (ext === 'svg') type = 'svg';
+            else if (ext === 'mmd' || ext === 'mermaid') type = 'mermaid';
+
+            const content = typeof input?.content === 'string' ? input.content : '';
+            const key = cleanPath;
+
+            const existing = seenMap.get(key);
+            seenMap.set(key, {
+              id: existing?.id || `sandbox-${cleanPath}`,
+              title: filename,
+              type,
+              language: ext,
+              content: content || existing?.content || '',
+              filePath: cleanPath,
+              source: 'sandbox',
+              size: content ? content.length : existing?.size,
+            });
+          });
+        }
+      });
+    }
+
+    // 3. Files present on sandbox disk (from backend API)
+    sandboxFiles.forEach((file) => {
+      const cleanPath = file.file_path.replace(/^[./\\]+/, '');
+      const filename = file.filename || cleanPath.split('/').pop() || cleanPath;
+      const rawExt = (file.extension || filename.split('.').pop() || '').toLowerCase();
+      const ext = rawExt.replace(/^\./, '');
+
+      let type = 'code';
+      if (ext === 'md' || ext === 'markdown') type = 'markdown';
+      else if (ext === 'html' || ext === 'htm') type = 'html';
+      else if (ext === 'svg') type = 'svg';
+      else if (ext === 'mmd' || ext === 'mermaid') type = 'mermaid';
+
+      const key = cleanPath;
+      const existing = seenMap.get(key);
+      if (!existing) {
+        seenMap.set(key, {
+          id: `sandbox-${cleanPath}`,
+          title: filename,
+          type,
+          language: ext,
+          content: '', // lazy fetched when opened if empty
+          filePath: cleanPath,
+          source: 'sandbox',
+          size: file.size,
+        });
+      } else {
+        if (!existing.size && file.size) {
+          existing.size = file.size;
+        }
+        if (existing.type === 'code' && type !== 'code') {
+          existing.type = type;
+        }
+        if (!existing.language && ext) {
+          existing.language = ext;
+        }
       }
     });
-    return list;
-  }, [activeSession?.id, activeSession?.messages?.length, activeSession?.messages?.map(m => `${m.id}-${m.content?.length || 0}`).join(',')]);
+
+    return Array.from(seenMap.values());
+  }, [
+    activeSession?.id,
+    activeSession?.messages?.length,
+    activeSession?.messages?.map(m => `${m.id}-${m.content?.length || 0}-${m.toolCalls ? Object.keys(m.toolCalls).length : 0}`).join(','),
+    sandboxFiles,
+  ]);
 
   // Show loading state while verifying HttpOnly refresh cookie session
   if (isAuthChecking) {
@@ -1769,6 +1912,9 @@ export default function App() {
             }
             onSelectArtifact={setActiveArtifact}
             onClose={() => setActiveArtifact(null)}
+            apiBase={API_BASE}
+            threadId={activeSession?.id}
+            onDownloadZip={() => downloadSandboxZip(API_BASE, activeSession?.id)}
           />
         )}
       </div>
