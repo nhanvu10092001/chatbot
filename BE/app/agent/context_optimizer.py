@@ -96,6 +96,14 @@ def sanitize_and_normalize_messages(
         "connection lost while generating",
         "internal server error",
         "error during agent execution",
+        "connection error",
+        "quá trình phản hồi đã bị dừng",
+        "security system warning",
+        "detected a potential prompt injection",
+        "your request cannot be processed",
+        "cannot send a request, as the client has been closed",
+        "client has been closed",
+        "failed to generate",
     )
 
     extracted: List[tuple[str, str]] = []
@@ -105,7 +113,12 @@ def sanitize_and_normalize_messages(
         if hasattr(m, "role"):
             r = str(m.role).lower()
             c = getattr(m, "content", "")
-            err = getattr(m, "error", False)
+            err = bool(
+                getattr(m, "error", False)
+                or getattr(m, "errorMessage", None)
+                or getattr(m, "error_message", None)
+                or getattr(m, "status", None) == "failed"
+            )
         elif isinstance(m, HumanMessage):
             r = "user"
             c = m.content
@@ -113,7 +126,11 @@ def sanitize_and_normalize_messages(
         elif isinstance(m, AIMessage):
             r = "assistant"
             c = m.content
-            err = False
+            resp_meta = getattr(m, "response_metadata", {}) or {}
+            err = bool(
+                getattr(m, "error", False)
+                or (isinstance(resp_meta, dict) and resp_meta.get("error"))
+            )
         elif isinstance(m, SystemMessage):
             r = "system"
             c = m.content
@@ -121,7 +138,12 @@ def sanitize_and_normalize_messages(
         elif isinstance(m, dict):
             r = str(m.get("role", "")).lower()
             c = m.get("content", "")
-            err = bool(m.get("error", False))
+            err = bool(
+                m.get("error")
+                or m.get("errorMessage")
+                or m.get("error_message")
+                or m.get("status") == "failed"
+            )
         else:
             c = str(m)
             r = "user"

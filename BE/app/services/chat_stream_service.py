@@ -733,13 +733,23 @@ async def stream_chat_to_ws(
 
         raw_formatted = []
         for idx, msg in enumerate(messages):
+            # Skip messages explicitly marked with error or failed status
+            is_err = bool(
+                getattr(msg, "error", False)
+                or getattr(msg, "errorMessage", None)
+                or getattr(msg, "error_message", None)
+                or getattr(msg, "status", None) == "failed"
+            )
+            if is_err:
+                continue
+
             if msg.role == "user":
                 content_str = msg.content or ""
                 if idx == len(messages) - 1 and attachment_note:
                     content_str = f"{content_str}\n\n{attachment_note}".strip()
                 raw_formatted.append(HumanMessage(content=content_str))
             else:
-                raw_formatted.append(AIMessage(content=msg.content))
+                raw_formatted.append(AIMessage(content=msg.content or ""))
 
         formatted_messages = trim_chat_history(raw_formatted, max_messages=12, include_system=True)
 

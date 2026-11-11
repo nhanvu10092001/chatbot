@@ -15,8 +15,57 @@ apply_langchain_patches()
 logger = logging.getLogger(__name__)
 
 _llm_cache_lock = threading.Lock()
-# Cache key: (user_id, provider, model, round(temperature, 2), host, key_hash)
-_llm_cache: Dict[Tuple[str, str, str, float, str, str], Any] = {}
+# Cache key: (user_id, provider, model, round(temperature, 2), host, key_hash, thinking_mode)
+_llm_cache: Dict[Tuple[str, str, str, float, str, str, bool], Any] = {}
+
+
+def _is_closed_client(obj: Any) -> bool:
+    """Helper to evaluate whether an HTTP client or SDK client is closed (handles property and method)."""
+    if obj is None:
+        return False
+    if hasattr(obj, "is_closed"):
+        prop = getattr(obj, "is_closed")
+        try:
+            return bool(prop() if callable(prop) else prop)
+        except Exception:
+            return False
+    return False
+
+
+def _is_llm_instance_closed(instance: Any) -> bool:
+    """Check if the underlying HTTP or async transport of a LangChain model is closed."""
+    if instance is None:
+        return True
+
+    # 1. Check root_async_client (OpenAI, Groq, Mistral, etc.)
+    root_async = getattr(instance, "root_async_client", None)
+    if root_async is not None:
+        if _is_closed_client(root_async):
+            return True
+        underlying = getattr(root_async, "_client", None)
+        if _is_closed_client(underlying):
+            return True
+
+    # 2. Check async_client directly (Anthropic, etc.)
+    async_client = getattr(instance, "async_client", None)
+    if async_client is not None:
+        if _is_closed_client(async_client):
+            return True
+        underlying = getattr(async_client, "_client", None)
+        if _is_closed_client(underlying):
+            return True
+
+    # 3. Check http_async_client
+    http_async = getattr(instance, "http_async_client", None)
+    if _is_closed_client(http_async):
+        return True
+
+    # 4. Check client (sync) if applicable
+    sync_client = getattr(instance, "client", None)
+    if _is_closed_client(sync_client):
+        return True
+
+    return False
 
 
 def is_llm_api_key_configured(user_id: Optional[str] = None) -> bool:
@@ -109,7 +158,19 @@ def get_llm_for_model(
 
     with _llm_cache_lock:
         if cache_key in _llm_cache:
-            return _llm_cache[cache_key]
+            cached_instance = _llm_cache[cache_key]
+            if not _is_llm_instance_closed(cached_instance):
+                return cached_instance
+            logger.warning(
+                f"Cached LangChain Chat Model for user={clean_uid} | model={effective_model} has a closed HTTP client. Discarding and recreating."
+            )
+            _llm_cache.pop(cache_key, None)
+            try:
+                import langchain_openai.chat_models._client_utils as cu
+                cu._cached_async_httpx_client.cache_clear()
+                cu._cached_sync_httpx_client.cache_clear()
+            except Exception:
+                pass
 
         logger.info(
             f"Instantiating LangChain Chat Model for user={clean_uid} | provider={provider} | "
@@ -136,3 +197,9 @@ def clear_user_llm_cache(user_id: Optional[str] = None) -> None:
                 _llm_cache.pop(k, None)
         else:
             _llm_cache.clear()
+        try:
+            import langchain_openai.chat_models._client_utils as cu
+            cu._cached_async_httpx_client.cache_clear()
+            cu._cached_sync_httpx_client.cache_clear()
+        except Exception:
+            pass

@@ -12,9 +12,10 @@ from app.services.registry import get_services
 logger = logging.getLogger(__name__)
 
 
-class AgentState(TypedDict):
+class AgentState(TypedDict, total=False):
     messages: Annotated[Sequence[BaseMessage], add_messages]
     is_safe: bool
+    security_error: Optional[str]
 
 
 class SecurityGuardResult(BaseModel):
@@ -115,6 +116,30 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
 
         return {"is_safe": is_safe}
     except Exception as e:
+        err_msg = str(e)
+        is_conn_error = any(
+            kw in err_msg.lower()
+            for kw in (
+                "connection error",
+                "connect",
+                "connection refused",
+                "network is unreachable",
+                "client has been closed",
+                "closed",
+                "timeout",
+                "timed out",
+                "name resolution",
+                "nodename nor servname",
+            )
+        )
+        if is_conn_error:
+            logger.error(
+                f"Infrastructure connection error during prompt injection check: {e}."
+            )
+            return {
+                "is_safe": False,
+                "security_error": f"Không thể kết nối đến nhà cung cấp mô hình AI ({e}). Vui lòng kiểm tra lại cấu hình hoặc kết nối mạng.",
+            }
         logger.error(
             f"Error during prompt injection guard check: {e}. Defaulting to UNSAFE (fail-closed)."
         )
@@ -122,11 +147,15 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
 
 
 async def respond_unsafe(state: AgentState):
-    """Generates a security warning response when prompt injection is detected."""
-    warning_msg = (
-        "⚠️ **Security System Warning**: Detected a potential prompt injection or jailbreak attempt. "
-        "Your request cannot be processed."
-    )
+    """Generates a security warning or system connection error response when check fails."""
+    sec_err = state.get("security_error")
+    if sec_err:
+        warning_msg = f"⚠️ **Lỗi kết nối AI**: {sec_err}"
+    else:
+        warning_msg = (
+            "⚠️ **Security System Warning**: Detected a potential prompt injection or jailbreak attempt. "
+            "Your request cannot be processed."
+        )
     return {"messages": [AIMessage(content=warning_msg)]}
 
 
