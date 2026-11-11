@@ -322,11 +322,7 @@ class IndexWorker(BaseWorker):
         width = meta_info["width"]
         height = meta_info["height"]
 
-        caption, tags = self._generate_vision_caption_and_tags(
-            file_bytes, mime_type, filename, file_id=file_id
-        )
-        ocr_text = self._extract_image_ocr(file_bytes, filename)
-
+        # Fast-path: ensure CLIP vector is stored immediately in PGVector
         clip_indexed = self._store_clip_embedding(
             image_bytes=file_bytes,
             filename=filename,
@@ -336,9 +332,29 @@ class IndexWorker(BaseWorker):
             width=width,
             height=height,
             mime_type=mime_type,
-            caption=caption,
-            tags=tags,
+            caption="",
+            tags=[],
         )
+
+        caption, tags = self._generate_vision_caption_and_tags(
+            file_bytes, mime_type, filename, file_id=file_id
+        )
+        ocr_text = self._extract_image_ocr(file_bytes, filename)
+
+        # Update CLIP vector record with rich caption and tags
+        if caption or tags:
+            self._store_clip_embedding(
+                image_bytes=file_bytes,
+                filename=filename,
+                file_id=file_id,
+                minio_key=minio_key,
+                thumb_key=thumb_key,
+                width=width,
+                height=height,
+                mime_type=mime_type,
+                caption=caption,
+                tags=tags,
+            )
 
         # Dual-index caption + OCR text into the 'documents' RAG collection so text search also finds this image
         doc_parts = [f"[Image File: {filename} | File ID: {file_id} | Dimensions: {width}x{height}]"]

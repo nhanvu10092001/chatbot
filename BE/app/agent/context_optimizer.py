@@ -106,7 +106,7 @@ def sanitize_and_normalize_messages(
         "failed to generate",
     )
 
-    extracted: List[tuple[str, str]] = []
+    extracted: List[tuple[str, Any]] = []
 
     for m in messages:
         # Extract role, content, and error flag
@@ -153,24 +153,36 @@ def sanitize_and_normalize_messages(
             logger.debug("sanitize_messages: Discarding message flagged with error=True")
             continue
 
-        # Content string conversion
+        # Content string conversion & multimodal block preservation
         content_str = ""
+        has_multimodal_images = False
+        multimodal_blocks: List[dict[str, Any]] = []
+
         if isinstance(c, str):
             content_str = c.strip()
         elif isinstance(c, list):
             # Multimodal content block list
             parts = []
             for part in c:
-                if isinstance(part, dict) and part.get("type") == "text":
-                    parts.append(part.get("text", ""))
+                if isinstance(part, dict):
+                    p_type = part.get("type")
+                    if p_type == "text":
+                        parts.append(str(part.get("text") or ""))
+                        multimodal_blocks.append(part)
+                    elif p_type == "image_url":
+                        has_multimodal_images = True
+                        multimodal_blocks.append(part)
+                    else:
+                        multimodal_blocks.append(part)
                 elif isinstance(part, str):
                     parts.append(part)
+                    multimodal_blocks.append({"type": "text", "text": part})
             content_str = "".join(parts).strip()
         elif c is not None:
             content_str = str(c).strip()
 
-        # Reject empty content
-        if not content_str:
+        # Reject empty content (must have text or multimodal images)
+        if not content_str and not has_multimodal_images:
             logger.debug(f"sanitize_messages: Discarding empty message for role={r}")
             continue
 
@@ -182,44 +194,70 @@ def sanitize_and_normalize_messages(
                 logger.debug(f"sanitize_messages: Discarding known error message in assistant turn: '{content_str[:50]}...'")
                 continue
 
-        extracted.append((normalized_role, content_str))
+        effective_content: Any = (
+            multimodal_blocks if (has_multimodal_images and normalized_role == "user") else content_str
+        )
+        extracted.append((normalized_role, effective_content))
 
     if not extracted:
         return []
 
     # Merge consecutive same-role messages & build valid BaseMessage objects
+    def _to_content_blocks(cnt: Any) -> list[dict[str, Any]]:
+        if isinstance(cnt, str):
+            return [{"type": "text", "text": cnt}] if cnt else []
+        if isinstance(cnt, list):
+            res = []
+            for item in cnt:
+                if isinstance(item, dict):
+                    res.append(item)
+                elif isinstance(item, str) and item:
+                    res.append({"type": "text", "text": item})
+            return res
+        return [{"type": "text", "text": str(cnt)}] if cnt else []
+
     normalized: List[BaseMessage] = []
     system_msg: Optional[SystemMessage] = None
 
-    for role, text in extracted:
+    for role, content_val in extracted:
         if role == "system":
+            sys_text = content_val if isinstance(content_val, str) else str(content_val)
             if system_msg is None:
-                system_msg = SystemMessage(content=text)
+                system_msg = SystemMessage(content=sys_text)
             else:
-                system_msg.content = f"{system_msg.content}\n\n{text}"
+                system_msg.content = f"{system_msg.content}\n\n{sys_text}"
             continue
 
         if not normalized:
             # First message MUST be HumanMessage for valid conversation start
             if role == "user":
-                normalized.append(HumanMessage(content=text))
+                normalized.append(HumanMessage(content=content_val))
             else:
-                logger.debug(f"sanitize_messages: Dropping orphaned leading assistant message: '{text[:40]}...'")
+                lead_summary = content_val if isinstance(content_val, str) else str(content_val)
+                logger.debug(f"sanitize_messages: Dropping orphaned leading assistant message: '{lead_summary[:40]}...'")
             continue
 
         last_msg = normalized[-1]
         if role == "user":
             if isinstance(last_msg, HumanMessage):
                 # Consecutive user messages: merge into one
-                last_msg.content = f"{last_msg.content}\n\n{text}".strip()
+                if isinstance(last_msg.content, str) and isinstance(content_val, str):
+                    last_msg.content = f"{last_msg.content}\n\n{content_val}".strip()
+                else:
+                    merged_blocks = _to_content_blocks(last_msg.content) + _to_content_blocks(content_val)
+                    if all(b.get("type") == "text" for b in merged_blocks):
+                        last_msg.content = "\n\n".join(b.get("text", "").strip() for b in merged_blocks if b.get("text")).strip()
+                    else:
+                        last_msg.content = merged_blocks
             else:
-                normalized.append(HumanMessage(content=text))
+                normalized.append(HumanMessage(content=content_val))
         elif role == "assistant":
+            ast_text = content_val if isinstance(content_val, str) else str(content_val)
             if isinstance(last_msg, AIMessage):
                 # Consecutive assistant messages: merge into one
-                last_msg.content = f"{last_msg.content}\n\n{text}".strip()
+                last_msg.content = f"{last_msg.content}\n\n{ast_text}".strip()
             else:
-                normalized.append(AIMessage(content=text))
+                normalized.append(AIMessage(content=ast_text))
 
     # Assemble final list with system message (if any)
     final_messages: List[BaseMessage] = []
@@ -230,26 +268,76 @@ def sanitize_and_normalize_messages(
     return final_messages
 
 
+def prune_older_image_blocks(messages: Sequence[BaseMessage]) -> List[BaseMessage]:
+    """Prune large base64 data URLs in older HumanMessages while preserving images in the active user turn.
+
+    Prevents context token bloat and HTTP payload errors across multi-turn chat sessions.
+    The agent still retains `inspect_image` tool access for inspecting prior turn assets.
+    """
+    if not messages:
+        return []
+
+    # Find the index of the latest HumanMessage with multimodal images
+    last_img_human_idx = -1
+    for idx, m in enumerate(messages):
+        if isinstance(m, HumanMessage) and isinstance(m.content, list):
+            if any(isinstance(b, dict) and b.get("type") == "image_url" for b in m.content):
+                last_img_human_idx = idx
+
+    if last_img_human_idx <= 0:
+        return list(messages)
+
+    result: List[BaseMessage] = []
+    for idx, m in enumerate(messages):
+        if idx < last_img_human_idx and isinstance(m, HumanMessage) and isinstance(m.content, list):
+            new_blocks: list[dict[str, Any]] = []
+            has_pruned_img = False
+            for b in m.content:
+                if isinstance(b, dict) and b.get("type") == "image_url":
+                    img_info = b.get("image_url")
+                    url_str = str(img_info.get("url") if isinstance(img_info, dict) else img_info or "")
+                    if url_str.startswith("data:"):
+                        has_pruned_img = True
+                        new_blocks.append({"type": "text", "text": "[Attached image from prior turn (already inspected)]"})
+                    else:
+                        new_blocks.append(b)
+                elif isinstance(b, dict):
+                    new_blocks.append(b)
+                elif isinstance(b, str):
+                    new_blocks.append({"type": "text", "text": b})
+
+            if has_pruned_img and all(nb.get("type") == "text" for nb in new_blocks):
+                flattened = "\n\n".join(nb.get("text", "").strip() for nb in new_blocks if nb.get("text")).strip()
+                result.append(HumanMessage(content=flattened, id=getattr(m, "id", None)))
+            else:
+                result.append(HumanMessage(content=new_blocks, id=getattr(m, "id", None)))
+        else:
+            result.append(m)
+    return result
+
+
 def trim_chat_history(
     messages: Sequence[BaseMessage],
     max_messages: int = 12,
     include_system: bool = True,
+    prune_prior_images: bool = True,
 ) -> List[BaseMessage]:
     """Trims chat history to a sliding window of recent messages while ensuring valid turn structure.
 
     Ensures:
-    1. Sanitizes and normalizes messages (no empty content, alternating roles).
+    1. Sanitizes and normalizes messages (no empty content, alternating roles, multimodal support).
     2. Preserves SystemMessage at index 0 if include_system=True.
     3. Always starts on a HumanMessage for valid chat model input format.
     4. Keeps the most recent conversational context within `max_messages`.
-    5. Deterministic with zero LLM invocations.
+    5. Prunes large base64 image data URLs from older turns to prevent context bloat.
+    6. Deterministic with zero LLM invocations.
     """
     if not messages:
         return []
 
     sanitized = sanitize_and_normalize_messages(messages)
     if not sanitized or len(sanitized) <= max_messages:
-        return sanitized
+        return prune_older_image_blocks(sanitized) if prune_prior_images else sanitized
 
     system_msg: Optional[BaseMessage] = None
     chat_msgs: List[BaseMessage] = []
@@ -277,6 +365,9 @@ def trim_chat_history(
     if system_msg and include_system:
         final_msgs.append(system_msg)
     final_msgs.extend(recent_msgs)
+
+    if prune_prior_images:
+        final_msgs = prune_older_image_blocks(final_msgs)
 
     return final_msgs
 

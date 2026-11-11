@@ -110,27 +110,42 @@ def search_similar_images(
     from app.database import SessionLocal
     from app.models import StorageFile
     from app.services.clip_client import embed_image_bytes
+    from app.agent.tools.scope import _get_turn_user_id, _get_turn_scope
 
-    if not _is_storage_ref_allowed(reference_image_id_or_key, config):
+    clean_ref = (reference_image_id_or_key or "").strip()
+    turn_user_id = _get_turn_user_id(config)
+
+    if not _is_storage_ref_allowed(clean_ref, config):
         return (
-            f"Access denied: Reference image '{reference_image_id_or_key}' is not accessible in the current conversation turn. "
+            f"Access denied: Reference image '{clean_ref}' is not accessible in the current conversation turn. "
             "Call `list_indexed_documents` to check available `file_id`s."
         )
 
-    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
-        None, file_ids, config
-    )
-    if not is_allowed:
-        if unauthorized_ids:
-            return (
-                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
-                "Call `list_indexed_documents` to check available `file_id`s."
-            )
-        return "No images are accessible in the current conversation turn."
+    is_scoped, allowed_ids = _get_turn_scope(config)
+
+    # Determine candidate file IDs to search against
+    candidate_ids: Optional[List[str]] = None
+    if file_ids:
+        if is_scoped and allowed_ids:
+            candidate_ids = [fid for fid in file_ids if fid in set(allowed_ids) and fid != clean_ref]
+            unauth = [fid for fid in file_ids if fid not in set(allowed_ids)]
+            if unauth and not candidate_ids:
+                return (
+                    f"Access denied: file_id(s) {unauth} are not accessible in the current conversation turn. "
+                    "Call `list_indexed_documents` to check available `file_id`s."
+                )
+        else:
+            candidate_ids = [fid for fid in file_ids if fid != clean_ref]
+    else:
+        # If turn scope had other files besides reference image, respect them;
+        # otherwise search all accessible images in storage
+        other_allowed = [fid for fid in allowed_ids if fid != clean_ref] if allowed_ids else []
+        if other_allowed:
+            candidate_ids = other_allowed
 
     safe_top_k = max(1, min(int(top_k or 5), 15))
     logger.info(
-        f"Agent searching similar images for '{reference_image_id_or_key}' (file_ids={effective_ids}, top_k={safe_top_k})"
+        f"Agent searching similar images for '{clean_ref}' (candidate_ids={candidate_ids}, user_id={turn_user_id}, top_k={safe_top_k})"
     )
 
     db = SessionLocal()
@@ -151,22 +166,33 @@ def search_similar_images(
                     LIMIT 1
                     """
                 ),
-                {"fid": reference_image_id_or_key.strip()},
+                {"fid": clean_ref},
             ).fetchone()
 
             if row and row[0]:
                 query_embedding = json.loads(row[0])
             else:
-                img_bytes, rec, _ = _load_image_bytes_and_record(reference_image_id_or_key)
-                fname = rec["filename"] if rec else reference_image_id_or_key.split("/")[-1]
+                img_bytes, rec, _ = _load_image_bytes_and_record(clean_ref)
+                fname = rec["filename"] if rec else clean_ref.split("/")[-1]
                 query_embedding = embed_image_bytes(img_bytes, filename=fname)
 
             # 2. Perform cosine similarity search against PGVector 'images' collection
-            filter_clause = ""
+            where_conditions = ["c.name = 'images'"]
             params: dict = {"query_emb": str(query_embedding), "top_k": safe_top_k}
-            if effective_ids:
-                filter_clause = "AND (e.cmetadata::jsonb ->> 'file_id') = ANY(:allowed_ids)"
-                params["allowed_ids"] = effective_ids
+
+            # Exclude reference image from search results
+            where_conditions.append("(e.cmetadata::jsonb ->> 'file_id') != :ref_fid")
+            params["ref_fid"] = clean_ref
+
+            if turn_user_id:
+                where_conditions.append("f.user_id = :turn_user_id")
+                params["turn_user_id"] = turn_user_id
+
+            if candidate_ids is not None:
+                where_conditions.append("(e.cmetadata::jsonb ->> 'file_id') = ANY(:candidate_ids)")
+                params["candidate_ids"] = candidate_ids
+
+            where_clause = " AND ".join(where_conditions)
 
             results = db.execute(
                 text(
@@ -177,8 +203,8 @@ def search_similar_images(
                         1 - (e.embedding <=> CAST(:query_emb AS vector)) AS similarity
                     FROM langchain_pg_embedding e
                     JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-                    WHERE c.name = 'images'
-                    {filter_clause}
+                    LEFT JOIN files f ON (e.cmetadata::jsonb ->> 'file_id') = f.id
+                    WHERE {where_clause}
                     ORDER BY e.embedding <=> CAST(:query_emb AS vector) ASC
                     LIMIT :top_k
                     """
@@ -191,11 +217,15 @@ def search_similar_images(
         if not results:
             # Fallback: list indexed images from PostgreSQL `files` table
             q = db.query(StorageFile).filter(StorageFile.file_type == "image")
-            if effective_ids:
-                q = q.filter(StorageFile.id.in_(effective_ids))
+            if turn_user_id:
+                q = q.filter(StorageFile.user_id == turn_user_id)
+            if clean_ref:
+                q = q.filter(StorageFile.id != clean_ref)
+            if candidate_ids is not None:
+                q = q.filter(StorageFile.id.in_(candidate_ids))
             fallback_imgs = q.limit(safe_top_k).all()
             if not fallback_imgs:
-                return "No indexed images found in the storage."
+                return "No other indexed images found in storage for comparison."
             lines = ["No CLIP vectors matched; returning available images in storage:"]
             for idx, img in enumerate(fallback_imgs, 1):
                 lines.append(
@@ -250,21 +280,29 @@ def search_images_by_text(
     from app.database import SessionLocal
     from app.models import StorageFile
     from app.services.clip_client import embed_text
+    from app.agent.tools.scope import _get_turn_user_id, _get_turn_scope
 
-    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
-        None, file_ids, config
-    )
-    if not is_allowed:
-        if unauthorized_ids:
-            return (
-                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
-                "Call `list_indexed_documents` to check available `file_id`s."
-            )
-        return "No images are accessible in the current conversation turn."
+    turn_user_id = _get_turn_user_id(config)
+    is_scoped, allowed_ids = _get_turn_scope(config)
+
+    candidate_ids: Optional[List[str]] = None
+    if file_ids:
+        if is_scoped and allowed_ids:
+            candidate_ids = [fid for fid in file_ids if fid in set(allowed_ids)]
+            unauth = [fid for fid in file_ids if fid not in set(allowed_ids)]
+            if unauth and not candidate_ids:
+                return (
+                    f"Access denied: file_id(s) {unauth} are not accessible in the current conversation turn. "
+                    "Call `list_indexed_documents` to check available `file_id`s."
+                )
+        else:
+            candidate_ids = list(file_ids)
+    elif is_scoped and allowed_ids:
+        candidate_ids = list(allowed_ids)
 
     safe_top_k = max(1, min(int(top_k or 5), 15))
     logger.info(
-        f"Agent searching images by text '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
+        f"Agent searching images by text '{query}' (candidate_ids={candidate_ids}, user_id={turn_user_id}, top_k={safe_top_k})"
     )
 
     db = SessionLocal()
@@ -272,11 +310,18 @@ def search_images_by_text(
         results = []
         try:
             query_embedding = embed_text(query)
-            filter_clause = ""
+            where_conditions = ["c.name = 'images'"]
             params: dict = {"query_emb": str(query_embedding), "top_k": safe_top_k}
-            if effective_ids:
-                filter_clause = "AND (e.cmetadata::jsonb ->> 'file_id') = ANY(:allowed_ids)"
-                params["allowed_ids"] = effective_ids
+
+            if turn_user_id:
+                where_conditions.append("f.user_id = :turn_user_id")
+                params["turn_user_id"] = turn_user_id
+
+            if candidate_ids is not None:
+                where_conditions.append("(e.cmetadata::jsonb ->> 'file_id') = ANY(:candidate_ids)")
+                params["candidate_ids"] = candidate_ids
+
+            where_clause = " AND ".join(where_conditions)
 
             results = db.execute(
                 text(
@@ -287,8 +332,8 @@ def search_images_by_text(
                         1 - (e.embedding <=> CAST(:query_emb AS vector)) AS similarity
                     FROM langchain_pg_embedding e
                     JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-                    WHERE c.name = 'images'
-                    {filter_clause}
+                    LEFT JOIN files f ON (e.cmetadata::jsonb ->> 'file_id') = f.id
+                    WHERE {where_clause}
                     ORDER BY e.embedding <=> CAST(:query_emb AS vector) ASC
                     LIMIT :top_k
                     """
@@ -316,8 +361,10 @@ def search_images_by_text(
 
         # Fallback: search image records in `files` table by caption/OCR/filename
         q = db.query(StorageFile).filter(StorageFile.file_type == "image")
-        if effective_ids:
-            q = q.filter(StorageFile.id.in_(effective_ids))
+        if turn_user_id:
+            q = q.filter(StorageFile.user_id == turn_user_id)
+        if candidate_ids is not None:
+            q = q.filter(StorageFile.id.in_(candidate_ids))
         imgs = q.order_by(StorageFile.created_at.desc()).limit(safe_top_k).all()
         if not imgs:
             return f"No images found matching '{query}'."
@@ -325,7 +372,7 @@ def search_images_by_text(
         lines = [f"Found {len(imgs)} image(s) in storage:"]
         for idx, img in enumerate(imgs, 1):
             lines.append(
-                f"\n[{idx}] file_id: '{img.id}' | Filename: '{img.filename}'\n"
+                f"\n[{idx}] file_id: '{img.id}' | Filename: '{img.filename}' | Status: {img.status}\n"
                 f"    Dimensions: {img.width or '?'}x{img.height or '?'}\n"
                 f"    Markdown Image Link: ![{img.filename}](/api/files/{img.id}/content)\n"
                 f"    Caption: {(img.caption or 'N/A')[:300]}\n"

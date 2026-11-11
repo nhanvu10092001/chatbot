@@ -108,3 +108,63 @@ def test_trim_chat_history_with_sanitization():
     assert "Question 2" in trimmed[3].content
     assert "Question 3" in trimmed[3].content
     assert len(trimmed) == 4
+
+
+def test_sanitize_preserves_multimodal_image_blocks():
+    img_block = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="},
+    }
+    raw = [
+        HumanMessage(content=[{"type": "text", "text": "What is in this image?"}, img_block]),
+        AIMessage(content="I see a tiny pixel."),
+    ]
+    cleaned = sanitize_and_normalize_messages(raw)
+    assert len(cleaned) == 2
+    assert isinstance(cleaned[0], HumanMessage)
+    assert isinstance(cleaned[0].content, list)
+    assert cleaned[0].content[0]["type"] == "text"
+    assert cleaned[0].content[1]["type"] == "image_url"
+    assert "data:image/png;base64" in cleaned[0].content[1]["image_url"]["url"]
+
+
+def test_trim_chat_history_prunes_older_image_blocks_while_preserving_active():
+    old_img_block = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,OLD_IMAGE_DATA_1234567890"},
+    }
+    active_img_block = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,ACTIVE_IMAGE_DATA_9876543210"},
+    }
+    raw = [
+        HumanMessage(content=[{"type": "text", "text": "Turn 1 question"}, old_img_block]),
+        AIMessage(content="Turn 1 answer"),
+        HumanMessage(content=[{"type": "text", "text": "Turn 2 question with new image"}, active_img_block]),
+    ]
+    trimmed = trim_chat_history(raw, max_messages=10, prune_prior_images=True)
+    assert len(trimmed) == 3
+
+    # Turn 1: older image block should be pruned to text placeholder
+    turn1_msg = trimmed[0]
+    assert isinstance(turn1_msg, HumanMessage)
+    # Could be string or list of text blocks
+    if isinstance(turn1_msg.content, str):
+        assert "Turn 1 question" in turn1_msg.content
+        assert "[Attached image from prior turn (already inspected)]" in turn1_msg.content
+        assert "OLD_IMAGE_DATA" not in turn1_msg.content
+    else:
+        assert not any(b.get("type") == "image_url" for b in turn1_msg.content)
+        assert any("[Attached image" in b.get("text", "") for b in turn1_msg.content)
+
+    # Active turn (Turn 2): image block must remain fully intact!
+    active_msg = trimmed[2]
+    assert isinstance(active_msg, HumanMessage)
+    assert isinstance(active_msg.content, list)
+    active_urls = [
+        b["image_url"]["url"]
+        for b in active_msg.content
+        if isinstance(b, dict) and b.get("type") == "image_url"
+    ]
+    assert len(active_urls) == 1
+    assert "ACTIVE_IMAGE_DATA_9876543210" in active_urls[0]

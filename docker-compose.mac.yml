@@ -249,6 +249,7 @@ services:
       VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-f7e9a0c1d2e3b4a59687405162738495a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1}
       MCP_TOOLS_ENABLED: ${MCP_TOOLS_ENABLED:-true}
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://mcp-server:8003}
       MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
@@ -334,6 +335,7 @@ services:
       VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-f7e9a0c1d2e3b4a59687405162738495a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -469,6 +471,7 @@ services:
       VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-f7e9a0c1d2e3b4a59687405162738495a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1}
     depends_on:
       kafka:
         condition: service_healthy
@@ -531,6 +534,7 @@ services:
       VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-f7e9a0c1d2e3b4a59687405162738495a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1}
     depends_on:
       kafka:
         condition: service_healthy

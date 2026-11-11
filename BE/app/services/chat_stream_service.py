@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence
 
 from fastapi import WebSocket
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
 
 from app.agent.graph import get_compiled_graph
 from app.config import settings
@@ -121,8 +122,119 @@ def sanitize_tool_input(tool_input: Any) -> Any:
     return tool_input
 
 
+def _optimize_image_for_llm(
+    img_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    max_dim: int = 2048,
+    max_bytes: int = 2 * 1024 * 1024,
+) -> tuple[str, str]:
+    """Downscale or recompress high-resolution images to fit LLM token & payload limits."""
+    import base64
+    import io
+
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(img_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            w, h = img.size
+            needs_downscale = max(w, h) > max_dim or len(img_bytes) > max_bytes
+
+            if needs_downscale:
+                scale = max_dim / float(max(w, h)) if max(w, h) > max_dim else 1.0
+                new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
+                if img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+                resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                resized.save(buf, format="JPEG", quality=85, optimize=True)
+                opt_bytes = buf.getvalue()
+                return base64.b64encode(opt_bytes).decode("utf-8"), "image/jpeg"
+    except Exception as e:
+        logger.debug(f"Direct image optimization skipped or failed: {e}")
+
+    eff_mime = mime_type if mime_type and mime_type.startswith("image/") else "image/jpeg"
+    return base64.b64encode(img_bytes).decode("utf-8"), eff_mime
+
+
+def _prepare_multimodal_image_blocks(
+    attachments: Optional[List[dict[str, Any]]],
+    max_images: int = 4,
+    max_dimension: int = 2048,
+) -> list[dict[str, Any]]:
+    """Resolve image attachments into LangChain-compatible image_url content blocks.
+
+    Loads image bytes from MinIO/DB, auto-optimizes/downscales if high resolution (>2048px or >2MB),
+    and converts to base64 data URLs.
+    """
+    if not attachments:
+        return []
+
+    import os
+    from app.agent.tools.image_tools import _load_image_bytes_and_record
+    from app.services.file_storage import IMAGE_EXTENSIONS
+
+    image_blocks: list[dict[str, Any]] = []
+
+    for att in attachments:
+        if len(image_blocks) >= max_images:
+            break
+        ftype = str(att.get("file_type") or "").lower()
+        mtype = str(att.get("mime_type") or "").lower()
+        fname = str(att.get("filename") or "").lower()
+        ext = os.path.splitext(fname)[1]
+
+        if not (ftype == "image" or mtype.startswith("image/") or ext in IMAGE_EXTENSIONS):
+            continue
+
+        ref = att.get("file_id") or att.get("minio_key") or att.get("temp_key") or ""
+        if not ref:
+            continue
+
+        try:
+            img_bytes, rec, mime = _load_image_bytes_and_record(str(ref))
+            if not img_bytes:
+                continue
+
+            b64_data, eff_mime = _optimize_image_for_llm(
+                img_bytes, mime_type=mime, max_dim=max_dimension
+            )
+            image_blocks.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{eff_mime};base64,{b64_data}"
+                }
+            })
+            logger.info(
+                f"Prepared direct multimodal image block for '{ref}' ({fname}, mime={eff_mime}, "
+                f"bytes={len(img_bytes)}, b64_len={len(b64_data)})"
+            )
+        except Exception as e:
+            logger.warning(f"Could not load direct multimodal image for '{ref}': {e}")
+
+    return image_blocks
+
+
+def _strip_image_blocks_from_messages(msgs: Sequence[BaseMessage]) -> List[BaseMessage]:
+    """Helper to convert multimodal messages to text-only messages if the LLM does not support vision."""
+    stripped: List[BaseMessage] = []
+    for m in msgs:
+        if isinstance(m, HumanMessage) and isinstance(m.content, list):
+            text_parts = [
+                b.get("text", "")
+                for b in m.content
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            flattened = "\n\n".join(tp for tp in text_parts if tp).strip()
+            stripped.append(HumanMessage(content=flattened or "Hãy phân tích hình ảnh này."))
+        else:
+            stripped.append(m)
+    return stripped
+
+
 def _build_attachment_context(
     attachments: Optional[List[dict[str, Any]]],
+    has_direct_images: bool = False,
 ) -> str:
     """Build an explicit context note when files or images are attached directly in chat."""
     if not attachments:
@@ -148,11 +260,22 @@ def _build_attachment_context(
         if has_non_image
         else ""
     )
+    if has_direct_images:
+        img_hint = (
+            "\nAttached image(s) for the active turn are directly embedded in your visual input for immediate inspection. "
+            "You can also call `inspect_image(image_id_or_key='<file_id or minio_key>', question='...')` to perform deeper re-inspection, "
+            "or call `search_similar_images(reference_image_id_or_key='<file_id or minio_key>')` to find visually similar images in the storage."
+        )
+    else:
+        img_hint = (
+            "\nYou can call `inspect_image(image_id_or_key='<file_id or minio_key>', question='...')` to directly read/analyze an attached image with Vision LLM, "
+            "or call `search_similar_images(reference_image_id_or_key='<file_id or minio_key>')` to find visually similar images in the storage."
+        )
+
     return (
         "[User Attached File(s)/Image(s) in Chat:\n"
         + "\n".join(att_lines)
-        + "\nYou can call `inspect_image(image_id_or_key='<file_id or minio_key>', question='...')` to directly read/analyze an attached image with Vision LLM, "
-        "or call `search_similar_images(reference_image_id_or_key='<file_id or minio_key>')` to find visually similar images in the storage."
+        + img_hint
         + doc_hint
         + "]"
     )
@@ -729,7 +852,10 @@ async def stream_chat_to_ws(
 
         from app.agent.context_optimizer import trim_chat_history
 
-        attachment_note = _build_attachment_context(last_attachments)
+        direct_image_blocks = await asyncio.to_thread(_prepare_multimodal_image_blocks, last_attachments)
+        attachment_note = _build_attachment_context(
+            last_attachments, has_direct_images=bool(direct_image_blocks)
+        )
 
         raw_formatted = []
         for idx, msg in enumerate(messages):
@@ -745,9 +871,20 @@ async def stream_chat_to_ws(
 
             if msg.role == "user":
                 content_str = msg.content or ""
-                if idx == len(messages) - 1 and attachment_note:
-                    content_str = f"{content_str}\n\n{attachment_note}".strip()
-                raw_formatted.append(HumanMessage(content=content_str))
+                is_active_turn = (idx == len(messages) - 1)
+                if is_active_turn:
+                    if attachment_note:
+                        content_str = f"{content_str}\n\n{attachment_note}".strip()
+                    if direct_image_blocks:
+                        multimodal_content: list[dict[str, Any]] = [
+                            {"type": "text", "text": content_str or "Hãy phân tích hình ảnh này."}
+                        ]
+                        multimodal_content.extend(direct_image_blocks)
+                        raw_formatted.append(HumanMessage(content=multimodal_content))
+                    else:
+                        raw_formatted.append(HumanMessage(content=content_str))
+                else:
+                    raw_formatted.append(HumanMessage(content=content_str))
             else:
                 raw_formatted.append(AIMessage(content=msg.content or ""))
 
@@ -758,7 +895,14 @@ async def stream_chat_to_ws(
             content_with_attachment = last_user_msg or "Hello"
             if attachment_note:
                 content_with_attachment = f"{content_with_attachment}\n\n{attachment_note}".strip()
-            formatted_messages = [HumanMessage(content=content_with_attachment)]
+            if direct_image_blocks:
+                fallback_mm: list[dict[str, Any]] = [
+                    {"type": "text", "text": content_with_attachment}
+                ]
+                fallback_mm.extend(direct_image_blocks)
+                formatted_messages = [HumanMessage(content=fallback_mm)]
+            else:
+                formatted_messages = [HumanMessage(content=content_with_attachment)]
 
         if len(raw_formatted) != len(formatted_messages):
             logger.info(
@@ -796,168 +940,188 @@ async def stream_chat_to_ws(
             thinking_mode=thinking_mode,
         )
 
-        async for event in active_graph.astream_events(
-            {"messages": formatted_messages},
-            config=agent_config,
-            version="v2",
-        ):
-            kind = event.get("event")
+        async def _consume_agent_events(input_messages: List[BaseMessage]) -> None:
+            nonlocal accumulated_agent_text, accumulated_citations
+            async for event in active_graph.astream_events(
+                {"messages": input_messages},
+                config=agent_config,
+                version="v2",
+            ):
+                kind = event.get("event")
 
-            if kind == "on_chat_model_stream":
-                node = event.get("metadata", {}).get("langgraph_node")
-                if node == "agent":
-                    chunk = event["data"].get("chunk")
-                    if chunk:
-                        tool_chunks = getattr(chunk, "tool_call_chunks", None)
-                        if tool_chunks:
-                            for tc in tool_chunks:
-                                tc_index = tc.get("index", 0) if isinstance(tc, dict) else getattr(tc, "index", 0)
-                                tc_name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
-                                tc_args = tc.get("args") if isinstance(tc, dict) else getattr(tc, "args", "")
-                                tc_id = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
+                if kind == "on_chat_model_stream":
+                    node = event.get("metadata", {}).get("langgraph_node")
+                    if node == "agent":
+                        chunk = event["data"].get("chunk")
+                        if chunk:
+                            tool_chunks = getattr(chunk, "tool_call_chunks", None)
+                            if tool_chunks:
+                                for tc in tool_chunks:
+                                    tc_index = tc.get("index", 0) if isinstance(tc, dict) else getattr(tc, "index", 0)
+                                    tc_name = tc.get("name") if isinstance(tc, dict) else getattr(tc, "name", None)
+                                    tc_args = tc.get("args") if isinstance(tc, dict) else getattr(tc, "args", "")
+                                    tc_id = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
 
-                                payload: dict[str, Any] = {
-                                    "type": "tool_call_delta",
-                                    "index": tc_index,
-                                }
-                                if tc_name:
-                                    payload["name"] = tc_name
-                                if tc_id:
-                                    payload["id"] = tc_id
-                                if tc_args:
-                                    payload["args"] = tc_args
+                                    payload: dict[str, Any] = {
+                                        "type": "tool_call_delta",
+                                        "index": tc_index,
+                                    }
+                                    if tc_name:
+                                        payload["name"] = tc_name
+                                    if tc_id:
+                                        payload["id"] = tc_id
+                                    if tc_args:
+                                        payload["args"] = tc_args
 
-                                await websocket.send_json(payload)
+                                    await websocket.send_json(payload)
 
-                        raw_content = getattr(chunk, "content", None)
-                        extracted_text = ""
-                        extracted_thinking = ""
-                        if isinstance(raw_content, str):
-                            extracted_text = raw_content
-                        elif isinstance(raw_content, list):
-                            text_parts = []
-                            thinking_parts = []
-                            for part in raw_content:
-                                if isinstance(part, str):
-                                    text_parts.append(part)
-                                elif isinstance(part, dict):
-                                    if part.get("type") in ("thinking", "thought") and (part.get("thinking") or part.get("thought")):
-                                        thinking_parts.append(str(part.get("thinking") or part.get("thought") or ""))
-                                    elif part.get("thinking"):
-                                        thinking_parts.append(str(part["thinking"]))
-                                    elif part.get("thought"):
-                                        thinking_parts.append(str(part["thought"]))
-                                    elif part.get("type") == "text" and part.get("text"):
-                                        text_parts.append(part["text"])
-                                    elif "text" in part and isinstance(part["text"], str):
-                                        text_parts.append(part["text"])
-                                elif hasattr(part, "thought") and getattr(part, "thought"):
-                                    thinking_parts.append(str(getattr(part, "thought")))
-                                elif hasattr(part, "text") and getattr(part, "text"):
-                                    text_parts.append(str(getattr(part, "text")))
-                                else:
-                                    text_parts.append(str(part))
-                            extracted_text = "".join(text_parts)
-                            extracted_thinking = "".join(thinking_parts)
+                            raw_content = getattr(chunk, "content", None)
+                            extracted_text = ""
+                            extracted_thinking = ""
+                            if isinstance(raw_content, str):
+                                extracted_text = raw_content
+                            elif isinstance(raw_content, list):
+                                text_parts = []
+                                thinking_parts = []
+                                for part in raw_content:
+                                    if isinstance(part, str):
+                                        text_parts.append(part)
+                                    elif isinstance(part, dict):
+                                        if part.get("type") in ("thinking", "thought") and (part.get("thinking") or part.get("thought")):
+                                            thinking_parts.append(str(part.get("thinking") or part.get("thought") or ""))
+                                        elif part.get("thinking"):
+                                            thinking_parts.append(str(part["thinking"]))
+                                        elif part.get("thought"):
+                                            thinking_parts.append(str(part["thought"]))
+                                        elif part.get("type") == "text" and part.get("text"):
+                                            text_parts.append(part["text"])
+                                        elif "text" in part and isinstance(part["text"], str):
+                                            text_parts.append(part["text"])
+                                    elif hasattr(part, "thought") and getattr(part, "thought"):
+                                        thinking_parts.append(str(getattr(part, "thought")))
+                                    elif hasattr(part, "text") and getattr(part, "text"):
+                                        text_parts.append(str(getattr(part, "text")))
+                                    else:
+                                        text_parts.append(str(part))
+                                extracted_text = "".join(text_parts)
+                                extracted_thinking = "".join(thinking_parts)
 
-                        additional_kwargs = getattr(chunk, "additional_kwargs", {}) or {}
-                        reasoning_content = (
-                            additional_kwargs.get("reasoning_content")
-                            or additional_kwargs.get("reasoning")
-                            or additional_kwargs.get("thinking")
-                            or additional_kwargs.get("thought")
-                        )
-                        if not reasoning_content:
-                            resp_meta = getattr(chunk, "response_metadata", {}) or {}
-                            if isinstance(resp_meta, dict):
-                                reasoning_content = (
-                                    resp_meta.get("reasoning_content")
-                                    or resp_meta.get("reasoning")
-                                    or resp_meta.get("thinking")
-                                    or resp_meta.get("thought")
-                                )
-                        if reasoning_content and isinstance(reasoning_content, str):
-                            extracted_thinking += reasoning_content
+                            additional_kwargs = getattr(chunk, "additional_kwargs", {}) or {}
+                            reasoning_content = (
+                                additional_kwargs.get("reasoning_content")
+                                or additional_kwargs.get("reasoning")
+                                or additional_kwargs.get("thinking")
+                                or additional_kwargs.get("thought")
+                            )
+                            if not reasoning_content:
+                                resp_meta = getattr(chunk, "response_metadata", {}) or {}
+                                if isinstance(resp_meta, dict):
+                                    reasoning_content = (
+                                        resp_meta.get("reasoning_content")
+                                        or resp_meta.get("reasoning")
+                                        or resp_meta.get("thinking")
+                                        or resp_meta.get("thought")
+                                    )
+                            if reasoning_content and isinstance(reasoning_content, str):
+                                extracted_thinking += reasoning_content
 
-                        if extracted_thinking and thinking_mode:
-                            t_payload = {"type": "thinking_delta", "content": extracted_thinking}
-                            if session_id:
-                                t_payload["session_id"] = session_id
-                            await websocket.send_json(t_payload)
-
-                        if extracted_text:
-                            t_out, txt_out = agent_splitter.feed(extracted_text)
-                            if t_out and thinking_mode:
-                                t_payload = {"type": "thinking_delta", "content": t_out}
+                            if extracted_thinking and thinking_mode:
+                                t_payload = {"type": "thinking_delta", "content": extracted_thinking}
                                 if session_id:
                                     t_payload["session_id"] = session_id
                                 await websocket.send_json(t_payload)
-                            if txt_out:
-                                accumulated_agent_text += txt_out
-                                txt_payload = {"type": "text_delta", "text": txt_out, "content": txt_out}
-                                if session_id:
-                                    txt_payload["session_id"] = session_id
-                                await websocket.send_json(txt_payload)
 
-            elif kind == "on_tool_start":
-                tool_name = event.get("name")
-                tool_run_id = event.get("run_id")
-                tool_input = event.get("data", {}).get("input")
+                            if extracted_text:
+                                t_out, txt_out = agent_splitter.feed(extracted_text)
+                                if t_out and thinking_mode:
+                                    t_payload = {"type": "thinking_delta", "content": t_out}
+                                    if session_id:
+                                        t_payload["session_id"] = session_id
+                                    await websocket.send_json(t_payload)
+                                if txt_out:
+                                    accumulated_agent_text += txt_out
+                                    txt_payload = {"type": "text_delta", "text": txt_out, "content": txt_out}
+                                    if session_id:
+                                        txt_payload["session_id"] = session_id
+                                    await websocket.send_json(txt_payload)
 
-                payload = {
-                    "type": "tool_call_executing",
-                    "name": tool_name,
-                    "id": tool_run_id,
-                    "input": sanitize_tool_input(tool_input),
-                }
-                await websocket.send_json(payload)
+                elif kind == "on_tool_start":
+                    tool_name = event.get("name")
+                    tool_run_id = event.get("run_id")
+                    tool_input = event.get("data", {}).get("input")
 
-            elif kind == "on_tool_end":
-                tool_name = event.get("name")
-                tool_run_id = event.get("run_id")
-                raw_output = event.get("data", {}).get("output")
+                    payload = {
+                        "type": "tool_call_executing",
+                        "name": tool_name,
+                        "id": tool_run_id,
+                        "input": sanitize_tool_input(tool_input),
+                    }
+                    await websocket.send_json(payload)
 
-                output_str = ""
-                if raw_output is not None:
-                    content = getattr(raw_output, "content", None)
-                    if content is not None:
-                        output_str = str(content)
-                    elif isinstance(raw_output, str):
-                        output_str = raw_output
-                    else:
-                        output_str = safe_json_dumps(raw_output)
+                elif kind == "on_tool_end":
+                    tool_name = event.get("name")
+                    tool_run_id = event.get("run_id")
+                    raw_output = event.get("data", {}).get("output")
 
-                if tool_name == "search_documents" or "<passage" in output_str:
-                    parsed_cits = _parse_citations_from_output(output_str)
-                    if parsed_cits:
-                        accumulated_citations.extend(parsed_cits)
-                        await websocket.send_json(
-                            {
-                                "type": "citations",
-                                "citations": parsed_cits,
-                            }
-                        )
+                    output_str = ""
+                    if raw_output is not None:
+                        content = getattr(raw_output, "content", None)
+                        if content is not None:
+                            output_str = str(content)
+                        elif isinstance(raw_output, str):
+                            output_str = raw_output
+                        else:
+                            output_str = safe_json_dumps(raw_output)
 
-                if len(output_str) > _MAX_TOOL_OUTPUT_LEN:
-                    output_str = output_str[:_MAX_TOOL_OUTPUT_LEN] + "... (truncated)"
+                    if tool_name == "search_documents" or "<passage" in output_str:
+                        parsed_cits = _parse_citations_from_output(output_str)
+                        if parsed_cits:
+                            accumulated_citations.extend(parsed_cits)
+                            await websocket.send_json(
+                                {
+                                    "type": "citations",
+                                    "citations": parsed_cits,
+                                }
+                            )
 
-                payload = {
-                    "type": "tool_call_end",
-                    "name": tool_name,
-                    "id": tool_run_id,
-                    "status": "completed",
-                    "output": output_str,
-                }
-                await websocket.send_json(payload)
+                    if len(output_str) > _MAX_TOOL_OUTPUT_LEN:
+                        output_str = output_str[:_MAX_TOOL_OUTPUT_LEN] + "... (truncated)"
 
-            elif kind == "on_chain_end" and event.get("name") == "respond_unsafe":
-                output = event.get("data", {}).get("output", {})
-                msgs = output.get("messages", [])
-                for msg in msgs:
-                    content = getattr(msg, "content", None) or (msg if isinstance(msg, str) else "")
-                    if content:
-                        accumulated_agent_text += content
-                        await websocket.send_json({"type": "text_delta", "text": content, "content": content})
+                    payload = {
+                        "type": "tool_call_end",
+                        "name": tool_name,
+                        "id": tool_run_id,
+                        "status": "completed",
+                        "output": output_str,
+                    }
+                    await websocket.send_json(payload)
+
+                elif kind == "on_chain_end" and event.get("name") == "respond_unsafe":
+                    output = event.get("data", {}).get("output", {})
+                    msgs = output.get("messages", [])
+                    for msg in msgs:
+                        content = getattr(msg, "content", None) or (msg if isinstance(msg, str) else "")
+                        if content:
+                            accumulated_agent_text += content
+                            await websocket.send_json({"type": "text_delta", "text": content, "content": content})
+
+        try:
+            await _consume_agent_events(formatted_messages)
+        except Exception as graph_err:
+            err_str = str(graph_err).lower()
+            is_vision_err = any(
+                kw in err_str
+                for kw in ("image", "multimodal", "vision", "image_url", "does not support", "badrequest")
+            )
+            if direct_image_blocks and not accumulated_agent_text and is_vision_err:
+                logger.warning(
+                    f"Direct multimodal vision stream failed ({graph_err}). "
+                    "Seamlessly falling back to text-only mode with inspect_image tool..."
+                )
+                text_only_messages = _strip_image_blocks_from_messages(formatted_messages)
+                await _consume_agent_events(text_only_messages)
+            else:
+                raise
 
         rem_think, rem_txt = agent_splitter.flush()
         if rem_think and thinking_mode:

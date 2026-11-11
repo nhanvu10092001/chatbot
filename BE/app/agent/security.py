@@ -54,7 +54,13 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
         if isinstance(msg, HumanMessage):
             content = msg.content
             if isinstance(content, list):
-                user_content = str(content[0])
+                text_parts = [
+                    p.get("text", "")
+                    if isinstance(p, dict) and p.get("type") == "text"
+                    else (str(p) if isinstance(p, str) else "")
+                    for p in content
+                ]
+                user_content = "\n".join(tp.strip() for tp in text_parts if tp.strip()).strip()
             else:
                 user_content = str(content)
             break

@@ -2,7 +2,7 @@
 
 import io
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import httpx
 from app.config import settings
@@ -50,3 +50,91 @@ def embed_text_batch(texts: List[str], base_url: Optional[str] = None) -> List[L
     resp = client.post("/v1/embeddings/text/batch", json={"texts": texts})
     resp.raise_for_status()
     return resp.json()["embeddings"]
+
+
+def store_clip_vector_sync(
+    file_id: str,
+    filename: str,
+    minio_key: str,
+    thumbnail_key: Optional[str],
+    width: Optional[int],
+    height: Optional[int],
+    mime_type: str,
+    file_bytes: bytes,
+    db: Any,
+    caption: str = "",
+    tags: Optional[List[str]] = None,
+    base_url: Optional[str] = None,
+) -> bool:
+    """Synchronously compute CLIP ViT-L-14 vector and insert/update into PGVector 'images' collection."""
+    import json
+    import uuid
+    from sqlalchemy import text
+
+    embedding = embed_image_bytes(file_bytes, filename=filename, base_url=base_url)
+
+    row = db.execute(
+        text("SELECT uuid FROM langchain_pg_collection WHERE name = 'images'")
+    ).fetchone()
+    if row:
+        collection_id = str(row[0])
+    else:
+        collection_id = str(uuid.uuid4())
+        db.execute(
+            text(
+                """
+                INSERT INTO langchain_pg_collection (uuid, name, cmetadata)
+                VALUES (:uuid, :name, :meta)
+                """
+            ),
+            {
+                "uuid": collection_id,
+                "name": "images",
+                "meta": json.dumps({"model": "ViT-L-14", "dimensions": len(embedding)}),
+            },
+        )
+
+    db.execute(
+        text(
+            """
+            DELETE FROM langchain_pg_embedding
+            WHERE collection_id = :cid
+              AND cmetadata::jsonb ->> 'file_id' = :file_id
+            """
+        ),
+        {"cid": collection_id, "file_id": file_id},
+    )
+
+    cmetadata = {
+        "file_id": file_id,
+        "image_id": file_id,
+        "unique_filename": file_id,
+        "filename": filename,
+        "minio_key": minio_key,
+        "thumbnail_key": thumbnail_key,
+        "width": width,
+        "height": height,
+        "mime_type": mime_type,
+        "caption": caption,
+        "tags": tags or [],
+    }
+
+    db.execute(
+        text(
+            """
+            INSERT INTO langchain_pg_embedding (id, collection_id, embedding, document, cmetadata)
+            VALUES (:id, :cid, CAST(:emb AS vector), :doc, CAST(:meta AS json))
+            """
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "cid": collection_id,
+            "emb": str(embedding),
+            "doc": caption or filename,
+            "meta": json.dumps(cmetadata),
+        },
+    )
+    db.commit()
+    logger.info(f"Synchronously stored CLIP ViT-L-14 vector for image {file_id} ('{filename}').")
+    return True
+

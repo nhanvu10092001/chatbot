@@ -141,6 +141,28 @@ def _process_and_store_uploaded_file(
             for k, v in img_meta.items()
             if k not in ("width", "height", "thumbnail_key") and v is not None
         }
+
+        # Synchronously compute and store CLIP ViT-L-14 vector into PGVector 'images' collection
+        # so that visual similarity and cross-modal queries work immediately without waiting for background tasks
+        try:
+            from app.services.clip_client import store_clip_vector_sync
+
+            store_clip_vector_sync(
+                file_id=file_id,
+                filename=filename,
+                minio_key=minio_key,
+                thumbnail_key=thumbnail_key,
+                width=width,
+                height=height,
+                mime_type=mime_type,
+                file_bytes=file_bytes,
+                db=db,
+            )
+            extracted_meta["clip_indexed"] = True
+        except Exception as clip_sync_err:
+            logger.warning(
+                f"Sync CLIP vector indexing skipped for image '{filename}' ({file_id}): {clip_sync_err}"
+            )
     else:
         text_meta = extract_file_text_preview_sync(
             file_bytes=file_bytes,

@@ -48,12 +48,13 @@ Before executing any tool, classify the user's intent into one of the four modes
 - **Trigger**: The user asks about uploaded workspace files (documents, codebases, spreadsheets, presentations, images) or includes an image attachment.
 - **Protocol**:
   - Workspace file access is scoped per turn. Never assume access persists across turns without verification.
+  - **Direct Visual Input**: When images are attached in the current turn, you can inspect them directly from your visual multimodal conversation input without needing additional tool calls.
   - `list_indexed_documents(file_type_filter, status_filter)`: Invoke to discover accessible files and retrieve active UUIDv7 `file_id` values.
   - `search_documents(query, file_id, file_ids, top_k)`: Invoke for hybrid text and vector retrieval across accessible files using valid UUIDv7 identifiers (never raw filenames).
   - `get_document_chunks(file_id, limit, offset)`: Invoke to read consecutive text passages for a specific UUIDv7 `file_id`.
   - `search_similar_images(reference_image_id_or_key, file_ids, top_k)`: Invoke for visual image similarity searches via CLIP embeddings.
   - `search_images_by_text(query, file_ids, top_k)`: Invoke for text-to-image queries across accessible workspace images.
-  - `inspect_image(image_id_or_key, question)`: Invoke to visually inspect an image file (UUIDv7 `file_id` or `chat-temp/...` key) with the multimodal vision model.
+  - `inspect_image(image_id_or_key, question)`: Invoke to visually inspect an image file (UUIDv7 `file_id` or `chat-temp/...` key) with the multimodal vision model (ideal for inspecting prior-turn images or storage files).
 
 ---
 
