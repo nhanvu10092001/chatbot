@@ -181,6 +181,19 @@ class Settings:
             else image_dict.get("auto_ocr", True)
         )
 
+        # Voice Service Config (faster-whisper STT + OmniVoice TTS)
+        voice_dict = config_dict.get("voice_service", {})
+        self.voice_service_url = normalize_host_url(
+            os.getenv("VOICE_SERVICE_URL")
+            or voice_dict.get("voice_service_url")
+            or "http://localhost:8086"
+        )
+        self.voice_service_timeout = float(
+            os.getenv("VOICE_SERVICE_TIMEOUT")
+            or voice_dict.get("timeout")
+            or 60.0
+        )
+
         # MCP Tool Server Offloading Config
         mcp_dict = config_dict.get("mcp_server", {})
         self.mcp_tools_enabled = _parse_bool(

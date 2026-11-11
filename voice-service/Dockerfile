@@ -1,0 +1,29 @@
+FROM python:3.11-slim
+
+# Install uv binary from official image
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libsndfile1 \
+    ffmpeg \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+
+COPY requirements.txt .
+RUN uv pip install --system --index-url ${TORCH_INDEX_URL} torch>=2.4.0 torchaudio>=2.4.0 \
+    && uv pip install --system -r requirements.txt
+
+# Copy application files
+COPY config.py .
+COPY stt_engine.py .
+COPY tts_engine.py .
+COPY main.py .
+
+EXPOSE 8086
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8086", "--workers", "1"]

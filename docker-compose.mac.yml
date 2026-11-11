@@ -246,6 +246,7 @@ services:
       MQ_BROKER_URL: kafka:29092
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
       MCP_TOOLS_ENABLED: ${MCP_TOOLS_ENABLED:-true}
@@ -330,6 +331,7 @@ services:
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
@@ -464,6 +466,7 @@ services:
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
@@ -525,6 +528,7 @@ services:
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-nomic-ai/nomic-embed-text-v1.5}
       EMBEDDINGS_OPENAI_API_BASE: ${EMBEDDINGS_OPENAI_API_BASE:-http://embedding:8000/v1}
       CLIP_SERVICE_URL: ${CLIP_SERVICE_URL:-http://clip-service:8084}
+      VOICE_SERVICE_URL: ${VOICE_SERVICE_URL:-http://voice-service:8086}
       IMAGE_AUTO_CAPTION: ${IMAGE_AUTO_CAPTION:-true}
       IMAGE_AUTO_OCR: ${IMAGE_AUTO_OCR:-true}
     depends_on:
@@ -605,6 +609,34 @@ services:
     networks:
       - graph_rag_net
 
+  # ---------------------------------------------------------------------------
+  # Voice Service (faster-whisper STT + OmniVoice TTS)
+  # ---------------------------------------------------------------------------
+  voice-service:
+    build:
+      context: ./voice-service
+      dockerfile: Dockerfile
+    container_name: graph_rag_voice_service
+    restart: unless-stopped
+    ports:
+      - "8086:8086"
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-medium}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-auto}
+      OMNIVOICE_MODEL_ID: ${OMNIVOICE_MODEL_ID:-k2-fsa/OmniVoice}
+      OMNIVOICE_DEVICE: ${OMNIVOICE_DEVICE:-auto}
+    volumes:
+      - voice_model_cache:/root/.cache
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://voice-service:8086/health || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - graph_rag_net
+
 networks:
   graph_rag_net:
     driver: bridge
@@ -615,5 +647,6 @@ volumes:
   ollama_data:
   kafka_data:
   clip_model_cache:
+  voice_model_cache:
   mcp_model_cache:
   embedding_cache:

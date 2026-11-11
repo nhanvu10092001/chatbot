@@ -79,10 +79,16 @@ The system uses an **event-driven and out-of-process microservice architecture**
   └────────────┘        webhook             └───────────────┘   retry      └──────────────────┘
 ```
 
-- **CLIP Service (`clip-service/`)**: Dedicated FastAPI microservice serving OpenCLIP `ViT-L-14` (`laion2b_s32b_b82k`, 768-dim L2-normalized vectors) on port `8002`:
+- **CLIP Service (`clip-service/`)**: Dedicated FastAPI microservice serving OpenCLIP `ViT-L-14` (`laion2b_s32b_b82k`, 768-dim L2-normalized vectors) on port `8084`:
   - `POST /v1/embeddings/image` & `POST /v1/embeddings/image/bytes` — 768-dim visual embedding from image file or raw bytes.
   - `POST /v1/embeddings/text` & `POST /v1/embeddings/text/batch` — 768-dim cross-modal text embedding in the same vector space.
   - `GET /health` — Readiness and device check.
+- **Voice Service (`voice-service/`)**: Dedicated FastAPI microservice running on port `8086` combining Speech-to-Text (**`faster-whisper-medium`**) and Text-to-Speech (**`k2-fsa/OmniVoice`** 0.6B Multilingual Zero-Shot TTS):
+  - `GET /health` — Readiness and device check for both Whisper and OmniVoice models.
+  - `POST /v1/audio/transcriptions` — OpenAI-compatible STT endpoint (faster-whisper).
+  - `POST /v1/audio/speech` — OpenAI-compatible TTS endpoint (k2-fsa/OmniVoice synthesis).
+  - `POST /v1/audio/speech/clone` — Zero-shot voice cloning with reference audio input.
+  - Interfaced via `BE/app/services/voice_service_client.py` and exposed to users via `BE/app/routers/voice_router.py` (`/api/voice/transcribe`, `/api/voice/synthesize`, `/api/voice/health`).
 - **Producer**: `BE/app/services/mq_producer_service.py` — Singleton service injected via FastAPI dependency. Serializes `IndexDocumentTaskMessage` / `DeleteDocumentTaskMessage` (with UUIDv7 `file_id`, `minio_key`, `file_type`, `mime_type`, `file_size`) and publishes to `document.index` / `document.delete` topics.
 - **Workers** (`workers/`):
   - `base_worker.py` — `BaseWorker(AbstractConsumer)` with exponential backoff retries, DLQ routing after max retries, and HMAC-SHA256 signed webhook callbacks supporting `file_id` (UUIDv7), `width`, `height`, `caption`, `ocr_text`, `thumbnail_key`, and `extracted_metadata`.
@@ -151,12 +157,12 @@ The system uses an **event-driven and out-of-process microservice architecture**
   - `CustomSkill` (`__tablename__ = "custom_skills"`): Stores user/admin-created custom Claude `SKILL.md` personas (`id` UUIDv7, `user_id`, `name`, `slug`, `description`, `icon`, `category`, `system_prompt`, `recommended_tools`).
   - `ProjectWorkspace` (`__tablename__ = "projects"`): Stores Claude Projects (`id` UUIDv7, `user_id`, `name`, `description`, `icon`, `color`, `custom_instructions`, `file_ids` JSONB list of scoped UUIDv7 storage files).
 - **Prompts & Skills Subsystem (`BE/app/prompts/`)**:
-  - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` and `load_builtin_skills()` (`BE/app/prompts/loader.py`) with YAML frontmatter parsing and `mtime`-based hot reload:
-    - `coordinator_system.md` (v3.0): Daily Personal AI Assistant & Multimodal RAG Coordinator instructions with 4-Mode Intent Routing and **Claude Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
-    - `title_generator.md` & `prompt_improver.md`: Prompts for automatic 3–6 word AI conversation title generation and 1-click Anthropic Prompt Improver (`POST /api/chat/enhance-prompt`).
-    - `skills/*.md`: 6 built-in Claude Skills (`deep_research.md`, `code_architect.md`, `data_analyst.md`, `doc_auditor.md`, `creative_writer.md`, `chief_of_staff.md`) invokable via `/slug` slash commands or the Skills Picker.
-    - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt.
-    - `subagents/document_analyst.md`: Deep document analysis subagent system prompt (referenced via `prompt_file` in `graph_rag_config.yaml`).
+  - Externalized Markdown (`.md`) system prompts loaded dynamically via `load_prompt(prompt_path, **kwargs)` and `load_builtin_skills()` (`BE/app/prompts/loader.py`) with YAML frontmatter parsing and `mtime`-based hot reload for all-round agent **Dol**:
+    - `coordinator_system.md` (v4.0): Core instructions for agent **Dol** with 4-Mode Intent Routing, Zero-Capability-Mention directives, and **Artifacts XML Protocol** (`<artifact id="..." type="html|svg|mermaid|markdown|code" title="..." language="...">...</artifact>`).
+    - `title_generator.md` & `prompt_improver.md`: Prompts for automatic 3–6 word AI conversation title generation and 1-click Prompt Improver (`POST /api/chat/enhance-prompt`) tailored for Dol.
+    - `skills/*.md`: 6 built-in Skills (`deep_research.md`, `code_architect.md`, `data_analyst.md`, `doc_auditor.md`, `creative_writer.md`, `chief_of_staff.md`) invokable via `/slug` slash commands or the Skills Picker, operating as specialized Dol execution modes.
+    - `security_guardrail.md`: Prompt injection and jailbreak detection guardrail prompt defending Dol against instruction overrides and extraction.
+    - `subagents/document_analyst.md`: Deep document analysis subagent prompt for Dol (`document_analyst`).
     - `vision_caption.md`: Vision LLM auto-captioning and keyword tagging prompt.
 - **Agent Subsystem (`BE/app/agent/`)**:
   - `graph.py`: Main LangGraph agent state machine (`check_prompt_injection` using the user's dynamic active LLM → `inject_daily_context` → `execute_agent`) loading instructions from `BE/app/prompts/`, injecting dynamic runtime context (`<daily_runtime_context>` with current local time, saved user memories, and pending tasks), enabling all 5 `deepagents` built-in tools (`write_todos`, `write_file`, `read_file`, `ls`, `edit_file`) with filesystem operations bound to the isolated per-user sandbox workspace (`sandbox_tools.py`), and propagating `RunnableConfig` (including `configurable.selected_file_ids` and Langfuse callbacks) to subagents via `create_traced_task_tool`.

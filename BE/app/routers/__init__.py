@@ -11,6 +11,7 @@ from app.routers.memory_router import router as memory_router
 from app.routers.user_router import router as user_router
 from app.routers.mcp_router import router as mcp_router
 from app.routers.connected_accounts_router import router as connected_accounts_router
+from app.routers.voice_router import router as voice_router
 
 router = APIRouter()
 
@@ -25,3 +26,4 @@ router.include_router(memory_router)
 router.include_router(user_router)
 router.include_router(mcp_router)
 router.include_router(connected_accounts_router)
+router.include_router(voice_router)
