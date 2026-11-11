@@ -82,7 +82,6 @@ export interface ChatComposerProps {
   activeProject?: ProjectItem | null;
   onOpenProjectsModal?: () => void;
   onOpenSettings?: (initialTab?: any) => void;
-  estimatedTokens: number;
 }
 
 export default function ChatComposer({
@@ -121,7 +120,6 @@ export default function ChatComposer({
   activeProject,
   onOpenProjectsModal,
   onOpenSettings,
-  estimatedTokens,
 }: ChatComposerProps) {
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isFileDropdownOpen, setIsFileDropdownOpen] = useState(false);
@@ -663,16 +661,16 @@ export default function ChatComposer({
           )}
         </button>
 
-        {/* Extended Thinking Mode Toggle (2 Chế độ: Thinking ↔ Không thinking) */}
+        {/* Extended Thinking / Reasoning Toggle */}
         <button
           type="button"
           onClick={onToggleThinkingMode}
           title={
             thinkingMode
-              ? 'Chế độ Thinking: Đang BẬT suy nghĩ từng bước. Bấm để chuyển sang Không thinking.'
-              : 'Chế độ Không thinking: Đang vô hiệu hóa suy nghĩ (phản hồi trực tiếp, nhanh hơn). Bấm để BẬT Thinking.'
+              ? 'Reasoning: Đang kích hoạt suy nghĩ từng bước.'
+              : 'Reasoning: Nhấp để kích hoạt suy nghĩ từng bước.'
           }
-          aria-label={thinkingMode ? 'Chế độ Thinking đang bật' : 'Chế độ Không thinking đang bật'}
+          aria-label={thinkingMode ? 'Reasoning enabled' : 'Reasoning disabled'}
           className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
             thinkingMode
               ? 'bg-[#c96442]/15 text-[#c96442] border-[#c96442]/35 shadow-2xs'
@@ -680,23 +678,12 @@ export default function ChatComposer({
           }`}
           id="thinking-mode-toggle-btn"
         >
-          {thinkingMode ? (
-            <>
-              <Brain className="size-3.5 text-[#c96442] shrink-0" />
-              <span>Thinking</span>
-              <span className="text-[10px] font-semibold px-1 py-0.2 rounded bg-[#c96442]/20 text-[#c96442] font-mono leading-none">
-                Bật
-              </span>
-            </>
-          ) : (
-            <>
-              <Zap className="size-3.5 text-[var(--text-secondary)] shrink-0" />
-              <span>Không thinking</span>
-              <span className="text-[10px] font-medium px-1 py-0.2 rounded bg-[#1a1a18]/5 dark:bg-white/10 text-[var(--text-secondary)] font-mono leading-none">
-                Tắt
-              </span>
-            </>
-          )}
+          <Brain
+            className={`size-3.5 ${
+              thinkingMode ? 'text-[#c96442]' : 'text-[var(--text-secondary)]'
+            } shrink-0`}
+          />
+          <span>Reasoning</span>
         </button>
 
         {/* Search & Tools Popover (`SlidersHorizontal`) */}
@@ -827,56 +814,6 @@ export default function ChatComposer({
                   <span>Quản lý Máy chủ MCP...</span>
                 </button>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Writing Style Selector (`PenTool`) */}
-        <div className="relative" ref={styleDropdownRef}>
-          <button
-            type="button"
-            onClick={() => setIsStyleDropdownOpen((v) => !v)}
-            title="Claude Writing Style (Normal, Concise, Explanatory, Formal)"
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
-              selectedStyle !== 'normal'
-                ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
-                : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
-            }`}
-          >
-            <PenTool className="size-3.5" />
-            <span className="hidden md:inline">{activeStyleObj.name}</span>
-          </button>
-
-          {isStyleDropdownOpen && (
-            <div
-              className={`absolute ${
-                isEmptyStateView ? 'top-full mt-2' : 'bottom-full mb-2'
-              } left-0 w-64 max-w-[calc(100vw-2rem)] bg-[var(--bg-card)] border border-[var(--border-main)] rounded-2xl shadow-xl z-40 p-1.5`}
-            >
-              <div className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Writing Style
-              </div>
-              {styles.map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectStyle(st.id);
-                    setIsStyleDropdownOpen(false);
-                  }}
-                  className="w-full flex items-start gap-2 px-2.5 py-2 rounded-xl text-left hover:bg-[var(--bg-hover)]/60 transition-colors cursor-pointer"
-                >
-                  <span className="mt-0.5 w-4 h-4 flex items-center justify-center text-[#c96442] shrink-0">
-                    {st.id === selectedStyle && <Check className="w-3.5 h-3.5" />}
-                  </span>
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-primary)]">{st.name}</div>
-                    <div className="text-[10.5px] text-[var(--text-secondary)]">
-                      {st.description}
-                    </div>
-                  </div>
-                </button>
-              ))}
             </div>
           )}
         </div>
@@ -1107,16 +1044,8 @@ export default function ChatComposer({
           {isListening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
         </button>
 
-        {/* Right Side: Context Meter + Dynamic Model Picker + Terracotta Send/Stop Button */}
+        {/* Right Side: Dynamic Model Picker + Terracotta Send/Stop Button */}
         <div className="ml-auto flex items-center gap-1.5 shrink-0">
-          {/* Context Token Meter */}
-          <span
-            className="hidden xl:inline-block text-[10px] font-mono text-[var(--text-secondary)] px-1.5 py-0.5 rounded bg-[var(--bg-primary)]"
-            title="Estimated conversation tokens vs 200K context window"
-          >
-            ~{estimatedTokens.toLocaleString()} / 200k tok
-          </span>
-
           {/* Dynamic Authorized Claude Model Picker */}
           <div className="relative" ref={modelDropdownRef}>
             <button

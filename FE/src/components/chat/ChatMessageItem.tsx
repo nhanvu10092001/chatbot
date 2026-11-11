@@ -17,6 +17,9 @@ import {
   RefreshCw,
   GitFork,
   Sparkle,
+  Volume2,
+  VolumeX,
+  Loader2,
 } from 'lucide-react';
 import {
   Message,
@@ -72,6 +75,72 @@ export default function ChatMessageItem({
   const [isEditingThis, setIsEditingThis] = useState(false);
   const [editingText, setEditingText] = useState('');
   const [feedback, setFeedback] = useState<'up' | 'down' | undefined>(undefined);
+  const [isSynthesizing, setIsSynthesizing] = useState<boolean>(false);
+  const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggleSpeech = async () => {
+    if (isPlayingAudio) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setIsPlayingAudio(false);
+      return;
+    }
+
+    if (!message.content || !message.content.trim()) return;
+
+    try {
+      setIsSynthesizing(true);
+      const res = await fetch(`${apiBase}/api/voice/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: message.content,
+          language: 'vie',
+          speed: 1.0,
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error(`TTS failed with status ${res.status}`);
+      }
+
+      const blob = await res.blob();
+      const audioUrl = URL.createObjectURL(blob);
+      const audio = new Audio(audioUrl);
+      audioRef.current = audio;
+
+      audio.onended = () => {
+        setIsPlayingAudio(false);
+        URL.revokeObjectURL(audioUrl);
+      };
+
+      audio.onerror = () => {
+        setIsPlayingAudio(false);
+        setIsSynthesizing(false);
+        URL.revokeObjectURL(audioUrl);
+      };
+
+      await audio.play();
+      setIsPlayingAudio(true);
+    } catch (err) {
+      console.error('Lỗi khi phát âm thanh TTS:', err);
+    } finally {
+      setIsSynthesizing(false);
+    }
+  };
 
   const isUser = message.role === 'user';
   const getFileById = (id: string) => files.find((f) => f.id === id);
@@ -425,6 +494,31 @@ export default function ChatMessageItem({
                   <Check className="size-3.5 text-[#2c6e49]" />
                 ) : (
                   <Clipboard className="size-3.5" />
+                )}
+              </button>
+              {/* TTS Read Aloud (OmniVoice) */}
+              <button
+                type="button"
+                onClick={handleToggleSpeech}
+                disabled={isSynthesizing}
+                className={`${messageActionButtonClassName} ${
+                  isPlayingAudio ? 'text-[#c96442] bg-[#c96442]/10' : ''
+                }`}
+                title={
+                  isPlayingAudio
+                    ? 'Stop'
+                    : isSynthesizing
+                    ? 'Đang tạo giọng nói'
+                    : 'Đọc bằng giọng nói'
+                }
+                aria-label="Read aloud with OmniVoice"
+              >
+                {isSynthesizing ? (
+                  <Loader2 className="size-3.5 animate-spin text-[#c96442]" />
+                ) : isPlayingAudio ? (
+                  <VolumeX className="size-3.5 text-[#c96442] animate-pulse" />
+                ) : (
+                  <Volume2 className="size-3.5" />
                 )}
               </button>
               <button

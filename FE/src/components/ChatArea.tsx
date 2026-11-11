@@ -293,10 +293,6 @@ export default function ChatArea({
   const activeSessionQueue = session?.id ? queuedBySession[session.id] || [] : [];
 
   const isEmptyThread = !session || session.messages.length === 0;
-  const totalThreadChars =
-    (session?.messages.reduce((acc, m) => acc + (m.content?.length || 0), 0) || 0) +
-    input.length;
-  const estimatedTokens = Math.max(1, Math.round(totalThreadChars / 4));
 
   const sharedComposerProps = {
     input,
@@ -333,7 +329,6 @@ export default function ChatArea({
     activeProject,
     onOpenProjectsModal,
     onOpenSettings,
-    estimatedTokens,
   };
 
   return (
