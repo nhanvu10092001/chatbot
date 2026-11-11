@@ -317,14 +317,33 @@ chatbot/
 
 ### 1. Full Stack Deployment (Docker Compose - Recommended)
 
-#### Linux with NVIDIA GPU:
+#### Khởi chạy nhanh tự động phát hiện hệ điều hành (macOS / Linux):
+```bash
+./run.sh -d
+```
+Script `run.sh` sẽ tự động:
+- Phát hiện **macOS**: Sử dụng `docker-compose.mac.yml` (chế độ CPU / llama.cpp / torch CPU wheel).
+- Phát hiện **Linux có GPU NVIDIA**: Sử dụng `docker-compose.yml` (chế độ CUDA 12.4 / vLLM / torch CUDA wheel).
+
+#### Khởi chạy thủ công theo từng môi trường:
+
+##### Linux with NVIDIA GPU (CUDA Acceleration):
+Yêu cầu host đã cài NVIDIA Driver và `nvidia-container-toolkit` (`docker compose` nhận GPU qua NVIDIA Container Runtime).
+- `docker-compose.yml` được cấu hình toàn diện cho **CUDA**:
+  - `embedding` & `paddleocr`: vLLM engine chạy trên GPU (`deploy.resources.reservations.devices`).
+  - `clip-service` & `voice-service`: PyTorch build với `TORCH_INDEX_URL` (mặc định CUDA 12.4 `https://download.pytorch.org/whl/cu124`) và cấp phát GPU devices.
+  - `PADDLE_OCR_GPU_MEM` (0.70) & `EMBEDDING_GPU_MEM` (0.15) có thể tinh chỉnh trực tiếp qua `.env` để phù hợp với dung lượng VRAM của card đồ họa.
 ```bash
 cp .env.docker.example .env
-# Edit .env to set your OPENAI_API_KEY or ANTHROPIC_API_KEY
+# Edit .env để cài đặt API keys và tùy chỉnh VRAM / CUDA nếu cần
 docker compose up --build -d
 ```
 
-#### macOS (Apple Silicon / Intel Mac without NVIDIA GPU):
+##### macOS (Apple Silicon / Intel Mac without NVIDIA GPU):
+- `docker-compose.mac.yml` được cấu hình độc lập hoàn toàn cho **CPU & Apple Silicon**:
+  - Tự động ghim `TORCH_INDEX_URL: https://download.pytorch.org/whl/cpu` trong build args (tránh xung đột khi dùng chung `.env` có cấu hình CUDA).
+  - `embedding`: Sử dụng `ghcr.io/ggml-org/llama.cpp:server` với model GGUF `nomic-embed-text-v1.5.f16.gguf` tối ưu hóa cho CPU.
+  - `voice-service`: Chạy `faster-whisper` chế độ `int8` CPU và `OmniVoice` trên CPU.
 ```bash
 docker compose -f docker-compose.mac.yml up --build -d
 ```

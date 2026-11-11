@@ -140,7 +140,7 @@ services:
       --port 8000
       --trust-remote-code
       --max-model-len 4096
-      --gpu-memory-utilization 0.70
+      --gpu-memory-utilization ${PADDLE_OCR_GPU_MEM:-0.70}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://paddleocr:8000/health || exit 1"]
       interval: 15s
@@ -175,7 +175,7 @@ services:
       --port 8000
       --max-model-len 4096
       --trust-remote-code
-      --gpu-memory-utilization 0.15
+      --gpu-memory-utilization ${EMBEDDING_GPU_MEM:-0.15}
       --enforce-eager
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://embedding:8000/health || exit 1"]
@@ -253,6 +253,8 @@ services:
     build:
       context: .
       dockerfile: BE/Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_backend
     restart: unless-stopped
     ports:
@@ -348,6 +350,8 @@ services:
     build:
       context: .
       dockerfile: mcp-server/Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_mcp_server
     restart: unless-stopped
     ports:
@@ -468,6 +472,8 @@ services:
     build:
       context: .
       dockerfile: workers/Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_index_worker
     restart: unless-stopped
     command: ["python", "-m", "workers.index_worker"]
@@ -529,6 +535,8 @@ services:
     build:
       context: .
       dockerfile: workers/Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_delete_worker
     restart: unless-stopped
     command: ["python", "-m", "workers.delete_worker"]
@@ -590,6 +598,8 @@ services:
     build:
       context: .
       dockerfile: workers/Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_dlq_scheduler
     restart: unless-stopped
     command: ["python", "-m", "workers.dlq_scheduler"]
@@ -622,6 +632,8 @@ services:
     build:
       context: ./clip-service
       dockerfile: Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_clip_service
     restart: unless-stopped
     ports:
@@ -637,6 +649,13 @@ services:
       timeout: 10s
       retries: 5
       start_period: 45s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     networks:
       - graph_rag_net
 
@@ -647,6 +666,8 @@ services:
     build:
       context: ./voice-service
       dockerfile: Dockerfile
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
     container_name: graph_rag_voice_service
     restart: unless-stopped
     ports:
@@ -665,6 +686,13 @@ services:
       timeout: 10s
       retries: 5
       start_period: 45s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     networks:
       - graph_rag_net
 
