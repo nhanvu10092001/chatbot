@@ -144,7 +144,6 @@ export default function ChatMessageItem({
   };
 
   const isUser = message.role === 'user';
-  const getFileById = (id: string) => files.find((f) => f.id === id);
 
   const handleCopyMessage = (id: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -159,11 +158,10 @@ export default function ChatMessageItem({
     >
       {isUser ? (
         <div className="flex flex-col items-end gap-1">
-          {/* User Attachments & Scoped File Cards */}
-          {((message.attachments && message.attachments.length > 0) ||
-            (message.selectedFileIds && message.selectedFileIds.length > 0)) && (
+          {/* User Attachments */}
+          {message.attachments && message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 justify-end mb-1.5">
-              {message.attachments?.map((att, idx) => {
+              {message.attachments.map((att, idx) => {
                 const isImg = isAttachmentImage(att);
                 const imgSrc = isImg ? resolveAttachmentImageUrl(att, apiBase) : '';
                 const badge = getFileFormatBadge(att.filename, att.extension, att.file_type);
@@ -222,72 +220,6 @@ export default function ChatMessageItem({
                   </div>
                 );
               })}
-              {message.selectedFileIds
-                ?.filter((fid) => !message.attachments?.some((a) => a.file_id === fid))
-                .map((fid) => {
-                  const fObj = getFileById(fid);
-                  const isImg = fObj?.file_type === 'image';
-                  const badge = getFileFormatBadge(
-                    fObj?.filename,
-                    fObj?.extension,
-                    fObj?.file_type
-                  );
-                  const sizeStr = fObj?.file_size ? formatBytes(fObj.file_size) : '';
-                  const thumbUrl = isImg
-                    ? withAuthUrl(
-                        fObj?.thumbnail_url
-                          ? `${apiBase}${fObj.thumbnail_url}`
-                          : `${apiBase}/api/files/${fid}/thumbnail`
-                      )
-                    : '';
-                  return (
-                    <div
-                      key={fid}
-                      onClick={() => onOpenStorageModal(fid)}
-                      className="flex items-center gap-2 rounded-xl border border-[var(--border-main)] bg-[var(--bg-sidebar)] p-1.5 px-2.5 shadow-2xs hover:border-[#c96442]/50 transition cursor-pointer max-w-[230px]"
-                      title={`UUIDv7: ${fid}`}
-                    >
-                      {isImg && thumbUrl ? (
-                        <div className="relative w-9 h-9 rounded-lg overflow-hidden border border-[var(--border-main)] bg-[var(--bg-card)] shrink-0">
-                          <img
-                            src={thumbUrl}
-                            alt={fObj?.filename || 'Image'}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              const el = e.target as HTMLImageElement;
-                              const fb = withAuthUrl(`${apiBase}/api/files/${fid}/content`);
-                              if (el.src !== fb) el.src = fb;
-                            }}
-                          />
-                          <span className="absolute bottom-0 right-0 px-1 py-px bg-[#141413]/80 text-white text-[7.5px] font-mono font-bold uppercase rounded-tl">
-                            {badge}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="w-8 h-8 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] flex flex-col items-center justify-center shrink-0 gap-0.5">
-                          {getFileTypeIcon(fObj?.file_type || 'document', 'w-3.5 h-3.5')}
-                          <span className="px-1 py-px bg-[#c96442]/15 text-[#c96442] text-[7.5px] font-mono font-bold uppercase rounded">
-                            {badge}
-                          </span>
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1 text-left">
-                        <div className="text-[11.5px] font-sans font-medium text-[var(--text-primary)] truncate">
-                          {fObj ? fObj.filename : `${fid.slice(0, 8)}…`}
-                        </div>
-                        <div className="flex items-center gap-1 text-[9.5px] font-mono text-[#8a8780]">
-                          <span className="uppercase font-bold text-[#c96442]">{badge}</span>
-                          {sizeStr && (
-                            <>
-                              <span>•</span>
-                              <span>{sizeStr}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
             </div>
           )}
 

@@ -192,8 +192,6 @@ export default function ChatComposer({
     );
   });
 
-  const getFileById = (id: string) => files.find((f) => f.id === id);
-
   const activeModelObj =
     models.find((m) => m.id === selectedModelId) ||
     models[0] || {
@@ -527,8 +525,8 @@ export default function ChatComposer({
         </div>
       )}
 
-      {/* Attachments & Scoped UUIDv7 File Cards Strip */}
-      {(attachments.length > 0 || selectedFileIds.length > 0) && (
+      {/* Attachments Strip */}
+      {attachments.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {attachments.map((att, idx) => {
             const isImg = isAttachmentImage(att);
@@ -602,87 +600,6 @@ export default function ChatComposer({
               </div>
             );
           })}
-
-          {selectedFileIds
-            .filter((fid) => !attachments.some((a) => a.file_id === fid))
-            .map((fid) => {
-              const fileObj = getFileById(fid);
-              const isImg = fileObj?.file_type === 'image';
-              const badge = getFileFormatBadge(
-                fileObj?.filename,
-                fileObj?.extension,
-                fileObj?.file_type
-              );
-              const sizeStr = fileObj?.file_size ? formatBytes(fileObj.file_size) : '';
-              const thumbUrl = isImg
-                ? withAuthUrl(
-                    fileObj?.thumbnail_url
-                      ? `${apiBase}${fileObj.thumbnail_url}`
-                      : `${apiBase}/api/files/${fid}/thumbnail`
-                  )
-                : '';
-
-              return (
-                <div
-                  key={fid}
-                  onClick={() => onOpenStorageModal(fid)}
-                  className="group/scoped relative flex items-center gap-2 rounded-xl border border-[var(--border-main)] bg-[var(--bg-primary)] p-1.5 pr-6 shadow-2xs hover:border-[#c96442]/50 transition cursor-pointer max-w-[230px]"
-                  title={`Scoped UUIDv7: ${fid} (${fileObj?.filename || 'File'})`}
-                >
-                  {isImg && thumbUrl ? (
-                    <div className="relative w-9 h-9 rounded-lg overflow-hidden border border-[var(--border-main)] bg-[var(--bg-card)] shrink-0">
-                      <img
-                        src={thumbUrl}
-                        alt={fileObj?.filename || 'Image'}
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          const el = e.target as HTMLImageElement;
-                          const fb = withAuthUrl(`${apiBase}/api/files/${fid}/content`);
-                          if (el.src !== fb) el.src = fb;
-                        }}
-                      />
-                      <span className="absolute bottom-0 right-0 px-1 py-px bg-[#141413]/80 text-white text-[7.5px] font-mono font-bold uppercase rounded-tl">
-                        {badge}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="w-9 h-9 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] flex flex-col items-center justify-center shrink-0 gap-0.5">
-                      {getFileTypeIcon(fileObj?.file_type || 'document', 'w-3.5 h-3.5')}
-                      <span className="px-1 py-px bg-[#c96442]/15 text-[#c96442] text-[8px] font-mono font-bold uppercase rounded">
-                        {badge}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                      {fileObj ? fileObj.filename : `File ${fid.slice(0, 6)}`}
-                    </div>
-                    <div className="flex items-center gap-1 text-[9.5px] font-mono text-[#8a8780]">
-                      <span className="uppercase font-bold text-[#c96442]">{badge}</span>
-                      {sizeStr && (
-                        <>
-                          <span>•</span>
-                          <span>{sizeStr}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSelectFile(fid);
-                    }}
-                    className="absolute top-1 right-1 flex size-4 items-center justify-center rounded-full text-[#8a8780] hover:bg-[#1a1a18]/10 hover:text-[var(--text-primary)] cursor-pointer"
-                    title="Remove from scope"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
         </div>
       )}
 
