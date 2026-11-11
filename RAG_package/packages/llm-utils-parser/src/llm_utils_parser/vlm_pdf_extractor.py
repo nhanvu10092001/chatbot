@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import concurrent.futures
 import io
@@ -44,8 +45,8 @@ class VLMPDFExtractor:
 
     Converts each PDF page into an image at high DPI, invokes the VLM with
     specialized instructions to retain LaTeX formulas, matrices, tables, and
-    Vietnamese orthography, and falls back gracefully to digital text per-page
-    if a model error occurs.
+    Vietnamese orthography, using asyncio with bounded concurrency (default 8 coroutines),
+    and falls back gracefully to digital text per-page if a model error occurs.
     """
 
     def __init__(
@@ -53,8 +54,8 @@ class VLMPDFExtractor:
         llm: Optional[Any] = None,
         llm_config: Optional[Dict[str, Any]] = None,
         dpi: int = 150,
-        max_concurrency: int = 3,
-        max_pages: int = 150,
+        max_concurrency: int = 8,
+        max_pages: int = 200,
     ):
         self.llm = llm
         self.llm_config = llm_config
@@ -76,51 +77,63 @@ class VLMPDFExtractor:
                 raise
         raise ValueError("Neither LLM instance nor valid llm_config provided to VLMPDFExtractor.")
 
-    def _process_single_page(
-        self, page_num: int, img_bytes: bytes, fallback_text: str
+    async def _aprocess_single_page(
+        self,
+        semaphore: asyncio.Semaphore,
+        page_num: int,
+        img_bytes: bytes,
+        fallback_text: str,
     ) -> Tuple[int, str, bool]:
-        """Invoke VLM for a single page image. Returns (page_num, extracted_markdown, is_vlm_success)."""
-        llm = self._get_llm()
-        b64_img = base64.b64encode(img_bytes).decode("utf-8")
+        """Invoke VLM asynchronously for a single page image under a concurrency semaphore."""
+        async with semaphore:
+            llm = self._get_llm()
+            b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
-        from langchain_core.messages import HumanMessage
+            from langchain_core.messages import HumanMessage
 
-        msg = HumanMessage(
-            content=[
-                {"type": "text", "text": VLM_EXTRACTION_PROMPT},
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{b64_img}"},
-                },
-            ]
-        )
+            msg = HumanMessage(
+                content=[
+                    {"type": "text", "text": VLM_EXTRACTION_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{b64_img}"},
+                    },
+                ]
+            )
 
-        try:
-            resp = llm.invoke([msg])
-            content = resp.content
-            if isinstance(content, list):
-                parts = []
-                for block in content:
-                    if isinstance(block, str):
-                        parts.append(block)
-                    elif isinstance(block, dict) and block.get("type") == "text":
-                        parts.append(str(block.get("text", "")))
-                raw_text = "\n".join(parts)
-            else:
-                raw_text = content if isinstance(content, str) else str(content)
+            try:
+                # Prefer async ainvoke if available, otherwise dispatch invoke to thread
+                if hasattr(llm, "ainvoke"):
+                    resp = await llm.ainvoke([msg])
+                else:
+                    resp = await asyncio.to_thread(llm.invoke, [msg])
 
-            cleaned = _clean_markdown_output(raw_text)
-            if cleaned:
-                return page_num, cleaned, True
-        except Exception as e:
-            logger.warning(f"VLM parse failed for page {page_num}: {e}, using fallback digital text")
+                content = resp.content
+                if isinstance(content, list):
+                    parts = []
+                    for block in content:
+                        if isinstance(block, str):
+                            parts.append(block)
+                        elif isinstance(block, dict) and block.get("type") == "text":
+                            parts.append(str(block.get("text", "")))
+                    raw_text = "\n".join(parts)
+                else:
+                    raw_text = content if isinstance(content, str) else str(content)
 
-        return page_num, fallback_text.strip(), False
+                cleaned = _clean_markdown_output(raw_text)
+                if cleaned:
+                    return page_num, cleaned, True
+            except Exception as e:
+                logger.warning(
+                    f"VLM async parse failed for page {page_num}: {e}, using fallback digital text"
+                )
 
-    def extract_bytes(
+            return page_num, fallback_text.strip(), False
+
+    async def aextract_bytes(
         self, pdf_bytes: bytes, filename: str = "document.pdf"
     ) -> Tuple[str, Dict[str, Any]]:
-        """Extract structured Markdown from PDF bytes via VLM."""
+        """Asynchronously extract structured Markdown from PDF bytes via VLM using asyncio concurrency."""
         import fitz  # PyMuPDF
 
         t0 = time.perf_counter()
@@ -128,7 +141,8 @@ class VLMPDFExtractor:
         total_pages = min(len(doc), self.max_pages)
 
         logger.info(
-            f"Starting VLM PDF extraction for '{filename}' ({total_pages} pages, dpi={self.dpi}, concurrency={self.max_concurrency})..."
+            f"Starting async VLM PDF extraction for '{filename}' ({total_pages} pages, "
+            f"dpi={self.dpi}, coroutine_concurrency={self.max_concurrency})..."
         )
 
         pages_payload: List[Tuple[int, bytes, str]] = []
@@ -142,34 +156,22 @@ class VLMPDFExtractor:
 
         doc.close()
 
-        # Concurrently process pages
-        results: Dict[int, Tuple[str, bool]] = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.max_concurrency) as executor:
-            future_to_page = {
-                executor.submit(
-                    self._process_single_page, p_num, img_b, fallback
-                ): p_num
-                for p_num, img_b, fallback in pages_payload
-            }
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+        tasks = [
+            self._aprocess_single_page(semaphore, p_num, img_b, fb)
+            for p_num, img_b, fb in pages_payload
+        ]
 
-            for future in concurrent.futures.as_completed(future_to_page):
-                p_num = future_to_page[future]
-                try:
-                    p_num, extracted_text, is_success = future.result()
-                    results[p_num] = (extracted_text, is_success)
-                except Exception as exc:
-                    logger.error(f"Page {p_num} generated unhandled exception: {exc}")
-                    # Find original fallback
-                    fb = next((f for num, _, f in pages_payload if num == p_num), "")
-                    results[p_num] = (fb.strip(), False)
+        page_results = await asyncio.gather(*tasks)
 
-        # Assemble pages in sequential order
+        # Sort results strictly by page number
+        page_results.sort(key=lambda r: r[0])
+
         ordered_page_contents = []
         vlm_success_count = 0
         fallback_count = 0
 
-        for p_num in range(1, total_pages + 1):
-            text, is_success = results.get(p_num, ("", False))
+        for p_num, text, is_success in page_results:
             if is_success:
                 vlm_success_count += 1
             else:
@@ -192,20 +194,44 @@ class VLMPDFExtractor:
             "pages": total_pages,
             "vlm_success_count": vlm_success_count,
             "fallback_count": fallback_count,
+            "coroutine_concurrency": self.max_concurrency,
             "extraction_time_ms": elapsed_ms,
             "ocr_used": True,
             "char_count": len(full_markdown),
         }
 
         logger.info(
-            f"VLM PDF extraction completed for '{filename}': {vlm_success_count}/{total_pages} pages parsed via VLM, "
-            f"{fallback_count} fallbacks in {elapsed_ms}ms."
+            f"Async VLM PDF extraction completed for '{filename}': {vlm_success_count}/{total_pages} pages parsed via VLM, "
+            f"{fallback_count} fallbacks in {elapsed_ms}ms (concurrency={self.max_concurrency})."
         )
 
         return full_markdown, meta
 
+    def extract_bytes(
+        self, pdf_bytes: bytes, filename: str = "document.pdf"
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Synchronous wrapper for aextract_bytes, safe to call from sync workers or async event loops."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        if loop and loop.is_running():
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(
+                    asyncio.run, self.aextract_bytes(pdf_bytes, filename=filename)
+                ).result()
+        else:
+            return asyncio.run(self.aextract_bytes(pdf_bytes, filename=filename))
+
+    async def aextract_file(self, file_path: Path) -> Tuple[str, Dict[str, Any]]:
+        """Asynchronously extract structured Markdown from a PDF file path."""
+        with open(file_path, "rb") as f:
+            pdf_bytes = f.read()
+        return await self.aextract_bytes(pdf_bytes, filename=file_path.name)
+
     def extract_file(self, file_path: Path) -> Tuple[str, Dict[str, Any]]:
-        """Extract structured Markdown from a PDF file path."""
+        """Synchronously extract structured Markdown from a PDF file path."""
         with open(file_path, "rb") as f:
             pdf_bytes = f.read()
         return self.extract_bytes(pdf_bytes, filename=file_path.name)
