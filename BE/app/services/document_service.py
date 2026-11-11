@@ -108,7 +108,7 @@ def save_document_metadata(
     caption: Optional[str] = None,
     ocr_text: Optional[str] = None,
     extracted_metadata: Optional[Dict[str, Any]] = None,
-    status: str = "pending",
+    status: str = "queued",
     chunk_count: int = 0,
     db: Optional[Session] = None,
 ) -> Dict[str, Any]:

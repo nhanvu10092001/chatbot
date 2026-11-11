@@ -148,7 +148,8 @@ extraction:
   pdf:
     extractor: "full"          # "pymupdf" | "full" | "ocr"
     enable_ocr: true
-    min_chars: 50
+    min_chars: 100
+    min_text_threshold: 100
 
   ocr:
     enabled: true

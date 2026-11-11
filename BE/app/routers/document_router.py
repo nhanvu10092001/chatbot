@@ -127,8 +127,8 @@ def _process_and_store_uploaded_file(
     height: Optional[int] = None
     thumbnail_key: Optional[str] = None
     extracted_meta: Dict[str, Any] = {}
-    initial_status = "indexed"
-    initial_chunks = 1
+    initial_status = "queued"
+    initial_chunks = 0
 
     if file_type == "image":
         img_meta, thumbnail_key = extract_image_metadata_and_thumbnail(file_bytes, file_id=file_id)
@@ -149,14 +149,8 @@ def _process_and_store_uploaded_file(
             ext=ext,
         )
         extracted_meta = text_meta
-        extracted_text = text_meta.get("extracted_text") or ""
-        if extracted_text:
-            initial_chunks = max(1, (len(extracted_text) // 1000) + 1)
-        elif text_meta.get("is_scanned"):
-            initial_status = "processing"
-            initial_chunks = 0
 
-    # 3. Save metadata to PostgreSQL (with fallback to memory store)
+    # 3. Save metadata to PostgreSQL with status="queued" (with fallback to memory store)
     doc_metadata = save_document_metadata(
         filename=filename,
         minio_key=minio_key,
@@ -175,6 +169,7 @@ def _process_and_store_uploaded_file(
     )
 
     # 4. Dispatch async extraction & indexing task via Kafka (non-blocking if Kafka is down)
+    kafka_dispatched = False
     try:
         correlation_id = get_mq_producer().send_index_task(
             doc_id=doc_metadata["id"],
@@ -183,6 +178,7 @@ def _process_and_store_uploaded_file(
             file_type=file_type,
             mime_type=mime_type,
         )
+        kafka_dispatched = True
         logger.info(
             f"Index task dispatched for file {doc_metadata['id']} "
             f"(type={file_type}, user={uid}, cid={correlation_id})"
@@ -190,7 +186,8 @@ def _process_and_store_uploaded_file(
     except Exception as mq_err:
         logger.warning(f"Kafka producer unavailable for {file_id}, using background fallback: {mq_err}")
 
-    if background_tasks is not None and file_type != "image":
+    # Fallback to in-process background worker ONLY if Kafka queue dispatch failed
+    if not kafka_dispatched and background_tasks is not None and file_type != "image":
         extracted_text = extracted_meta.get("extracted_text") or ""
         if extracted_text:
             background_tasks.add_task(

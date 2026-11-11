@@ -11,6 +11,7 @@ class TaskType(str, Enum):
 
 
 class DocumentStatus(str, Enum):
+    QUEUED = "queued"
     PENDING = "pending"
     PROCESSING = "processing"
     INDEXED = "indexed"

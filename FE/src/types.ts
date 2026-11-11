@@ -52,7 +52,7 @@ export interface StorageFileItem {
   thumbnail_key?: string | null;
   thumbnail_url?: string | null;
   content_url?: string | null;
-  status: 'pending' | 'processing' | 'indexed' | 'deleting' | 'deleted' | 'failed' | string;
+  status: 'queued' | 'pending' | 'processing' | 'indexed' | 'deleting' | 'deleted' | 'failed' | string;
   chunk_count?: number;
   entity_count?: number;
   width?: number | null;

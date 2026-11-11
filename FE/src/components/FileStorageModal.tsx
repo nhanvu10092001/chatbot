@@ -458,9 +458,11 @@ export default function FileStorageModal({
                               className={`px-1.5 py-0.5 rounded text-[9px] font-mono shrink-0 ${
                                 file.status === 'indexed'
                                   ? 'bg-[#e8f2ec] text-[#2c6e49]'
-                                  : file.status === 'processing' || file.status === 'pending'
+                                  : file.status === 'processing'
                                     ? 'bg-[#c96442]/15 text-[#c96442] animate-pulse'
-                                    : 'bg-[#b53333]/10 text-[#b53333]'
+                                    : file.status === 'queued' || file.status === 'pending'
+                                      ? 'bg-[#8a8780]/15 text-[#8a8780]'
+                                      : 'bg-[#b53333]/10 text-[#b53333]'
                               }`}
                             >
                               {file.status}

@@ -17,23 +17,24 @@ from llm_utils_parser.base import BaseExtractor
 
 logger = logging.getLogger(__name__)
 
-# Threshold: if PyPDF extracts fewer chars than this, trigger OCR
-MIN_TEXT_THRESHOLD = 50
+# Threshold: if page text has fewer chars than this, trigger single-page OCR (never full PDF)
+MIN_TEXT_THRESHOLD = 100
 
 
 class PDFExtractor(BaseExtractor):
-    """Extract text from PDF files using a hybrid page-by-page strategy:
-    1. Extracts digital text from every page.
-    2. Detects scanned pages (no fonts or large background images) and runs full-page OCR.
-    3. Detects embedded images on digital pages and runs OCR on them.
-    4. Optional Markdown table extraction via pdfplumber.
+    """Extract text from PDF files using a selective page-by-page hybrid strategy:
+    1. Extracts native digital text from every page.
+    2. If a page has fewer than 100 characters of text, renders and runs OCR on THAT PAGE ONLY.
+    3. If a page has >= 100 characters of text, keeps native text and runs OCR ONLY on embedded images.
+    4. Never runs full-document OCR on the entire PDF file.
+    5. Optional Markdown table extraction via pdfplumber.
 
     Config (under extraction.pdf):
         primary_loader: "pymupdf"    # Options: "pymupdf", "pypdf", "unstructured"
-        enable_ocr: true             # Enable OCR for scanned pages and embedded images
+        enable_ocr: true             # Enable OCR for low-text pages (<100 chars) and embedded images
         extract_tables: false        # Extract tables via pdfplumber
-        min_text_threshold: 50       # Min chars threshold
-        ocr_dpi: 150                 # Rendering DPI for scanned pages
+        min_text_threshold: 100      # Min chars threshold per page
+        ocr_dpi: 150                 # Rendering DPI for low-text pages
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
@@ -54,11 +55,14 @@ class PDFExtractor(BaseExtractor):
         else:
             self.enable_ocr = True
         self.extract_tables = pdf_cfg.get("extract_tables", False)
-        self.min_text_threshold = pdf_cfg.get("min_text_threshold") or pdf_cfg.get("min_chars", MIN_TEXT_THRESHOLD)
+        self.min_text_threshold = int(
+            pdf_cfg.get("min_text_threshold")
+            or pdf_cfg.get("min_chars", MIN_TEXT_THRESHOLD)
+        )
         self.ocr_dpi = int(pdf_cfg.get("ocr_dpi", 150))
 
     def extract(self, file_path: Path, **kwargs) -> Tuple[str, Dict[str, Any]]:
-        """Extract text from PDF using hybrid page-by-page extraction with OCR on images."""
+        """Extract text from PDF using hybrid page-by-page extraction with selective OCR."""
         t0 = time.perf_counter()
 
         metadata: Dict[str, Any] = {
@@ -69,7 +73,9 @@ class PDFExtractor(BaseExtractor):
             "scanned_pages_count": 0,
         }
 
-        # Try hybrid page-by-page extraction via PyMuPDF first
+        # Hybrid page-by-page extraction via PyMuPDF:
+        # Evaluates each page independently. Pages with < 100 chars get single-page OCR.
+        # Digital pages with >= 100 chars get embedded image OCR.
         try:
             text, pages_count, ocr_stats = self._extract_hybrid_pymupdf(file_path)
             metadata["loader"] = "pymupdf_hybrid"
@@ -80,14 +86,6 @@ class PDFExtractor(BaseExtractor):
             text, loader_name, pages_count = self._extract_text_pdf(file_path)
             metadata["loader"] = loader_name
             metadata["pages"] = pages_count
-
-        # Fallback if extracted text is still empty/minimal and OCR wasn't already run
-        if len(text.strip()) < self.min_text_threshold and not metadata.get("ocr_used"):
-            ocr_text, ocr_meta = self._ocr_fallback(file_path)
-            if ocr_text:
-                text = ocr_text
-                metadata.update(ocr_meta)
-                metadata["ocr_used"] = True
 
         # Optional table extraction
         if self.extract_tables:
@@ -112,7 +110,11 @@ class PDFExtractor(BaseExtractor):
     # ── Hybrid Page-by-Page Extraction ─────────────────────────────
 
     def _extract_hybrid_pymupdf(self, file_path: Path) -> Tuple[str, int, Dict[str, Any]]:
-        """Process PDF page by page: extract native text and OCR scanned pages / embedded images."""
+        """Process PDF page by page:
+        - If page text < min_text_threshold (100 chars): rasterize and OCR THAT PAGE ONLY.
+        - If page text >= min_text_threshold: keep digital text, and OCR embedded images on that page.
+        - NEVER OCR the entire PDF.
+        """
         import pymupdf
 
         doc = pymupdf.open(str(file_path))
@@ -153,39 +155,28 @@ class PDFExtractor(BaseExtractor):
         for page_idx, page in enumerate(doc):
             page_num = page_idx + 1
             page_text = page.get_text().strip()
-            fonts = page.get_fonts()
             images = page.get_images(full=True)
-            page_area = page.rect.width * page.rect.height
 
-            # Determine if this page is a full scanned image
-            is_scanned = False
-            if len(fonts) == 0 and (len(images) > 0 or not page_text):
-                is_scanned = True
-            elif len(images) > 0 and len(page_text) < self.min_text_threshold:
-                is_scanned = True
-            elif len(images) == 1 and page_area > 0:
-                for img_info in images:
-                    xref = img_info[0]
-                    for bbox in page.get_image_rects(xref):
-                        if (bbox.width * bbox.height) / page_area >= 0.80 and len(page_text) < self.min_text_threshold:
-                            is_scanned = True
-                            break
-
-            if is_scanned and _get_ocr_chain():
-                # Render full page to bitmap and OCR (always OCR scanned pages even if embedded image OCR is off)
-                logger.info(f"Page {page_num} detected as scanned image, running full-page OCR...")
+            # Strategy:
+            # 1. Page with < 100 characters of text -> OCR this specific page bitmap ONLY
+            if len(page_text) < self.min_text_threshold and self.enable_ocr and _get_ocr_chain():
+                logger.info(
+                    f"Page {page_num}/{page_count} has only {len(page_text)} chars (< {self.min_text_threshold}), "
+                    f"running single-page OCR..."
+                )
                 pix = page.get_pixmap(dpi=self.ocr_dpi)
                 img_bytes = pix.tobytes("png")
                 ocr_res = _run_ocr(img_bytes, "image/png")
                 if ocr_res:
-                    all_pages_text.append(f"--- Page {page_num} ---\n{ocr_res}")
+                    combined = f"{page_text}\n{ocr_res}".strip() if page_text else ocr_res
+                    all_pages_text.append(f"--- Page {page_num} ---\n{combined}")
                     ocr_used = True
                     scanned_pages_count += 1
                     ocr_images_count += 1
                 elif page_text:
                     all_pages_text.append(f"--- Page {page_num} ---\n{page_text}")
             else:
-                # Page has digital text, plus check for any embedded images (diagrams, scans, etc.)
+                # 2. Page with >= 100 characters of text -> keep digital text, and OCR embedded images
                 page_components = []
                 if page_text:
                     page_components.append(page_text)
@@ -198,18 +189,20 @@ class PDFExtractor(BaseExtractor):
                             if not base_img:
                                 continue
                             img_bytes = base_img["image"]
-                            img_ext = base_img["ext"]
+                            img_ext = base_img.get("ext", "png")
                             width = base_img.get("width", 0)
                             height = base_img.get("height", 0)
 
-                            # Filter out tiny icon / divider artifacts (< 64x64)
+                            # Filter out tiny icon / divider / bullet artifacts (< 64x64)
                             if width < 64 or height < 64:
                                 continue
 
                             mime_type = f"image/{img_ext}"
                             img_ocr = _run_ocr(img_bytes, mime_type)
                             if img_ocr:
-                                page_components.append(f"\n[Embedded Image {img_idx + 1} on Page {page_num} OCR]:\n{img_ocr}")
+                                page_components.append(
+                                    f"\n[Embedded Image {img_idx + 1} on Page {page_num} OCR]:\n{img_ocr}"
+                                )
                                 ocr_used = True
                                 ocr_images_count += 1
                         except Exception as e:

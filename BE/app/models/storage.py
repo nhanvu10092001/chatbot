@@ -22,7 +22,7 @@ class StorageFile(Base):
     file_size = Column(BigInteger, nullable=False, default=0)
     minio_key = Column(String(500), unique=True, nullable=False)
     thumbnail_key = Column(String(500), nullable=True)
-    status = Column(String(20), default="pending", index=True)
+    status = Column(String(20), default="queued", index=True)
     chunk_count = Column(Integer, default=0)
 
     width = Column(Integer, nullable=True)

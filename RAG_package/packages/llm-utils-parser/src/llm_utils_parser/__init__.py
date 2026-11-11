@@ -41,8 +41,8 @@ def extract_text(filename: str, file_bytes: bytes, config: Optional[Dict[str, An
             config = {
                 "pdf": {
                     "enable_ocr": True,
-                    "primary_loader": "pypdf",
-                    "min_text_threshold": 50,
+                    "primary_loader": "pymupdf",
+                    "min_text_threshold": 100,
                 },
                 "extraction": {
                     "ocr": {
