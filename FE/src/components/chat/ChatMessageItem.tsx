@@ -106,9 +106,10 @@ export default function ChatMessageItem({
       const res = await fetch(`${apiBase}/api/voice/synthesize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           text: message.content,
-          language: 'vie',
+          language: 'vi',
           speed: 1.0,
         }),
       });

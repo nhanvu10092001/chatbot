@@ -55,7 +55,7 @@ class VoiceSettings(BaseSettings):
     # TTS Settings (OmniVoice)
     OMNIVOICE_MODEL_ID: str = "k2-fsa/OmniVoice"
     OMNIVOICE_DEVICE: str = "auto"
-    DEFAULT_TTS_LANGUAGE: str = "vie"
+    DEFAULT_TTS_LANGUAGE: str = "vi"
     DEFAULT_SPEAKER_VOICE: str = "default"
 
     @property

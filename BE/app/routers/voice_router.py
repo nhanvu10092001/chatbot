@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/voice", tags=["Voice (STT & TTS)"])
 class SynthesizeRequest(BaseModel):
     text: str = Field(..., min_length=1, description="Văn bản cần tổng hợp thành giọng nói")
     voice: str = Field(default="default", description="Giọng nói mẫu")
-    language: str = Field(default="vie", description="Mã ngôn ngữ ISO (vie / eng)")
+    language: str = Field(default="vi", description="Mã ngôn ngữ ISO (vi / en)")
     speed: float = Field(default=1.0, ge=0.5, le=2.0, description="Tốc độ đọc")
 
 

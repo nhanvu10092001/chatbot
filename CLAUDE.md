@@ -421,6 +421,26 @@ LANGFUSE_ENABLED=false uv run --directory BE pytest tests/ -v
   4. Frontend synchronously opens popup on click and navigates to the returned `session_token` URL to initiate provider OAuth consent.
 - **Zero-Leakage Multi-Tenancy**: All connections and token operations are scoped strictly by `user_id` as `connection_id`.
 
+---
+
+## Voice Service & Audio Pipeline (STT & TTS)
+- **Architecture**:
+  - Microservice `voice-service/` running on port `8086` (`graph_rag_voice_service` container).
+  - STT: `Systran/faster-whisper-medium` (`faster-whisper`), running non-blocking in thread pool via `asyncio.to_thread`.
+  - TTS: `k2-fsa/OmniVoice` (0.6B Multilingual Zero-Shot TTS with Flow Matching), generating 24kHz 16-bit PCM WAV. Language code for Vietnamese is `'vi'` (NOT `'vie'`).
+  - Cache: Docker volume `voice_model_cache` mapped to `/root/.cache` caches both model weights (~1.5GB Whisper + ~2.5GB OmniVoice) across container restarts.
+- **Backend (`BE/`)**:
+  - `BE/app/services/voice_service_client.py`: Non-blocking HTTP client with sentence-boundary chunking (`split_into_sentences`, `stream_sentence_chunks`).
+  - `BE/app/routers/voice_router.py`: Authenticated Zero-Trust endpoints `/api/voice/transcribe`, `/api/voice/synthesize`, `/api/voice/health`.
+- **Frontend Proxy Gotcha (`FE/server.ts`)**:
+  - `express.json()` middleware will consume the request body stream and cause generic `http-proxy-middleware` or downstream forwarding to hang on multipart file uploads (`/api/voice/transcribe`) and JSON POST calls if not handled properly.
+  - `/api/voice/transcribe` must be mounted **before** `express.json()` using `proxyMultipartUpload("/api/voice/transcribe")`.
+  - `/api/voice/synthesize` is handled by an explicit handler forwarding `JSON.stringify(req.body)` to backend and streaming binary `audio/wav` (`arrayBuffer`) back to the client.
+- **Frontend Capture & Playback**:
+  - STT Mic button (`ChatComposer.tsx`): Uses HTML5 `navigator.mediaDevices.getUserMedia` + `MediaRecorder` recording real audio chunks into `Blob([audio/webm])` and POSTing as multipart form-data `file` to `/api/voice/transcribe` with `credentials: 'include'`.
+  - TTS Button (`ChatMessageItem.tsx`): Fetches `/api/voice/synthesize` with `credentials: 'include'`, creates an `Audio(URL.createObjectURL(blob))`, and manages playing/loading states.
+
+
 
 
 

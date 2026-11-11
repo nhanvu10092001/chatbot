@@ -128,6 +128,7 @@ export default function ChatComposer({
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [fileSearchQuery, setFileSearchQuery] = useState('');
 
   const modelDropdownRef = useRef<HTMLDivElement>(null);
@@ -136,6 +137,8 @@ export default function ChatComposer({
   const styleDropdownRef = useRef<HTMLDivElement>(null);
   const chatImageInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const streamingStartedAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -269,39 +272,90 @@ export default function ChatComposer({
     }
   };
 
-  const handleToggleVoiceDictation = () => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser.');
-      return;
-    }
+  const handleToggleVoiceDictation = async () => {
+    // If currently transcribing with Whisper, ignore
+    if (isTranscribing) return;
 
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
+    // If currently recording, stop and trigger transcription
+    if (isListening) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
       setIsListening(false);
       return;
     }
 
-    const recognition = new SpeechRecognition();
-    recognition.lang = typeof navigator !== 'undefined' ? (navigator.language || 'vi-VN') : 'vi-VN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
+    // Start recording from user's microphone
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert('Trình duyệt của bạn không hỗ trợ ghi âm từ Micro.');
+        return;
+      }
 
-    recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript;
-      onChangeInput(input ? `${input} ${transcript}` : transcript);
-    };
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioChunksRef.current = [];
 
-    recognitionRef.current = recognition;
-    recognition.start();
-    setIsListening(true);
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : 'audio/wav';
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        // Stop all audio tracks to release microphone hardware
+        stream.getTracks().forEach((t) => t.stop());
+
+        if (audioChunksRef.current.length === 0) return;
+
+        const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        audioChunksRef.current = [];
+
+        try {
+          setIsTranscribing(true);
+          const formData = new FormData();
+          const ext = mimeType.includes('webm') ? 'webm' : mimeType.includes('mp4') ? 'mp4' : 'wav';
+          formData.append('file', audioBlob, `recording.${ext}`);
+          formData.append('language', 'vi');
+
+          const res = await fetch(`${apiBase}/api/voice/transcribe`, {
+            method: 'POST',
+            body: formData,
+            credentials: 'include',
+          });
+
+          if (!res.ok) {
+            const errText = await res.text();
+            throw new Error(`STT failed with status ${res.status}: ${errText}`);
+          }
+
+          const data = await res.json();
+          if (data && data.text && data.text.trim()) {
+            const transcript = data.text.trim();
+            onChangeInput(input ? `${input} ${transcript}` : transcript);
+          }
+        } catch (err) {
+          console.error('Lỗi khi phiên âm giọng nói (faster-whisper):', err);
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      recorder.start();
+      setIsListening(true);
+    } catch (err: any) {
+      console.error('Không thể truy cập Microphone:', err);
+      setIsListening(false);
+      alert('Không thể truy cập Microphone. Vui lòng cấp quyền Microphone cho trình duyệt.');
+    }
   };
 
   return (
@@ -1034,14 +1088,29 @@ export default function ChatComposer({
         <button
           type="button"
           onClick={handleToggleVoiceDictation}
-          title={isListening ? 'Stop voice dictation' : 'Voice dictation'}
+          disabled={isTranscribing}
+          title={
+            isTranscribing
+              ? 'Đang nhận diện giọng nói (faster-whisper)...'
+              : isListening
+              ? 'Dừng ghi âm và nhận diện'
+              : 'Ghi âm giọng nói (faster-whisper)'
+          }
           className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
             isListening
               ? 'bg-red-500/15 text-red-500 animate-pulse'
+              : isTranscribing
+              ? 'bg-[#c96442]/15 text-[#c96442]'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[#1a1a18]/5'
           }`}
         >
-          {isListening ? <MicOff className="size-3.5" /> : <Mic className="size-3.5" />}
+          {isTranscribing ? (
+            <Loader2 className="size-3.5 animate-spin text-[#c96442]" />
+          ) : isListening ? (
+            <MicOff className="size-3.5 text-red-500" />
+          ) : (
+            <Mic className="size-3.5" />
+          )}
         </button>
 
         {/* Right Side: Dynamic Model Picker + Terracotta Send/Stop Button */}

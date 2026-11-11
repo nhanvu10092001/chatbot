@@ -191,7 +191,7 @@ class Settings:
         self.voice_service_timeout = float(
             os.getenv("VOICE_SERVICE_TIMEOUT")
             or voice_dict.get("timeout")
-            or 60.0
+            or 300.0
         )
 
         # MCP Tool Server Offloading Config

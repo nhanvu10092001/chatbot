@@ -72,6 +72,7 @@ async function startServer() {
   };
 
   // Register multipart upload routes BEFORE express.json()
+  app.post("/api/voice/transcribe", proxyMultipartUpload("/api/voice/transcribe"));
   app.post("/api/files/upload", proxyMultipartUpload("/api/files/upload"));
   app.post("/api/files/chat-image", proxyMultipartUpload("/api/files/chat-image"));
   app.post("/api/files/chat-attachment", proxyMultipartUpload("/api/files/chat-attachment"));
@@ -79,6 +80,40 @@ async function startServer() {
 
   // Middleware to parse JSON request bodies
   app.use(express.json());
+
+  // Voice Service Proxy (TTS synthesize returns binary audio/wav, health returns JSON)
+  app.post("/api/voice/synthesize", async (req, res) => {
+    try {
+      const headers = forwardAuthAndCookies(req, { "Content-Type": "application/json" });
+      const response = await fetch(`${BACKEND_URL}/api/voice/synthesize`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(req.body),
+      });
+      forwardSetCookie(response, res);
+      res.status(response.status);
+      const contentType = response.headers.get("content-type");
+      if (contentType) res.setHeader("Content-Type", contentType);
+      const arrayBuffer = await response.arrayBuffer();
+      res.send(Buffer.from(arrayBuffer));
+    } catch (e: any) {
+      console.error("Voice TTS proxy error:", e);
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/voice/health", async (req, res) => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/voice/health`, {
+        headers: forwardAuthAndCookies(req),
+      });
+      forwardSetCookie(response, res);
+      const data = await response.json();
+      res.status(response.status).json(data);
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
 
   // 1. WebSocket proxy for chat streaming
   const wsProxy = createProxyMiddleware({
@@ -245,7 +280,7 @@ async function startServer() {
     createProxyMiddleware({
       target: BACKEND_URL,
       changeOrigin: true,
-      pathRewrite: (_path, req) => req.originalUrl,
+      pathRewrite: (_path, req) => (req as any).originalUrl,
     })
   );
 

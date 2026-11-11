@@ -1,7 +1,9 @@
 import io
+import os
 import wave
 import asyncio
 import logging
+import tempfile
 from typing import Any, AsyncGenerator
 import numpy as np
 
@@ -22,7 +24,6 @@ def array_to_wav_bytes(audio_array: np.ndarray, sample_rate: int = 24000) -> byt
         pass
 
     # Fallback to standard library wave module
-    # Normalize and convert float32 to int16
     clamped = np.clip(audio_array, -1.0, 1.0)
     int16_data = (clamped * 32767).astype(np.int16)
 
@@ -62,30 +63,24 @@ class TTSEngine:
                 f"Loading OmniVoice model '{self.model_id}' on device='{self.device}'..."
             )
             try:
-                # k2-fsa/OmniVoice Python package or HuggingFace pipeline
+                import torch
                 from omnivoice import OmniVoice
+
+                target_device = self.device
+                target_dtype = torch.float16 if target_device == "cuda" else torch.float32
+
                 self._model = OmniVoice.from_pretrained(
                     self.model_id,
-                    device=self.device,
+                    device_map=target_device,
+                    dtype=target_dtype,
                 )
                 logger.info(f"OmniVoice model '{self.model_id}' loaded successfully.")
-            except ImportError:
-                # If omnivoice module is not yet installed or using torch hub
-                logger.warning(
-                    "omnivoice package not directly importable. "
-                    "Checking torch hub / transformers fallback..."
-                )
-                try:
-                    import torch
-                    # Allow custom loader or hub loading
-                    self._model = torch.hub.load("k2-fsa/OmniVoice", "omnivoice", trust_repo=True)
-                    self._model.to(self.device)
-                except Exception as e:
-                    logger.error(f"Failed to load OmniVoice model: {e}")
-                    raise RuntimeError(
-                        f"Could not load OmniVoice model '{self.model_id}': {e}. "
-                        "Ensure 'omnivoice' or required dependencies are installed."
-                    ) from e
+            except Exception as e:
+                logger.error(f"Failed to load OmniVoice model: {e}")
+                raise RuntimeError(
+                    f"Could not load OmniVoice model '{self.model_id}': {e}. "
+                    "Ensure 'omnivoice' and required model weights are accessible."
+                ) from e
 
     def synthesize_sync(
         self,
@@ -101,40 +96,62 @@ class TTSEngine:
 
         self._ensure_model_loaded()
         target_lang = language or settings.DEFAULT_TTS_LANGUAGE
+        if target_lang == "vie":
+            target_lang = "vi"
 
-        # Call OmniVoice model inference
-        # If the model has generate() method:
-        if hasattr(self._model, "generate"):
-            audio_out = self._model.generate(
-                text=text,
-                prompt_speech=ref_audio,
-                language=target_lang,
-                speed=speed,
-            )
-        elif callable(self._model):
-            audio_out = self._model(
-                text,
-                ref_audio=ref_audio,
-                language=target_lang,
-            )
-        else:
-            raise AttributeError("Loaded OmniVoice model has neither 'generate' nor '__call__'.")
+        temp_audio_path: str | None = None
+        ref_audio_input: Any = None
 
-        # Extract numpy audio array
-        if hasattr(audio_out, "cpu"):
-            audio_np = audio_out.cpu().numpy()
-        elif isinstance(audio_out, np.ndarray):
-            audio_np = audio_out
-        elif isinstance(audio_out, (list, tuple)):
-            audio_np = np.array(audio_out[0])
-        else:
-            audio_np = np.array(audio_out)
+        if ref_audio is not None:
+            if isinstance(ref_audio, str):
+                ref_audio_input = ref_audio
+            elif isinstance(ref_audio, bytes):
+                tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+                tmp.write(ref_audio)
+                tmp.close()
+                temp_audio_path = tmp.name
+                ref_audio_input = temp_audio_path
 
-        # Flatten if 2D (1, N)
-        if audio_np.ndim > 1:
-            audio_np = audio_np.squeeze()
+        try:
+            if hasattr(self._model, "generate"):
+                audio_out = self._model.generate(
+                    text=text,
+                    language=target_lang,
+                    ref_audio=ref_audio_input,
+                    speed=speed,
+                )
+            elif callable(self._model):
+                audio_out = self._model(
+                    text,
+                    language=target_lang,
+                    ref_audio=ref_audio_input,
+                )
+            else:
+                raise AttributeError("Loaded OmniVoice model has neither 'generate' nor '__call__'.")
 
-        return array_to_wav_bytes(audio_np, sample_rate=self.sample_rate)
+            # Extract numpy audio array
+            if isinstance(audio_out, (list, tuple)) and len(audio_out) > 0:
+                audio_np = audio_out[0]
+            elif hasattr(audio_out, "cpu"):
+                audio_np = audio_out.cpu().numpy()
+            elif isinstance(audio_out, np.ndarray):
+                audio_np = audio_out
+            else:
+                audio_np = np.array(audio_out)
+
+            if hasattr(audio_np, "cpu"):
+                audio_np = audio_np.cpu().numpy()
+
+            if audio_np.ndim > 1:
+                audio_np = audio_np.squeeze()
+
+            return array_to_wav_bytes(audio_np, sample_rate=self.sample_rate)
+        finally:
+            if temp_audio_path and os.path.exists(temp_audio_path):
+                try:
+                    os.unlink(temp_audio_path)
+                except OSError:
+                    pass
 
     async def synthesize(
         self,
