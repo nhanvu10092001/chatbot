@@ -231,18 +231,21 @@ export default function ChatArea({
 
     const { scrollTop, scrollHeight, clientHeight } = container;
     const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
-    const isNearBottom = distanceFromBottom < 40;
+    const isScrollingUp = scrollTop < lastScrollTopRef.current - 1;
+    const isScrollingDown = scrollTop > lastScrollTopRef.current + 1;
+    const isAtBottom = distanceFromBottom <= 15;
 
-    // If scrolling up (scrollTop decreasing), immediately detach auto-scroll
-    if (scrollTop < lastScrollTopRef.current - 2) {
+    // 1. If scrolling up (scrollTop decreasing), immediately detach auto-scroll
+    if (isScrollingUp) {
       isAutoScrollActiveRef.current = false;
-    } else if (isNearBottom) {
-      // Reached the bottom, resume auto-scroll
+    } 
+    // 2. Only re-attach auto-scroll if user is actively scrolling DOWN and reaches the bottom
+    else if (isScrollingDown && isAtBottom) {
       isAutoScrollActiveRef.current = true;
     }
 
     lastScrollTopRef.current = scrollTop;
-    setShowScrollBtn(distanceFromBottom > 150);
+    setShowScrollBtn(distanceFromBottom > 100);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {

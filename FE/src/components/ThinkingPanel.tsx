@@ -64,13 +64,18 @@ export default function ThinkingPanel({
   const handleThinkingScroll = () => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 30;
-    if (container.scrollTop < lastScrollTopRef.current - 2) {
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+    const isScrollingUp = scrollTop < lastScrollTopRef.current - 1;
+    const isScrollingDown = scrollTop > lastScrollTopRef.current + 1;
+    const isAtBottom = distanceFromBottom <= 15;
+
+    if (isScrollingUp) {
       userScrolledThinkingRef.current = true;
-    } else if (isNearBottom) {
+    } else if (isScrollingDown && isAtBottom) {
       userScrolledThinkingRef.current = false;
     }
-    lastScrollTopRef.current = container.scrollTop;
+    lastScrollTopRef.current = scrollTop;
   };
 
   const handleThinkingWheel = (e: React.WheelEvent<HTMLDivElement>) => {
