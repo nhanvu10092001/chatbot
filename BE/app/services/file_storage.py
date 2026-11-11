@@ -28,7 +28,10 @@ def _get_s3_client():
         import boto3
         from botocore.client import Config
 
-        clean_endpoint = str(settings.minio_endpoint).replace("http://", "").replace("https://", "")
+        endpoint = str(settings.minio_endpoint or "").strip()
+        is_secure = getattr(settings, "minio_secure", False) or endpoint.startswith("https://")
+        _protocol = "https" if is_secure else "http"
+        clean_endpoint = endpoint.replace("http://", "").replace("https://", "")
         _s3_client = boto3.client(
             "s3",
             endpoint_url=f"{_protocol}://{clean_endpoint}",
