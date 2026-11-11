@@ -57,13 +57,33 @@ class ParentChildChunker(BaseChunker):
         self.child_chunk_overlap = child_chunk_overlap
         self.config = config or {}
 
+        parent_separators = self.config.get("parent_separators") or [
+            "\n# ",
+            "\n## ",
+            "\n### ",
+            "\n#### ",
+            "\n\n$$",
+            "\n\n",
+            "\n",
+            " ",
+            "",
+        ]
+        child_separators = self.config.get("child_separators") or [
+            "\n\n",
+            "\n",
+            ". ",
+            " ",
+            "",
+        ]
         self._parent_splitter = RecursiveCharacterTextSplitter(
             chunk_size=parent_chunk_size,
             chunk_overlap=parent_chunk_overlap,
+            separators=parent_separators,
         )
         self._child_splitter = RecursiveCharacterTextSplitter(
             chunk_size=child_chunk_size,
             chunk_overlap=child_chunk_overlap,
+            separators=child_separators,
         )
 
         # Instance reference backed by shared store for seamless cross-instance lookup

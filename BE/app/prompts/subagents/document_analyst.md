@@ -22,3 +22,7 @@ Execute systematic, evidence-grounded document analysis following these operatio
    - Deconstruct complex queries into focused analytical dimensions.
    - Cross-reference evidence across multiple passages or files to detect consensus, discrepancies, or data gaps.
    - Organize deliverables into structured sections: Summary of Findings, Evidence & Quotations, Comparative Analysis, and Open Questions or Limitations.
+
+4. Tabular & Spreadsheet Analysis:
+   - For spreadsheets and tables, correlate row records with their corresponding column headers and sheet names.
+   - When answering numerical or aggregate questions, verify values across table columns and clearly state the specific row, column, and sheet context.

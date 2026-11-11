@@ -83,9 +83,16 @@ class IndexingService:
 
     # ── Chunking ───────────────────────────────────────────────────────
 
-    def _chunk_documents(self, documents: List[Document], embeddings, llm, filename: str = "") -> List[Document]:
+    def _chunk_documents(
+        self,
+        documents: List[Document],
+        embeddings,
+        llm,
+        filename: str = "",
+        chunking_override: Optional[Dict[str, Any]] = None,
+    ) -> List[Document]:
         """Chunk documents using the configured strategy (sync)."""
-        chunking_config = self.config.get("chunking", {})
+        chunking_config = chunking_override or self.config.get("chunking", {})
         try:
             chunker = ChunkerFactory.create_chunker(
                 config=chunking_config, embeddings=embeddings, llm=llm,
@@ -99,9 +106,16 @@ class IndexingService:
             )
             return splitter.split_documents(documents)
 
-    async def _chunk_documents_async(self, documents: List[Document], embeddings, llm, filename: str = "") -> List[Document]:
+    async def _chunk_documents_async(
+        self,
+        documents: List[Document],
+        embeddings,
+        llm,
+        filename: str = "",
+        chunking_override: Optional[Dict[str, Any]] = None,
+    ) -> List[Document]:
         """Chunk documents using the configured strategy (async)."""
-        chunking_config = self.config.get("chunking", {})
+        chunking_config = chunking_override or self.config.get("chunking", {})
         try:
             chunker = ChunkerFactory.create_chunker(
                 config=chunking_config, embeddings=embeddings, llm=llm,
@@ -153,9 +167,16 @@ class IndexingService:
             else []
         )
 
+        chunking_override = context.get("chunking_config")
         with timer.stage("chunking"):
             texts = (
-                self._chunk_documents(documents, embeddings, llm=llm, filename=filename)
+                self._chunk_documents(
+                    documents,
+                    embeddings,
+                    llm=llm,
+                    filename=filename,
+                    chunking_override=chunking_override,
+                )
                 if documents
                 else []
             )
@@ -283,9 +304,16 @@ class IndexingService:
         vectorstore = None
         uuids = []
         try:
+            chunking_override = context.get("chunking_config")
             with timer.stage("chunking"):
                 texts = (
-                    await self._chunk_documents_async(documents, embeddings, llm=llm, filename=filename)
+                    await self._chunk_documents_async(
+                        documents,
+                        embeddings,
+                        llm=llm,
+                        filename=filename,
+                        chunking_override=chunking_override,
+                    )
                     if documents
                     else []
                 )

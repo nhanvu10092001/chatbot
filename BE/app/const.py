@@ -108,6 +108,7 @@ SPREADSHEET_EXTENSIONS: Set[str] = {
     ".csv",
     ".xlsx",
     ".xls",
+    ".xlsm",
 }
 
 PRESENTATION_EXTENSIONS: Set[str] = {
@@ -167,6 +168,7 @@ BINARY_CONTAINER_EXTENSIONS: Set[str] = {
     ".doc",
     ".xlsx",
     ".xls",
+    ".xlsm",
     ".pptx",
     ".ppt",
     ".zip",

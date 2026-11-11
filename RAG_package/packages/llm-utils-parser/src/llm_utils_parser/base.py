@@ -22,7 +22,7 @@ FILE_TYPE_MAP: Dict[str, List[str]] = {
     "html": [".html", ".htm"],
     "docx": [".docx", ".doc"],
     "pptx": [".pptx", ".ppt"],
-    "xlsx": [".xlsx", ".xls"],
+    "xlsx": [".xlsx", ".xls", ".xlsm", ".xltx", ".xltm"],
     "code": [
         ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".c", ".cpp",
         ".cxx", ".cc", ".h", ".hpp", ".cs", ".go", ".rs", ".rb",

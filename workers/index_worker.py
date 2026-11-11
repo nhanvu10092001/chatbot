@@ -123,40 +123,59 @@ class IndexWorker(BaseWorker):
             "exif": exif_data,
         }, thumb_key
 
+    def _resolve_llm(self, llm_config: Optional[dict], file_id: Optional[str]):
+        """Instantiate user's LLM from message config, or fallback to file owner's DB config."""
+        if llm_config and llm_config.get("provider") and llm_config.get("model"):
+            try:
+                from llm_utils_llm import LLMFactory
+
+                return LLMFactory.create_llm(llm_config)
+            except Exception as e:
+                logger.warning(f"Could not initialize LLM from task message llm_config: {e}")
+        if file_id:
+            return self._get_user_llm_for_file(file_id)
+        return None
+
     def _get_user_llm_for_file(self, file_id: str):
         """Fetch the LLM configured by the owner of this file (LangChain ecosystem)."""
         try:
             from app.database import SessionLocal
-            from app.models import StorageFile, User
+            from app.models import StorageFile
+            from app.services.llm_provider_service import get_user_llm_config
             from llm_utils_llm import LLMFactory
 
             with SessionLocal() as db:
                 f = db.query(StorageFile).filter(StorageFile.id == file_id).first()
                 if not f or not f.user_id:
                     return None
-                u = db.query(User).filter(User.id == f.user_id).first()
-                if not u or not u.llm_provider or not u.llm_model:
+                cfg = get_user_llm_config(str(f.user_id))
+                if not cfg or not cfg.get("provider") or not cfg.get("model"):
                     return None
-                cfg = {
-                    "provider": u.llm_provider,
-                    "model": u.llm_model,
-                    "api_key": u.llm_api_key,
-                    "host": u.llm_host,
-                    "temperature": 0.2,
+                llm_cfg = {
+                    "provider": cfg["provider"],
+                    "model": cfg["model"],
+                    "api_key": cfg.get("api_key"),
+                    "host": cfg.get("host"),
+                    "temperature": 0.0,
                 }
-                return LLMFactory.create_llm(cfg)
+                return LLMFactory.create_llm(llm_cfg)
         except Exception as e:
             logger.debug(f"Could not load user LLM for file {file_id}: {e}")
             return None
 
     def _generate_vision_caption_and_tags(
-        self, image_bytes: bytes, mime_type: str, filename: str, file_id: Optional[str] = None
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        filename: str,
+        file_id: Optional[str] = None,
+        llm_config: Optional[dict] = None,
     ) -> tuple[str, List[str]]:
         """Use the owner's configured Vision LLM to generate a detailed caption and semantic tags."""
         if not worker_settings.image_auto_caption:
             return "", []
         try:
-            user_llm = self._get_user_llm_for_file(file_id) if file_id else None
+            user_llm = self._resolve_llm(llm_config, file_id)
             if not user_llm:
                 logger.info(f"Vision auto-captioning skipped for '{filename}': owner has not configured LLM.")
                 return "", []
@@ -315,7 +334,13 @@ class IndexWorker(BaseWorker):
             return False
 
     def _execute_image_pipeline(
-        self, file_id: str, minio_key: str, filename: str, mime_type: str, file_bytes: bytes
+        self,
+        file_id: str,
+        minio_key: str,
+        filename: str,
+        mime_type: str,
+        file_bytes: bytes,
+        llm_config: Optional[dict] = None,
     ) -> dict:
         """Full multimodal extraction & indexing pipeline for an uploaded image."""
         meta_info, thumb_key = self._extract_image_metadata_and_thumbnail(file_bytes, file_id)
@@ -337,7 +362,7 @@ class IndexWorker(BaseWorker):
         )
 
         caption, tags = self._generate_vision_caption_and_tags(
-            file_bytes, mime_type, filename, file_id=file_id
+            file_bytes, mime_type, filename, file_id=file_id, llm_config=llm_config
         )
         ocr_text = self._extract_image_ocr(file_bytes, filename)
 
@@ -415,7 +440,13 @@ class IndexWorker(BaseWorker):
         file_type = data.get("file_type") or "document"
         mime_type = data.get("mime_type") or "application/octet-stream"
 
-        logger.info(f"Indexing file {doc_id} ('{filename}', type='{file_type}')...")
+        llm_config = data.get("llm_config")
+        parsing_strategy = data.get("parsing_strategy")
+
+        logger.info(
+            f"Indexing file {doc_id} ('{filename}', type='{file_type}', "
+            f"strategy={parsing_strategy or 'auto'})..."
+        )
 
         # 1. Fetch raw file bytes from MinIO
         file_bytes = self._get_file_from_minio(minio_key)
@@ -428,9 +459,83 @@ class IndexWorker(BaseWorker):
                 filename=filename,
                 mime_type=mime_type,
                 file_bytes=file_bytes,
+                llm_config=llm_config,
             )
 
-        # 3. Route documents, code, spreadsheets, and presentations through RAG IndexingService
+        # 3. Route PDF documents with user's configured LLM through VLM Parser + Hierarchical Chunking
+        is_pdf = filename.lower().endswith(".pdf") or mime_type == "application/pdf"
+        if is_pdf:
+            user_llm = self._resolve_llm(llm_config, doc_id)
+            if user_llm is not None:
+                try:
+                    logger.info(
+                        f"PDF {doc_id} ('{filename}'): parsing with user's VLM and hierarchical ParentChild chunking..."
+                    )
+                    from llm_utils_parser.vlm_pdf_extractor import VLMPDFExtractor
+
+                    vlm_extractor = VLMPDFExtractor(llm=user_llm)
+                    extracted_text, vlm_meta = vlm_extractor.extract_bytes(
+                        file_bytes, filename=filename
+                    )
+
+                    services = self._get_services()
+                    res = services.indexing_service.index_sync(
+                        {
+                            "action": "index",
+                            "text_content": extracted_text,
+                            "filename": filename,
+                            "file_id": doc_id,
+                            "collection_name": "documents",
+                            "chunking_config": {
+                                "provider": "parent_child",
+                                "parent_child": {
+                                    "parent_chunk_size": 2000,
+                                    "parent_chunk_overlap": 200,
+                                    "child_chunk_size": 500,
+                                    "child_chunk_overlap": 50,
+                                },
+                            },
+                            "extraction_metadata": {
+                                **vlm_meta,
+                                "file_type": "document",
+                                "file_id": doc_id,
+                                "parsing_strategy": "vlm_hierarchical",
+                            },
+                        }
+                    )
+
+                    if res.get("status") == "error":
+                        raise RuntimeError(res.get("error", "Unknown indexing error"))
+
+                    chunk_count = res.get("indexed_documents", 0)
+                    chunking_meta = res.get("chunking_metadata", {})
+                    logger.info(
+                        f"PDF {doc_id} ('{filename}') indexed successfully with VLM + ParentChild. "
+                        f"Chunks: {chunk_count}"
+                    )
+                    return {
+                        "status": "indexed",
+                        "chunk_count": chunk_count,
+                        "extras": {
+                            **vlm_meta,
+                            "content_preview": extracted_text[:2500],
+                            "extracted_text": extracted_text[:80000],
+                            "ocr_text": extracted_text[:20000],
+                            "chunking": {
+                                "provider": "parent_child",
+                                "parent_chunk_size": 2000,
+                                "child_chunk_size": 500,
+                                "child_chunks": chunk_count,
+                                **chunking_meta,
+                            },
+                        },
+                    }
+                except Exception as vlm_err:
+                    logger.warning(
+                        f"VLM indexing pipeline failed for PDF {doc_id}: {vlm_err}, falling back to default RAG parser"
+                    )
+
+        # 4. Route documents, code, spreadsheets, and presentations through default RAG IndexingService
         file_stream = io.BytesIO(file_bytes)
         file_stream.name = filename
 

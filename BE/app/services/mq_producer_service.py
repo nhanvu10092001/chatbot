@@ -34,6 +34,8 @@ class MQProducerService:
         filename: str,
         file_type: str = "document",
         mime_type: str = "application/octet-stream",
+        llm_config: Optional[dict] = None,
+        parsing_strategy: Optional[str] = None,
     ) -> str:
         """Dispatch a file/image indexing task (by UUIDv7 doc_id). Returns correlation_id."""
         from app.schemas.task_messages import IndexTaskMessage
@@ -43,13 +45,15 @@ class MQProducerService:
             mime_type=mime_type,
             minio_key=minio_key,
             filename=filename,
+            llm_config=llm_config,
+            parsing_strategy=parsing_strategy,
             max_retries=settings.mq_max_retries,
         )
         producer = self._get_producer(settings.mq_index_topic)
         producer.send(msg.model_dump())
         logger.info(
             f"Produced index task for file {doc_id} (type={file_type}, "
-            f"correlation_id={msg.correlation_id})"
+            f"strategy={parsing_strategy}, correlation_id={msg.correlation_id})"
         )
         return msg.correlation_id
 

@@ -19,6 +19,8 @@ export default function ThinkingPanel({
   const [isExpanded, setIsExpanded] = useState<boolean>(isActivelyThinking);
   const [copied, setCopied] = useState<boolean>(false);
   const userManuallyToggledRef = useRef<boolean>(false);
+  const userScrolledThinkingRef = useRef<boolean>(false);
+  const lastScrollTopRef = useRef<number>(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Timer tracking
@@ -54,10 +56,28 @@ export default function ThinkingPanel({
 
   // Auto-scroll thinking container to bottom as new thinking tokens arrive while open
   useEffect(() => {
-    if (isExpanded && isActivelyThinking && scrollContainerRef.current) {
+    if (isExpanded && isActivelyThinking && scrollContainerRef.current && !userScrolledThinkingRef.current) {
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
     }
   }, [thinking, isExpanded, isActivelyThinking]);
+
+  const handleThinkingScroll = () => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 30;
+    if (container.scrollTop < lastScrollTopRef.current - 2) {
+      userScrolledThinkingRef.current = true;
+    } else if (isNearBottom) {
+      userScrolledThinkingRef.current = false;
+    }
+    lastScrollTopRef.current = container.scrollTop;
+  };
+
+  const handleThinkingWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) {
+      userScrolledThinkingRef.current = true;
+    }
+  };
 
   if (!thinking) return null;
 
@@ -169,6 +189,8 @@ export default function ThinkingPanel({
         {isExpanded && (
           <div
             ref={scrollContainerRef}
+            onScroll={handleThinkingScroll}
+            onWheel={handleThinkingWheel}
             className="border-t border-zinc-200 dark:border-zinc-300 px-4 py-3 max-h-72 overflow-y-auto bg-zinc-50/70 dark:bg-zinc-50/80 text-[13px] text-zinc-700 leading-relaxed font-sans"
           >
             <div className="prose prose-sm max-w-none text-[12.5px] leading-relaxed text-zinc-700">

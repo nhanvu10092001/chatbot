@@ -23,6 +23,7 @@ from llm_utils_parser.code_extractor import CodeExtractor
 from llm_utils_parser.pymupdf_extractor import PyMuPDFExtractor
 from llm_utils_parser.ocr_extractor import OCRExtractor
 from llm_utils_parser.text_cleaner import TextCleaner
+from llm_utils_parser.vlm_pdf_extractor import VLMPDFExtractor
 
 
 __version__ = "0.1.0"
@@ -78,5 +79,6 @@ __all__ = [
     "OCRExtractor",
     "CodeExtractor",
     "TextCleaner",
+    "VLMPDFExtractor",
 ]
 

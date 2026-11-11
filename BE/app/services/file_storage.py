@@ -3,7 +3,7 @@
 import logging
 import threading
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
 from app.const import BINARY_CONTAINER_EXTENSIONS, IMAGE_EXTENSIONS
@@ -196,6 +196,59 @@ def extract_image_metadata_and_thumbnail(
     return meta, thumbnail_key
 
 
+def _format_grid_to_markdown(
+    raw_rows: List[List[Any]], max_rows: int = 500, max_cols: int = 50
+) -> tuple[str, int, int, List[str]]:
+    """Convert a 2D grid into a clean Markdown table string."""
+    if not raw_rows:
+        return "", 0, 0, []
+
+    filtered_rows = []
+    for r in raw_rows:
+        if any(c is not None and str(c).strip() != "" for c in r):
+            filtered_rows.append(r)
+
+    if not filtered_rows:
+        return "", 0, 0, []
+
+    max_c = 0
+    cleaned_rows = []
+    for r in filtered_rows[:max_rows]:
+        trimmed = list(r[:max_cols])
+        while trimmed and (trimmed[-1] is None or str(trimmed[-1]).strip() == ""):
+            trimmed.pop()
+        cleaned_rows.append(trimmed)
+        if len(trimmed) > max_c:
+            max_c = len(trimmed)
+
+    if max_c == 0:
+        return "", 0, 0, []
+
+    norm_rows = []
+    for r in cleaned_rows:
+        cells = []
+        for c in r:
+            if c is None:
+                cells.append("")
+            else:
+                s = str(c).replace("\r\n", " ").replace("\n", " ").replace("|", "\\|").strip()
+                cells.append(s)
+        if len(cells) < max_c:
+            cells.extend([""] * (max_c - len(cells)))
+        norm_rows.append(cells)
+
+    header = norm_rows[0]
+    separator = ["---"] * max_c
+    table_lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join(separator) + " |",
+    ]
+    for row in norm_rows[1:]:
+        table_lines.append("| " + " | ".join(row) + " |")
+
+    return "\n".join(table_lines), len(filtered_rows), max_c, header
+
+
 def extract_file_text_preview_sync(
     file_bytes: bytes,
     filename: str,
@@ -241,26 +294,104 @@ def extract_file_text_preview_sync(
             except Exception as docx_err:
                 logger.debug(f"python-docx sync preview fallback for {filename}: {docx_err}")
 
-        elif ext in (".xlsx", ".xls"):
-            try:
-                import openpyxl
-                wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
-                meta["sheet_names"] = list(wb.sheetnames)
-                sheet_blocks = []
-                for sname in wb.sheetnames:
-                    ws = wb[sname]
-                    rows_txt = [f"### Sheet: {sname}"]
-                    for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
-                        if r_idx >= 500:
-                            break
-                        vals = [str(v) if v is not None else "" for v in row]
-                        if any(vals):
-                            rows_txt.append(" | ".join(vals))
-                    sheet_blocks.append("\n".join(rows_txt))
-                wb.close()
-                extracted_text = "\n\n".join(sheet_blocks)
-            except Exception as xlsx_err:
-                logger.debug(f"openpyxl sync preview fallback for {filename}: {xlsx_err}")
+        elif ext in (".xlsx", ".xls", ".xlsm", ".xltx", ".xltm"):
+            sheet_blocks = []
+            sheet_names = []
+            sheets_summary = []
+            total_extracted_rows = 0
+
+            # 1. Try openpyxl for .xlsx/.xlsm (with merged cells forward-fill)
+            if ext in (".xlsx", ".xlsm", ".xltx", ".xltm"):
+                try:
+                    import openpyxl
+
+                    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+                    sheet_names = list(wb.sheetnames)
+                    for sname in sheet_names:
+                        ws = wb[sname]
+                        if hasattr(ws, "merged_cells") and ws.merged_cells:
+                            for merge_range in list(ws.merged_cells.ranges):
+                                min_col, min_row, max_col, max_row = merge_range.bounds
+                                top_val = ws.cell(row=min_row, column=min_col).value
+                                try:
+                                    ws.unmerge_cells(
+                                        start_row=min_row,
+                                        start_column=min_col,
+                                        end_row=max_row,
+                                        end_column=max_col,
+                                    )
+                                    for r in range(min_row, max_row + 1):
+                                        for c in range(min_col, max_col + 1):
+                                            ws.cell(row=r, column=c).value = top_val
+                                except Exception:
+                                    pass
+
+                        raw_rows = []
+                        for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
+                            if r_idx >= 500:
+                                break
+                            raw_rows.append(list(row))
+
+                        md_table, r_count, c_count, headers = _format_grid_to_markdown(raw_rows, max_rows=500)
+                        if r_count > 0:
+                            total_extracted_rows += r_count
+                            sheets_summary.append({
+                                "name": sname,
+                                "rows": r_count,
+                                "columns": c_count,
+                                "headers": headers,
+                            })
+                            sheet_blocks.append(
+                                f"### Sheet: {sname} ({r_count} rows, {c_count} columns)\n\n{md_table}"
+                            )
+                    wb.close()
+                except Exception as openpyxl_err:
+                    logger.debug(f"openpyxl sync preview failed for {filename}: {openpyxl_err}")
+
+            # 2. Try pandas fallback (handles .xls and .xlsx via xlrd/openpyxl)
+            if not sheet_blocks:
+                try:
+                    import pandas as pd
+
+                    excel_engine = "xlrd" if ext == ".xls" else None
+                    excel_file = pd.ExcelFile(io.BytesIO(file_bytes), engine=excel_engine)
+                    sheet_names = list(excel_file.sheet_names)
+                    for sname in sheet_names:
+                        df = pd.read_excel(excel_file, sheet_name=sname)
+                        df = df.dropna(how="all").dropna(axis=1, how="all")
+                        r_count = len(df)
+                        c_count = len(df.columns)
+                        if r_count > 0 or c_count > 0:
+                            total_extracted_rows += r_count
+                            headers = [str(col).strip() for col in df.columns]
+                            sheets_summary.append({
+                                "name": sname,
+                                "rows": r_count,
+                                "columns": c_count,
+                                "headers": headers,
+                            })
+                            raw_rows = [headers]
+                            for _, row in df.head(500).iterrows():
+                                raw_rows.append(list(row.values))
+                            md_table, _, _, _ = _format_grid_to_markdown(raw_rows, max_rows=500)
+                            sheet_blocks.append(
+                                f"### Sheet: {sname} ({r_count} rows, {c_count} columns)\n\n{md_table}"
+                            )
+                except Exception as pandas_err:
+                    logger.debug(f"pandas Excel sync preview failed for {filename}: {pandas_err}")
+
+            if sheet_blocks:
+                meta["sheet_names"] = sheet_names
+                meta["sheet_count"] = len(sheet_names)
+                meta["sheets_summary"] = sheets_summary
+                meta["total_rows"] = total_extracted_rows
+                summary_header = [
+                    f"# Spreadsheet: {filename}",
+                    f"- Total Sheets: {len(sheet_names)} ({', '.join(sheet_names)})",
+                    f"- Total Rows: {total_extracted_rows}",
+                    "",
+                ]
+                extracted_text = "\n".join(summary_header) + "\n\n".join(sheet_blocks)
 
         elif ext in (".pptx", ".ppt"):
             try:

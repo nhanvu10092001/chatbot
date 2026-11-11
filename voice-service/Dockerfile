@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+ENV UV_HTTP_TIMEOUT=120
 
 COPY requirements.txt .
 RUN uv pip install --system --index-url ${TORCH_INDEX_URL} torch>=2.4.0 torchaudio>=2.4.0 \

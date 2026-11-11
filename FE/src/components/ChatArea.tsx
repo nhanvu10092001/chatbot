@@ -163,28 +163,106 @@ export default function ChatArea({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isAutoScrollActiveRef = useRef<boolean>(true);
+  const lastScrollTopRef = useRef<number>(0);
+  const prevSessionIdRef = useRef<string | undefined>(session?.id);
+  const prevMessagesLengthRef = useRef<number>(session?.messages.length || 0);
+  const touchStartYRef = useRef<number>(0);
 
   const handleCitationClick = (citation: Citation) => {
     setSelectedCitation(citation);
     setIsCitationModalOpen(true);
   };
 
-  const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
-    messagesEndRef.current?.scrollIntoView({ behavior });
+  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      if (behavior === 'smooth') {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: 'smooth',
+        });
+      } else {
+        container.scrollTop = container.scrollHeight;
+      }
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior });
+    }
+  };
+
+  const handleScrollToBottom = () => {
+    isAutoScrollActiveRef.current = true;
+    setShowScrollBtn(false);
+    scrollToBottom('smooth');
   };
 
   useEffect(() => {
-    if (session && session.messages.length > 0) {
-      scrollToBottom('smooth');
+    if (!session || session.messages.length === 0) return;
+
+    const isNewSession = prevSessionIdRef.current !== session.id;
+    const isNewMessage = session.messages.length > prevMessagesLengthRef.current;
+    prevSessionIdRef.current = session.id;
+    prevMessagesLengthRef.current = session.messages.length;
+
+    if (isNewSession) {
+      isAutoScrollActiveRef.current = true;
+      setShowScrollBtn(false);
+      scrollToBottom('auto');
+      return;
     }
-  }, [session?.messages, isStreaming]);
+
+    if (isNewMessage) {
+      isAutoScrollActiveRef.current = true;
+      setShowScrollBtn(false);
+      scrollToBottom('smooth');
+      return;
+    }
+
+    // While streaming or updating existing message content:
+    // Only auto-scroll if user hasn't scrolled up away from bottom
+    if (isAutoScrollActiveRef.current) {
+      scrollToBottom('auto');
+    }
+  }, [session?.id, session?.messages, isStreaming]);
 
   const handleScroll = () => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    const isNearBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight < 250;
-    setShowScrollBtn(!isNearBottom);
+
+    const { scrollTop, scrollHeight, clientHeight } = container;
+    const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+    const isNearBottom = distanceFromBottom < 40;
+
+    // If scrolling up (scrollTop decreasing), immediately detach auto-scroll
+    if (scrollTop < lastScrollTopRef.current - 2) {
+      isAutoScrollActiveRef.current = false;
+    } else if (isNearBottom) {
+      // Reached the bottom, resume auto-scroll
+      isAutoScrollActiveRef.current = true;
+    }
+
+    lastScrollTopRef.current = scrollTop;
+    setShowScrollBtn(distanceFromBottom > 150);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) {
+      // User scrolled up with mouse wheel or trackpad
+      isAutoScrollActiveRef.current = false;
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = e.touches[0].clientY;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const currentY = e.touches[0].clientY;
+    if (currentY > touchStartYRef.current + 5) {
+      // Swiping finger down scrolls content up
+      isAutoScrollActiveRef.current = false;
+    }
+    touchStartYRef.current = currentY;
   };
 
   const uploadFilesListToChat = async (fileList: File[]) => {
@@ -452,6 +530,9 @@ export default function ChatArea({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
+          onWheel={handleWheel}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
           className="flex grow flex-col overflow-y-auto px-4 pt-4"
           id="messages-container"
         >
@@ -516,7 +597,7 @@ export default function ChatArea({
       {!isEmptyThread && showScrollBtn && (
         <button
           type="button"
-          onClick={() => scrollToBottom('smooth')}
+          onClick={handleScrollToBottom}
           className="absolute bottom-28 left-1/2 -translate-x-1/2 p-2 bg-[var(--bg-card)] border border-[var(--border-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-full shadow-md transition cursor-pointer z-20"
           title="Scroll to bottom"
           id="scroll-to-bottom-btn"

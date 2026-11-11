@@ -30,6 +30,8 @@ class IndexTaskMessage(BaseModel):
     mime_type: str = "application/octet-stream"
     minio_key: str
     filename: str
+    llm_config: Optional[Dict[str, Any]] = None
+    parsing_strategy: Optional[str] = None
     attempt: int = 1
     max_retries: int = 3
     correlation_id: str = Field(
