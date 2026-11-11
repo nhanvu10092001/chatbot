@@ -89,7 +89,21 @@ def sanitize_and_normalize_messages(
     if not messages:
         return []
 
-    # Common automated error strings to discard from assistant history
+    # Known security & guardrail warnings that indicate an adversarial turn or safety violation
+    known_security_warning_patterns = (
+        "security system warning",
+        "detected a potential prompt injection",
+        "cảnh báo an toàn",
+        "cảnh báo bảo mật",
+        "vi phạm quy tắc an toàn",
+        "vi phạm chính sách bảo mật",
+        "vi phạm chuẩn mực",
+        "quy định pháp luật",
+        "prompt injection or jailbreak attempt",
+        "your request cannot be processed",
+    )
+
+    # Common automated technical error strings to discard from assistant history
     known_error_patterns = (
         "an error occurred during processing",
         "mất kết nối với máy chủ",
@@ -98,9 +112,6 @@ def sanitize_and_normalize_messages(
         "error during agent execution",
         "connection error",
         "quá trình phản hồi đã bị dừng",
-        "security system warning",
-        "detected a potential prompt injection",
-        "your request cannot be processed",
         "cannot send a request, as the client has been closed",
         "client has been closed",
         "failed to generate",
@@ -186,10 +197,18 @@ def sanitize_and_normalize_messages(
             logger.debug(f"sanitize_messages: Discarding empty message for role={r}")
             continue
 
-        # Check for known assistant error messages
+        # Check for known assistant error messages and security refusal warnings
         normalized_role = "user" if r in ("user", "human") else ("assistant" if r in ("assistant", "model", "ai") else r)
         if normalized_role == "assistant":
             lower_c = content_str.lower()
+            if any(sec_pat in lower_c for sec_pat in known_security_warning_patterns):
+                logger.debug(f"sanitize_messages: Discarding security warning in assistant turn: '{content_str[:50]}...'")
+                # Quarantining: Also discard the preceding malicious user turn that provoked this security warning,
+                # ensuring that subsequent turns are completely clean and free of injection poison.
+                if extracted and extracted[-1][0] == "user":
+                    dropped_user = extracted.pop()
+                    logger.debug(f"sanitize_messages: Quarantined preceding adversarial user turn: '{str(dropped_user[1])[:50]}...'")
+                continue
             if any(err_pat in lower_c for err_pat in known_error_patterns):
                 logger.debug(f"sanitize_messages: Discarding known error message in assistant turn: '{content_str[:50]}...'")
                 continue
