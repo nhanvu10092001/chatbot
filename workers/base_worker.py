@@ -154,12 +154,15 @@ class BaseWorker(AbstractConsumer):
                 )
                 return
 
-            # Success → send HMAC-signed webhook
+            error_msg = result.get("error") if status == "failed" else None
+
+            # Success or Failure result → send HMAC-signed webhook
             self._sign_and_send_webhook(
                 {
                     "task_type": data["task_type"],
                     "doc_id": str(doc_id),
                     "status": status,
+                    "error": error_msg,
                     "chunk_count": result.get("chunk_count"),
                     "extras": result.get("extras"),
                     "correlation_id": correlation_id,

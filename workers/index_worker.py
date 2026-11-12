@@ -161,7 +161,11 @@ class IndexWorker(BaseWorker):
         }, thumb_key
 
     def _resolve_llm(self, llm_config: Optional[dict], file_id: Optional[str]):
-        """Instantiate user's LLM from message config, or fallback to file owner's DB config."""
+        """Always connect to DB to fetch file owner's live LLM config."""
+        if file_id:
+            live_llm = self._get_user_llm_for_file(file_id)
+            if live_llm is not None:
+                return live_llm
         if llm_config and llm_config.get("provider") and llm_config.get("model"):
             try:
                 from llm_utils_llm import LLMFactory
@@ -169,8 +173,6 @@ class IndexWorker(BaseWorker):
                 return LLMFactory.create_llm(llm_config)
             except Exception as e:
                 logger.warning(f"Could not initialize LLM from task message llm_config: {e}")
-        if file_id:
-            return self._get_user_llm_for_file(file_id)
         return None
 
     def _get_user_llm_for_file(self, file_id: str):
@@ -580,9 +582,20 @@ class IndexWorker(BaseWorker):
                         },
                     }
                 except Exception as vlm_err:
-                    logger.warning(
-                        f"VLM indexing pipeline failed for PDF {doc_id}: {vlm_err}, falling back to default RAG parser"
+                    logger.error(
+                        f"VLM indexing pipeline failed for PDF {doc_id} ('{filename}'): {vlm_err}. "
+                        "Strict No-Fallback policy: returning failed status with error message."
                     )
+                    return {
+                        "status": "failed",
+                        "error": f"Lỗi khi xử lý tài liệu bằng mô hình đã chọn: {vlm_err}",
+                        "extras": {
+                            "file_id": doc_id,
+                            "filename": filename,
+                            "file_type": "document",
+                            "last_error": str(vlm_err),
+                        },
+                    }
 
         # 4. Route documents, code, spreadsheets, and presentations through default RAG IndexingService
         file_stream = io.BytesIO(file_bytes)
