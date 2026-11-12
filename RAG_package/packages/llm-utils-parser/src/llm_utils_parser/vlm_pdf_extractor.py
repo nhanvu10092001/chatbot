@@ -56,12 +56,15 @@ class VLMPDFExtractor:
         dpi: int = 150,
         max_concurrency: int = 8,
         max_pages: int = 200,
+        timeout: float = 45.0,
     ):
         self.llm = llm
         self.llm_config = llm_config
         self.dpi = dpi
         self.max_concurrency = max(1, max_concurrency)
         self.max_pages = max_pages
+        self.timeout = timeout
+        self._circuit_broken = False
 
     def _get_llm(self):
         if self.llm is not None:
@@ -85,7 +88,13 @@ class VLMPDFExtractor:
         fallback_text: str,
     ) -> Tuple[int, str, bool]:
         """Invoke VLM asynchronously for a single page image under a concurrency semaphore."""
+        if self._circuit_broken:
+            return page_num, fallback_text.strip(), False
+
         async with semaphore:
+            if self._circuit_broken:
+                return page_num, fallback_text.strip(), False
+
             llm = self._get_llm()
             b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
@@ -104,9 +113,11 @@ class VLMPDFExtractor:
             try:
                 # Prefer async ainvoke if available, otherwise dispatch invoke to thread
                 if hasattr(llm, "ainvoke"):
-                    resp = await llm.ainvoke([msg])
+                    coro = llm.ainvoke([msg])
                 else:
-                    resp = await asyncio.to_thread(llm.invoke, [msg])
+                    coro = asyncio.to_thread(llm.invoke, [msg])
+
+                resp = await asyncio.wait_for(coro, timeout=self.timeout)
 
                 content = resp.content
                 if isinstance(content, list):
@@ -124,9 +135,25 @@ class VLMPDFExtractor:
                 if cleaned:
                     return page_num, cleaned, True
             except Exception as e:
-                logger.warning(
-                    f"VLM async parse failed for page {page_num}: {e}, using fallback digital text"
+                err_msg = str(e).lower()
+                is_connection_error = (
+                    "connection error" in err_msg
+                    or "connect error" in err_msg
+                    or "failed to connect" in err_msg
+                    or "timed out" in err_msg
+                    or "timeout" in err_msg
+                    or isinstance(e, (asyncio.TimeoutError, ConnectionError, TimeoutError))
                 )
+                if is_connection_error and not self._circuit_broken:
+                    self._circuit_broken = True
+                    logger.warning(
+                        f"VLM circuit breaker tripped due to connection failure: {e}. "
+                        "Immediately falling back all remaining pages to digital text without blocking."
+                    )
+                else:
+                    logger.warning(
+                        f"VLM async parse failed for page {page_num}: {e}, using fallback digital text"
+                    )
 
             return page_num, fallback_text.strip(), False
 
@@ -136,6 +163,7 @@ class VLMPDFExtractor:
         """Asynchronously extract structured Markdown from PDF bytes via VLM using asyncio concurrency."""
         import fitz  # PyMuPDF
 
+        self._circuit_broken = False
         t0 = time.perf_counter()
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
         total_pages = min(len(doc), self.max_pages)
