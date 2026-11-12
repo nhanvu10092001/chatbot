@@ -67,12 +67,49 @@ class IndexWorker(BaseWorker):
             )
         return self._s3_client
 
-    def _get_file_from_minio(self, minio_key: str) -> bytes:
-        """Fetch file bytes from MinIO."""
-        response = self._get_s3_client().get_object(
-            Bucket=worker_settings.minio_bucket, Key=minio_key
-        )
-        return response["Body"].read()
+    def _is_file_cancelled_or_deleted(self, file_id: str) -> bool:
+        """Check if file has been deleted or marked for deletion in DB."""
+        if not file_id:
+            return False
+        try:
+            from app.database import SessionLocal
+            from app.models import StorageFile
+
+            with SessionLocal() as db:
+                f = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
+                if f and getattr(f, "status", None) in ("deleting", "deleted"):
+                    return True
+        except Exception as e:
+            logger.debug(f"Could not verify file status from DB for {file_id}: {e}")
+        return False
+
+    def should_skip(self, data: dict) -> bool:
+        """Skip indexing task if the document was already deleted/cancelled before processing."""
+        doc_id = str(data.get("doc_id", ""))
+        return self._is_file_cancelled_or_deleted(doc_id)
+
+    def _get_file_from_minio(self, minio_key: str) -> Optional[bytes]:
+        """Fetch file bytes from MinIO. Returns None if object does not exist."""
+        try:
+            response = self._get_s3_client().get_object(
+                Bucket=worker_settings.minio_bucket, Key=minio_key
+            )
+            return response["Body"].read()
+        except Exception as e:
+            from botocore.exceptions import ClientError
+            if isinstance(e, ClientError):
+                error_code = e.response.get("Error", {}).get("Code")
+                if error_code in ("NoSuchKey", "404"):
+                    logger.warning(
+                        f"Object '{minio_key}' does not exist in MinIO (bucket='{worker_settings.minio_bucket}'): {e}"
+                    )
+                    return None
+            elif "NoSuchKey" in str(e) or "does not exist" in str(e).lower():
+                logger.warning(
+                    f"Object '{minio_key}' does not exist in MinIO: {e}"
+                )
+                return None
+            raise
 
     def _upload_to_minio(self, key: str, data_bytes: bytes, content_type: str = "image/jpeg"):
         self._get_s3_client().put_object(
@@ -448,8 +485,20 @@ class IndexWorker(BaseWorker):
             f"strategy={parsing_strategy or 'auto'})..."
         )
 
+        # Pre-check: if document was deleted or marked for deletion in DB, skip indexing
+        if self._is_file_cancelled_or_deleted(doc_id):
+            logger.info(
+                f"File {doc_id} ('{filename}') was deleted or marked for deletion prior to indexing. Skipping."
+            )
+            return {"status": "skipped", "reason": "file_deleted_or_cancelled"}
+
         # 1. Fetch raw file bytes from MinIO
         file_bytes = self._get_file_from_minio(minio_key)
+        if file_bytes is None:
+            logger.info(
+                f"File {doc_id} ('{filename}') object '{minio_key}' not found in MinIO. Skipping indexing."
+            )
+            return {"status": "skipped", "reason": "minio_key_not_found"}
 
         # 2. Route images through the multimodal CLIP + Vision + OCR pipeline
         if file_type == "image":

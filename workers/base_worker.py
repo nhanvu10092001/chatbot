@@ -105,10 +105,13 @@ class BaseWorker(AbstractConsumer):
     def _process(self, message, **kwargs):
         """Parse message and delegate to subclass with retry/DLQ handling."""
         try:
-            raw = message.value
-            if isinstance(raw, (bytes, bytearray)):
-                raw = raw.decode("utf-8")
-            data = json.loads(raw)
+            if isinstance(message, dict):
+                data = message
+            else:
+                raw = getattr(message, "value", message)
+                if isinstance(raw, (bytes, bytearray)):
+                    raw = raw.decode("utf-8")
+                data = json.loads(raw) if isinstance(raw, str) else raw
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
             logger.error(f"Failed to decode message: {e}")
             return
@@ -124,6 +127,12 @@ class BaseWorker(AbstractConsumer):
             f"cid={correlation_id}"
         )
 
+        if self.should_skip(data):
+            logger.info(
+                f"Skipping task {data.get('task_type', '?')} for doc_id={doc_id} (pre-check indicated task is cancelled or deleted)."
+            )
+            return
+
         # Notify the API that the worker has picked up the task (attempt 1 only
         # to avoid flooding on retries; retries keep the previous "processing" status).
         if attempt == 1:
@@ -138,12 +147,19 @@ class BaseWorker(AbstractConsumer):
 
         try:
             result = self.execute(data)
+            status = result.get("status", "indexed") if isinstance(result, dict) else "indexed"
+            if status in ("skipped", "cancelled"):
+                logger.info(
+                    f"Task {data.get('task_type', '?')} for doc_id={doc_id} ended with status '{status}'; skipping webhook callback."
+                )
+                return
+
             # Success → send HMAC-signed webhook
             self._sign_and_send_webhook(
                 {
                     "task_type": data["task_type"],
                     "doc_id": str(doc_id),
-                    "status": result.get("status", "indexed"),
+                    "status": status,
                     "chunk_count": result.get("chunk_count"),
                     "extras": result.get("extras"),
                     "correlation_id": correlation_id,
@@ -151,6 +167,15 @@ class BaseWorker(AbstractConsumer):
             )
 
         except Exception as e:
+            error_str = str(e)
+            # If the storage object key is missing (e.g. file was deleted before/during processing),
+            # do not retry or spam DLQ - abort cleanly.
+            if "NoSuchKey" in error_str or "does not exist" in error_str.lower():
+                logger.warning(
+                    f"Task doc_id={doc_id} aborted without retry because storage key is missing: {e}"
+                )
+                return
+
             logger.error(
                 f"Task failed: doc_id={doc_id} attempt={attempt} error={e}",
                 exc_info=True,
@@ -182,6 +207,10 @@ class BaseWorker(AbstractConsumer):
                         "correlation_id": correlation_id,
                     }
                 )
+
+    def should_skip(self, data: dict) -> bool:
+        """Override in subclasses to decide if a task should be skipped without processing or retrying."""
+        return False
 
     @abstractmethod
     def execute(self, data: dict) -> dict:

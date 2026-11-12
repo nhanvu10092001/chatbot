@@ -100,6 +100,17 @@ async def handle_task_complete(
         db.commit()
         logger.info(f"File {file_id} hard-deleted from DB via webhook.")
     else:
+        # Prevent index worker callbacks from overriding deleting/deleted state
+        if payload.task_type == TaskType.INDEX and doc.status in (
+            DocumentStatus.DELETING.value,
+            DocumentStatus.DELETED.value,
+        ):
+            logger.info(
+                f"Ignoring {payload.task_type.value} webhook (status={payload.status.value}) "
+                f"for file {file_id} because current DB status is '{doc.status}'."
+            )
+            return {"status": "ignored", "reason": f"file is {doc.status}"}
+
         extras: dict[str, Any] = dict(payload.extras or {})
         if payload.error:
             extras["last_error"] = payload.error
