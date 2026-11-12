@@ -1,5 +1,6 @@
 """Agent Tools Domain Package — Unified exports for RAG, Multimodal Vision, Web, Calculator, and Personal Tools."""
 
+from app.agent.context_optimizer import get_pruned_tool_detail
 from app.agent.tools.calculator_tool import (
     PythonCalculatorInput,
     _validate_safe_ast,
@@ -107,6 +108,7 @@ __all__ = [
     "get_tools_catalog",
     "get_agent_tools",
     "get_daily_agent_tools",
+    "get_pruned_tool_detail",
     "get_services",
     "_extract_text_from_llm_content",
     "_get_turn_user_id",

@@ -9,7 +9,7 @@ Includes:
 """
 
 import logging
-from typing import Any, List, Optional, Sequence
+from typing import Annotated, Any, Dict, List, Optional, Sequence
 from langchain_core.messages import (
     BaseMessage,
     HumanMessage,
@@ -17,8 +17,14 @@ from langchain_core.messages import (
     ToolMessage,
     SystemMessage,
 )
+from langchain_core.tools import tool
+from langgraph.prebuilt import InjectedState
 
 logger = logging.getLogger(__name__)
+
+# In-memory lookup cache for unpruned tool outputs across steps
+_PRUNED_TOOL_CACHE: Dict[str, str] = {}
+_MAX_PRUNED_CACHE_SIZE = 1000
 
 
 def prune_tool_messages(
@@ -32,6 +38,8 @@ def prune_tool_messages(
     accumulate and inflate context tokens exponentially.
     This function replaces lengthy earlier ToolMessage outputs with compact summaries,
     leaving the most recent `keep_last_n_tools` tool results intact.
+    The original full content is preserved in `additional_kwargs["full_content"]`
+    and in `_PRUNED_TOOL_CACHE` so the agent can retrieve it on demand via `get_pruned_tool_detail`.
 
     Deterministic & zero-LLM-cost.
     """
@@ -49,28 +57,126 @@ def prune_tool_messages(
     pruned: List[BaseMessage] = []
     for idx, msg in enumerate(messages):
         if isinstance(msg, ToolMessage):
+            existing_kwargs = getattr(msg, "additional_kwargs", {}) or {}
+            already_pruned = bool(existing_kwargs.get("pruned", False))
+            stored_full = existing_kwargs.get("full_content")
+
             content_str = str(msg.content or "")
-            if idx not in keep_indices and len(content_str) > max_char_threshold:
-                # Extract first line or passage metadata if present
-                first_line = content_str.split("\n", 1)[0].strip()
-                summary_content = (
-                    f"[Tool Output Pruned ({msg.name}): {first_line} | "
-                    f"Prior findings referenced. Content folded to optimize context window.]"
-                )
-                # Preserve tool_call_id, name, and id for LangGraph state consistency
-                pruned_tool_msg = ToolMessage(
-                    content=summary_content,
-                    tool_call_id=msg.tool_call_id,
-                    name=msg.name,
-                    id=msg.id,
-                )
-                pruned.append(pruned_tool_msg)
+            full_content = stored_full if stored_full is not None else content_str
+
+            if idx not in keep_indices:
+                if already_pruned:
+                    # Already pruned in a previous hook execution; preserve intact
+                    pruned.append(msg)
+                elif len(content_str) > max_char_threshold:
+                    # Extract first line or passage metadata if present
+                    first_line = content_str.split("\n", 1)[0].strip()
+                    if len(first_line) > 150:
+                        first_line = first_line[:147] + "..."
+
+                    tool_call_id = getattr(msg, "tool_call_id", "") or ""
+                    tool_name = getattr(msg, "name", "tool") or "tool"
+
+                    summary_content = (
+                        f"[Tool Output Pruned ({tool_name}, call_id: '{tool_call_id}'): {first_line} | "
+                        f"Content folded to optimize context window. Use `get_pruned_tool_detail(tool_call_id='{tool_call_id}')` "
+                        f"if you require the complete unpruned details.]"
+                    )
+
+                    # Store full content in cache
+                    if tool_call_id:
+                        if len(_PRUNED_TOOL_CACHE) >= _MAX_PRUNED_CACHE_SIZE:
+                            oldest_key = next(iter(_PRUNED_TOOL_CACHE))
+                            _PRUNED_TOOL_CACHE.pop(oldest_key, None)
+                        _PRUNED_TOOL_CACHE[tool_call_id] = full_content
+
+                    pruned_kwargs = dict(existing_kwargs)
+                    pruned_kwargs["full_content"] = full_content
+                    pruned_kwargs["pruned"] = True
+                    pruned_kwargs["original_name"] = tool_name
+
+                    # Preserve tool_call_id, name, and id for LangGraph state consistency
+                    pruned_tool_msg = ToolMessage(
+                        content=summary_content,
+                        tool_call_id=tool_call_id,
+                        name=tool_name,
+                        id=msg.id,
+                        additional_kwargs=pruned_kwargs,
+                    )
+                    pruned.append(pruned_tool_msg)
+                else:
+                    pruned.append(msg)
             else:
                 pruned.append(msg)
         else:
             pruned.append(msg)
 
     return pruned
+
+
+@tool
+def get_pruned_tool_detail(
+    tool_call_id: Optional[str] = None,
+    tool_name: Optional[str] = None,
+    state: Annotated[dict, InjectedState] = None,
+) -> str:
+    """Retrieve the full, unpruned content of a previously folded or pruned tool result.
+
+    Use this tool when a previous tool execution (e.g., `search_documents`, `get_document_chunks`,
+    `read_webpage`, or `execute_python`) was pruned to save context window tokens, but you now require
+    the complete findings, exact passages, or detailed data to answer accurately.
+
+    Args:
+        tool_call_id: The specific `call_id` mentioned in the pruned tool message summary (e.g. 'call_...').
+        tool_name: (Optional) The name of the tool if `tool_call_id` is unknown (e.g. 'search_documents').
+    """
+    effective_id = (tool_call_id or "").strip()
+    effective_name = (tool_name or "").strip()
+
+    if not effective_id and not effective_name:
+        return "Error: Please provide either 'tool_call_id' or 'tool_name' to retrieve pruned output."
+
+    # 1. Search in-memory cache by tool_call_id
+    if effective_id and effective_id in _PRUNED_TOOL_CACHE:
+        return _PRUNED_TOOL_CACHE[effective_id]
+
+    # 2. Search state messages
+    messages = state.get("messages", []) if (state and isinstance(state, dict)) else []
+
+    # Check if effective_id matches a tool_call_id in state
+    if effective_id:
+        for msg in reversed(messages):
+            if isinstance(msg, ToolMessage) and getattr(msg, "tool_call_id", None) == effective_id:
+                full = getattr(msg, "additional_kwargs", {}).get("full_content")
+                if full:
+                    return full
+
+    # Check if effective_id was actually passed as a tool name (common LLM behavior)
+    target_name = effective_name or effective_id
+    available_pruned = []
+    for msg in reversed(messages):
+        if isinstance(msg, ToolMessage):
+            msg_name = getattr(msg, "name", "") or getattr(msg, "additional_kwargs", {}).get("original_name", "")
+            is_pruned = (
+                getattr(msg, "additional_kwargs", {}).get("pruned", False)
+                or getattr(msg, "tool_call_id", None) in _PRUNED_TOOL_CACHE
+            )
+            if is_pruned:
+                available_pruned.append(f"{msg_name} (call_id: '{getattr(msg, 'tool_call_id', '')}')")
+            if msg_name == target_name:
+                full = getattr(msg, "additional_kwargs", {}).get("full_content")
+                if not full and getattr(msg, "tool_call_id", None) in _PRUNED_TOOL_CACHE:
+                    full = _PRUNED_TOOL_CACHE[getattr(msg, "tool_call_id")]
+                if full:
+                    return full
+
+    if available_pruned:
+        return (
+            f"No unpruned content found for '{effective_id or target_name}'. "
+            f"Available pruned tool outputs in context: {', '.join(available_pruned)}."
+        )
+
+    return f"No pruned tool outputs found in context matching '{effective_id or target_name}'."
 
 
 def sanitize_and_normalize_messages(

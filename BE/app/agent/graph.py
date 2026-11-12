@@ -139,7 +139,7 @@ def _build_graph(
         AgentState,
     )
     from deepagents import async_create_deep_agent
-    from app.agent.context_optimizer import prune_tool_messages
+    from app.agent.context_optimizer import prune_tool_messages, get_pruned_tool_detail
 
     services = get_services()
     cfg = services.rag_config
@@ -175,7 +175,7 @@ def _build_graph(
         except Exception as nango_err:
             logger.warning(f"Failed to load Nango tools for user '{user_id}': {nango_err}")
 
-    all_agent_tools = agent_tools + user_mcp_tools + user_nango_tools
+    all_agent_tools = agent_tools + [get_pruned_tool_detail] + user_mcp_tools + user_nango_tools
 
     def prune_context_post_hook(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Post-model hook to prune older ToolMessages and prevent context bloat.
