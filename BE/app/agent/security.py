@@ -6,7 +6,17 @@ from typing import Annotated, Any, Optional, Sequence, TypedDict, Union
 
 from pydantic import BaseModel, Field, field_validator
 from langchain_core.messages import BaseMessage, AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import add_messages
+
+try:
+    from langfuse.decorators import observe, langfuse_context
+except ImportError:
+    def observe(*args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
+    langfuse_context = None
 
 from app.services.registry import get_services
 
@@ -82,7 +92,12 @@ class SecurityGuardResult(BaseModel):
         return str(v)
 
 
-async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -> dict[str, Any]:
+@observe(name="guardrail_prompt_injection", as_type="span")
+async def check_prompt_injection(
+    state: AgentState,
+    llm: Optional[Any] = None,
+    config: Optional[RunnableConfig] = None,
+) -> dict[str, Any]:
     """Scans the latest user message for potential prompt injection, jailbreaking, tool extraction, or safety violations."""
     if llm is None:
         services = get_services()
@@ -112,6 +127,14 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
     if not user_content:
         return {"is_safe": True}
 
+    if langfuse_context:
+        try:
+            langfuse_context.update_current_observation(
+                input={"user_content": user_content[:1000]}
+            )
+        except Exception:
+            pass
+
     logger.info("Scanning user message for prompt injection, tool extraction, and safety guardrails...")
 
     from app.prompts import load_prompt
@@ -124,7 +147,7 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
             # the SecurityGuardResult object into the state's `parsed` slot (typed None),
             # which produces PydanticSerializationUnexpectedValue warnings in LangGraph.
             structured_llm = llm.with_structured_output(SecurityGuardResult, include_raw=True)
-            raw_result = await structured_llm.ainvoke(guard_prompt)
+            raw_result = await structured_llm.ainvoke(guard_prompt, config=config)
             if isinstance(raw_result, SecurityGuardResult):
                 parsed: SecurityGuardResult | None = raw_result
             elif isinstance(raw_result, dict):
@@ -147,12 +170,19 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
                 )
             else:
                 logger.info("Guardrail check: safe.")
+            if langfuse_context:
+                try:
+                    langfuse_context.update_current_observation(
+                        output={"is_safe": is_safe, "reasoning": getattr(parsed, "reasoning", "")}
+                    )
+                except Exception:
+                    pass
             return {"is_safe": is_safe}
     except Exception as e:
         logger.warning(f"Structured guardrail check failed ({e}), using string fallback.")
 
     try:
-        response = await llm.ainvoke(guard_prompt)
+        response = await llm.ainvoke(guard_prompt, config=config)
         resp_content = response.content
         if isinstance(resp_content, list):
             resp_content = str(resp_content[0])
@@ -165,6 +195,14 @@ async def check_prompt_injection(state: AgentState, llm: Optional[Any] = None) -
             )
         else:
             logger.info("Guardrail check: safe.")
+
+        if langfuse_context:
+            try:
+                langfuse_context.update_current_observation(
+                    output={"is_safe": is_safe, "decision": decision}
+                )
+            except Exception:
+                pass
 
         return {"is_safe": is_safe}
     except Exception as e:

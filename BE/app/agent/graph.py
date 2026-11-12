@@ -291,7 +291,7 @@ def _build_graph(
 
     async def _check_prompt_injection(state: AgentState, config: Optional[RunnableConfig] = None) -> dict[str, Any]:
         """Run prompt injection guardrail check using the user's active LLM."""
-        return await check_prompt_injection(state, llm=active_llm)
+        return await check_prompt_injection(state, llm=active_llm, config=config)
 
     moderation_workflow.add_node("check_prompt_injection", _check_prompt_injection)
     moderation_workflow.add_node("inject_daily_context", inject_daily_context)

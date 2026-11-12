@@ -19,6 +19,15 @@ import httpx
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 
+try:
+    from langfuse.decorators import observe, langfuse_context
+except ImportError:
+    def observe(*args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
+    langfuse_context = None
+
 from app.config import settings
 
 logger = logging.getLogger("BE.agent.tools.mcp_client")
@@ -161,6 +170,7 @@ def _invoke_local_fallback_sync(
     raise RuntimeError(f"Tool '{local_tool.name}' has no sync implementation.")
 
 
+@observe(name="tool_call_async", as_type="span")
 async def call_mcp_tool_async(
     tool_name: str,
     arguments: Dict[str, Any],
@@ -168,6 +178,16 @@ async def call_mcp_tool_async(
     fallback_tool: Optional[StructuredTool] = None,
 ) -> str:
     """Execute a tool remotely on `mcp-server` via non-blocking async HTTP/JSON-RPC."""
+    if langfuse_context:
+        try:
+            langfuse_context.update_current_observation(
+                name=f"tool:{tool_name}",
+                input=arguments,
+                metadata={"tool_name": tool_name, "mode": "mcp_async"},
+            )
+        except Exception:
+            pass
+
     mcp_base = getattr(settings, "mcp_server_url", None)
     if not mcp_base:
         raise RuntimeError("MCP_SERVER_URL is not configured. Set the MCP_SERVER_URL environment variable.")
@@ -193,21 +213,48 @@ async def call_mcp_tool_async(
         resp = await client.post(endpoint, json=rpc_payload)
         resp.raise_for_status()
         data = resp.json()
-        return _extract_mcp_result_text(data)
+        result_text = _extract_mcp_result_text(data)
+        if langfuse_context:
+            try:
+                out_sample = result_text if len(result_text) <= 5000 else result_text[:5000] + "... [truncated]"
+                langfuse_context.update_current_observation(output=out_sample)
+            except Exception:
+                pass
+        return result_text
     except Exception as exc:
         if getattr(settings, "mcp_fallback_local", True) and fallback_tool is not None:
             logger.warning(
                 f"MCP Server ({endpoint}) unreachable for tool '{tool_name}' ({exc}); "
                 "falling back to local non-blocking execution."
             )
-            return await _invoke_local_fallback_async(fallback_tool, arguments, config)
+            fallback_res = await _invoke_local_fallback_async(fallback_tool, arguments, config)
+            if langfuse_context:
+                try:
+                    out_sample = fallback_res if len(fallback_res) <= 5000 else fallback_res[:5000] + "... [truncated]"
+                    langfuse_context.update_current_observation(
+                        output=out_sample,
+                        metadata={"mode": "local_fallback", "mcp_error": str(exc)},
+                    )
+                except Exception:
+                    pass
+            return fallback_res
         logger.error(f"MCP tool execution failed for '{tool_name}' at {endpoint}: {exc}")
-        return json.dumps(
+        err_msg = json.dumps(
             {"error": f"MCP Server tool '{tool_name}' execution failed: {str(exc)}"},
             ensure_ascii=False,
         )
+        if langfuse_context:
+            try:
+                langfuse_context.update_current_observation(
+                    output=err_msg,
+                    metadata={"error": str(exc), "status": "failed"},
+                )
+            except Exception:
+                pass
+        return err_msg
 
 
+@observe(name="tool_call_sync", as_type="span")
 def call_mcp_tool_sync(
     tool_name: str,
     arguments: Dict[str, Any],
@@ -215,6 +262,16 @@ def call_mcp_tool_sync(
     fallback_tool: Optional[StructuredTool] = None,
 ) -> str:
     """Execute a tool remotely on `mcp-server` via synchronous HTTP/JSON-RPC."""
+    if langfuse_context:
+        try:
+            langfuse_context.update_current_observation(
+                name=f"tool:{tool_name}",
+                input=arguments,
+                metadata={"tool_name": tool_name, "mode": "mcp_sync"},
+            )
+        except Exception:
+            pass
+
     mcp_base = getattr(settings, "mcp_server_url", None)
     if not mcp_base:
         raise RuntimeError("MCP_SERVER_URL is not configured. Set the MCP_SERVER_URL environment variable.")
@@ -244,19 +301,45 @@ def call_mcp_tool_sync(
             resp = client.post(endpoint, json=rpc_payload)
             resp.raise_for_status()
             data = resp.json()
-            return _extract_mcp_result_text(data)
+            result_text = _extract_mcp_result_text(data)
+            if langfuse_context:
+                try:
+                    out_sample = result_text if len(result_text) <= 5000 else result_text[:5000] + "... [truncated]"
+                    langfuse_context.update_current_observation(output=out_sample)
+                except Exception:
+                    pass
+            return result_text
     except Exception as exc:
         if getattr(settings, "mcp_fallback_local", True) and fallback_tool is not None:
             logger.warning(
                 f"MCP Server ({endpoint}) unreachable for sync tool '{tool_name}' ({exc}); "
                 "falling back to local execution."
             )
-            return _invoke_local_fallback_sync(fallback_tool, arguments, config)
+            fallback_res = _invoke_local_fallback_sync(fallback_tool, arguments, config)
+            if langfuse_context:
+                try:
+                    out_sample = fallback_res if len(fallback_res) <= 5000 else fallback_res[:5000] + "... [truncated]"
+                    langfuse_context.update_current_observation(
+                        output=out_sample,
+                        metadata={"mode": "local_fallback", "mcp_error": str(exc)},
+                    )
+                except Exception:
+                    pass
+            return fallback_res
         logger.error(f"MCP sync tool execution failed for '{tool_name}' at {endpoint}: {exc}")
-        return json.dumps(
+        err_msg = json.dumps(
             {"error": f"MCP Server tool '{tool_name}' execution failed: {str(exc)}"},
             ensure_ascii=False,
         )
+        if langfuse_context:
+            try:
+                langfuse_context.update_current_observation(
+                    output=err_msg,
+                    metadata={"error": str(exc), "status": "failed"},
+                )
+            except Exception:
+                pass
+        return err_msg
 
 
 def wrap_tool_as_mcp_proxy(local_tool: StructuredTool) -> StructuredTool:

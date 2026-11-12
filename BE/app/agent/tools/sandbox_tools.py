@@ -33,6 +33,15 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+try:
+    from langfuse.decorators import observe, langfuse_context
+except ImportError:
+    def observe(*args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
+    langfuse_context = None
+
 from deepagents.prompts import EDIT_DESCRIPTION, TOOL_DESCRIPTION
 from deepagents.state import DeepAgentState
 
@@ -620,6 +629,7 @@ def _build_audit_hook_bootstrap(sandbox_dir: Path, target_script: Path) -> str:
     )
 
 
+@observe(name="tool:execute_python", as_type="span")
 def execute_python(
     code: Optional[str] = None,
     file_path: Optional[str] = None,
@@ -627,6 +637,13 @@ def execute_python(
     config: RunnableConfig = None,
 ) -> str:
     """Execute Python code or a sandbox script file inside the isolated per-user sandbox directory."""
+    if langfuse_context:
+        try:
+            langfuse_context.update_current_observation(
+                input={"code": code[:1000] if code else None, "file_path": file_path, "timeout_seconds": timeout_seconds}
+            )
+        except Exception:
+            pass
     sandbox_dir = get_user_sandbox_dir(config=config)
     timeout = max(1, min(int(timeout_seconds or DEFAULT_TIMEOUT_SECONDS), MAX_TIMEOUT_SECONDS))
 
@@ -755,6 +772,7 @@ def execute_python(
                     pass
 
 
+@observe(name="tool:execute_python_async", as_type="span")
 async def execute_python_async(
     code: Optional[str] = None,
     file_path: Optional[str] = None,

@@ -63,7 +63,17 @@ def _get_callback_handler_cls():
 
 def is_langfuse_enabled() -> bool:
     """Return True if Langfuse tracing is active and validly configured."""
-    return settings.is_langfuse_active
+    active = settings.is_langfuse_active
+    if active:
+        # Ensure credentials are also exported to os.environ for langfuse.decorators
+        import os
+        if settings.langfuse_public_key and not os.getenv("LANGFUSE_PUBLIC_KEY"):
+            os.environ["LANGFUSE_PUBLIC_KEY"] = settings.langfuse_public_key
+        if settings.langfuse_secret_key and not os.getenv("LANGFUSE_SECRET_KEY"):
+            os.environ["LANGFUSE_SECRET_KEY"] = settings.langfuse_secret_key
+        if settings.langfuse_host and not os.getenv("LANGFUSE_HOST"):
+            os.environ["LANGFUSE_HOST"] = settings.langfuse_host
+    return active
 
 
 def get_langfuse_callback_handler(
@@ -138,6 +148,12 @@ def flush_langfuse(handler: Optional[Any] = None) -> None:
                 handler.flush()
         except Exception as e:
             logger.debug(f"Langfuse handler flush ignored exception: {e}")
+
+    try:
+        from langfuse.decorators import langfuse_context
+        langfuse_context.flush()
+    except Exception:
+        pass
 
     try:
         from langfuse import get_client

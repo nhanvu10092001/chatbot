@@ -17,8 +17,17 @@ from app.const import (
     INTERNAL_KEYS as _INTERNAL_KEYS,
     MAX_TOOL_OUTPUT_LEN as _MAX_TOOL_OUTPUT_LEN,
 )
-from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler
+from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler, is_langfuse_enabled
 from app.agent.patch_langchain import apply_langchain_patches
+
+try:
+    from langfuse.decorators import observe, langfuse_context
+except ImportError:
+    def observe(*args, **kwargs):
+        def decorator(fn):
+            return fn
+        return decorator
+    langfuse_context = None
 
 # Ensure LangChain chat models preserve reasoning/thinking tokens
 apply_langchain_patches()
@@ -468,6 +477,7 @@ class _SessionScopedWebSocket:
         return getattr(self._ws, name)
 
 
+@observe(name="chat_turn")
 async def stream_chat_to_ws(
     websocket: WebSocket,
     messages: List[Message],
@@ -681,6 +691,23 @@ async def stream_chat_to_ws(
     )
     callbacks = [langfuse_handler] if langfuse_handler else []
 
+    if langfuse_context and is_langfuse_enabled():
+        try:
+            last_user_query = last_user_msg or (messages[-1].content if messages else "")
+            tags_list = ["chat_stream"]
+            if effective_model_id:
+                tags_list.append(effective_model_id)
+            langfuse_context.update_current_trace(
+                name="chat_turn",
+                session_id=session_id,
+                user_id=user_id or "anonymous",
+                input=last_user_query,
+                tags=tags_list,
+                metadata=lf_meta,
+            )
+        except Exception as lfe:
+            logger.debug(f"Langfuse trace init skipped: {lfe}")
+
     try:
         user_msg_count = sum(1 for m in messages if m.role == "user")
         should_generate_title = (
@@ -748,6 +775,14 @@ async def stream_chat_to_ws(
                             "content": cached_result["response"],
                         }
                     )
+                    if langfuse_context and is_langfuse_enabled():
+                        try:
+                            langfuse_context.update_current_trace(
+                                output=cached_result["response"],
+                                metadata={"served_from_cache": True},
+                            )
+                        except Exception:
+                            pass
                     await _emit_auto_title(cached_result["response"])
                     await websocket.send_json({"type": "done"})
                     return
@@ -864,6 +899,15 @@ async def stream_chat_to_ws(
                         if session_id:
                             txt_payload["session_id"] = session_id
                         await websocket.send_json(txt_payload)
+
+                    if langfuse_context and is_langfuse_enabled():
+                        try:
+                            langfuse_context.update_current_trace(
+                                output=accumulated_direct,
+                                metadata={"route": "direct"},
+                            )
+                        except Exception:
+                            pass
 
                     await _emit_auto_title(accumulated_direct)
                     done_payload = {"type": "done"}
@@ -1164,6 +1208,15 @@ async def stream_chat_to_ws(
                 txt_payload["session_id"] = session_id
             await websocket.send_json(txt_payload)
 
+        if langfuse_context and is_langfuse_enabled():
+            try:
+                langfuse_context.update_current_trace(
+                    output=accumulated_agent_text,
+                    metadata={"route": "agent_graph", "num_citations": len(accumulated_citations)},
+                )
+            except Exception:
+                pass
+
         await _emit_auto_title(accumulated_agent_text)
         done_payload: dict[str, Any] = {"type": "done"}
         if session_id:
@@ -1198,6 +1251,14 @@ async def stream_chat_to_ws(
 
     except Exception as e:
         logger.error(f"Error during agent execution stream: {e}", exc_info=True)
+        if langfuse_context and is_langfuse_enabled():
+            try:
+                langfuse_context.update_current_trace(
+                    output=f"Error: {str(e)}",
+                    metadata={"error": str(e), "status": "failed"},
+                )
+            except Exception:
+                pass
         try:
             err_payload: dict[str, Any] = {"type": "error", "error": str(e)}
             if session_id:
