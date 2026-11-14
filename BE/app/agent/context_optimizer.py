@@ -29,15 +29,21 @@ _MAX_PRUNED_CACHE_SIZE = 1000
 
 def prune_tool_messages(
     messages: Sequence[BaseMessage],
-    keep_last_n_tools: int = 1,
     max_char_threshold: int = 300,
+    keep_recent_turns: int = 10,
 ) -> List[BaseMessage]:
-    """Prunes older ToolMessage outputs to save context window while preserving recent evidence.
+    """Prunes older ToolMessage outputs to save context window while preserving recent turns.
 
-    In multi-step Agentic RAG, intermediate tool results (search outputs, chunk reads)
-    accumulate and inflate context tokens exponentially.
-    This function replaces lengthy earlier ToolMessage outputs with compact summaries,
-    leaving the most recent `keep_last_n_tools` tool results intact.
+    Turn-Aware Pruning:
+    1 turn = 1 user chat turn (demarcated by HumanMessage).
+    1. Tool calls within the most recent N turns (`keep_recent_turns`, default 1) are NEVER pruned.
+       This ensures the agent maintains full access to all evidence, document chunks,
+       file contents, and search outputs retrieved during active/recent conversation turns.
+    2. Only ToolMessages from distant/older turns (prior to the cutoff HumanMessage) are compacted
+       into structured summaries if their content length exceeds `max_char_threshold`.
+    3. If there are no HumanMessages (e.g. system-only or raw tool tests), all messages are treated
+       as the active turn and kept intact unless `keep_recent_turns <= 0`.
+
     The original full content is preserved in `additional_kwargs["full_content"]`
     and in `_PRUNED_TOOL_CACHE` so the agent can retrieve it on demand via `get_pruned_tool_detail`.
 
@@ -46,13 +52,26 @@ def prune_tool_messages(
     if not messages:
         return []
 
-    # Identify all ToolMessages
+    # 1. Identify all ToolMessages
     tool_msg_indices = [i for i, m in enumerate(messages) if isinstance(m, ToolMessage)]
-    if len(tool_msg_indices) <= keep_last_n_tools:
+    if not tool_msg_indices:
         return list(messages)
 
-    # Indices of tool messages to keep intact (the most recent ones)
-    keep_indices = set(tool_msg_indices[-keep_last_n_tools:])
+    # 2. Determine protected turn cutoff index based on HumanMessages (1 turn = 1 user chat turn)
+    protected_indices = set()
+    if keep_recent_turns > 0:
+        human_indices = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+        if human_indices:
+            target_turn_count = min(keep_recent_turns, len(human_indices))
+            cutoff_idx = human_indices[-target_turn_count]
+            protected_indices.update(i for i in tool_msg_indices if i >= cutoff_idx)
+        else:
+            # If no HumanMessage is present, protect all tool messages by default
+            protected_indices.update(tool_msg_indices)
+
+    # If all tool messages are protected, return as-is
+    if len(protected_indices) == len(tool_msg_indices):
+        return list(messages)
 
     pruned: List[BaseMessage] = []
     for idx, msg in enumerate(messages):
@@ -64,7 +83,7 @@ def prune_tool_messages(
             content_str = str(msg.content or "")
             full_content = stored_full if stored_full is not None else content_str
 
-            if idx not in keep_indices:
+            if idx not in protected_indices:
                 if already_pruned:
                     # Already pruned in a previous hook execution; preserve intact
                     pruned.append(msg)

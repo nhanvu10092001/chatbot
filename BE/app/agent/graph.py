@@ -180,15 +180,18 @@ def _build_graph(
     def prune_context_post_hook(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Post-model hook to prune older ToolMessages and prevent context bloat.
 
-        When the agent executes multiple tool calls sequentially, older ToolMessages
-        are folded into compact metadata summaries, reducing context tokens by 60-80%
-        without extra LLM calls.
+        Turn-Aware Pruning (1 turn = 1 user chat turn):
+        Preserves all tool outputs within the current active chat turn (`keep_recent_turns=1`) intact,
+        only folding lengthy ToolMessages from older conversation turns to save context tokens.
         """
         messages = state.get("messages", [])
         tool_msgs = [m for m in messages if hasattr(m, "tool_call_id")]
-        if len(tool_msgs) > 1:
-            # We have multiple tool executions in history; prune older ones
-            pruned_list = prune_tool_messages(messages, keep_last_n_tools=1, max_char_threshold=300)
+        if tool_msgs:
+            pruned_list = prune_tool_messages(
+                messages,
+                max_char_threshold=300,
+                keep_recent_turns=10,
+            )
             # Find the messages that changed
             updates = []
             for original, pruned in zip(messages, pruned_list):
