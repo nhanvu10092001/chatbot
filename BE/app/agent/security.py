@@ -99,13 +99,6 @@ async def check_prompt_injection(
     config: Optional[RunnableConfig] = None,
 ) -> dict[str, Any]:
     """Scans the latest user message for potential prompt injection, jailbreaking, tool extraction, or safety violations."""
-    if llm is None:
-        services = get_services()
-        llm = getattr(services, "llm", None)
-
-    if llm is None:
-        raise RuntimeError("Không tìm thấy mô hình LLM để thực hiện kiểm tra bảo mật (prompt injection guardrail).")
-
     messages = state.get("messages", [])
 
     user_content = ""
@@ -127,6 +120,12 @@ async def check_prompt_injection(
     if not user_content:
         return {"is_safe": True}
 
+    user_id = (
+        config.get("configurable", {}).get("user_id")
+        if (config and isinstance(config, dict))
+        else None
+    )
+
     if langfuse_context:
         try:
             langfuse_context.update_current_observation(
@@ -135,7 +134,52 @@ async def check_prompt_injection(
         except Exception:
             pass
 
-    logger.info("Scanning user message for prompt injection, tool extraction, and safety guardrails...")
+    # 1. Primary High-Speed Guardrail: Gemini Decisions API (Zero output tokens, probabilistic classification)
+    try:
+        from app.services.decision_service import acheck_prompt_safety
+
+        decision_result = await acheck_prompt_safety(
+            user_content=user_content, user_id=user_id
+        )
+        if decision_result is not None:
+            is_safe = bool(decision_result.get("is_safe", True))
+            prob = decision_result.get("probability", 1.0)
+            confidence = decision_result.get("confidence", 1.0)
+            if not is_safe:
+                logger.warning(
+                    f"SECURITY ALERT: Guardrail violation detected via Gemini Decisions API! "
+                    f"(safe_prob={prob:.2f}, confidence={confidence:.2f})"
+                )
+            else:
+                logger.info(
+                    f"Guardrail check: safe via Gemini Decisions API (safe_prob={prob:.2f})."
+                )
+
+            if langfuse_context:
+                try:
+                    langfuse_context.update_current_observation(
+                        output={
+                            "is_safe": is_safe,
+                            "method": "gemini_decisions_api",
+                            "probability": prob,
+                            "confidence": confidence,
+                        }
+                    )
+                except Exception:
+                    pass
+            return {"is_safe": is_safe}
+    except Exception as dec_err:
+        logger.debug(f"Gemini Decisions API guardrail check skipped/failed: {dec_err}")
+
+    # 2. Secondary Fallback: Active LLM with structured output
+    if llm is None:
+        services = get_services()
+        llm = getattr(services, "llm", None)
+
+    if llm is None:
+        raise RuntimeError("Không tìm thấy mô hình LLM để thực hiện kiểm tra bảo mật (prompt injection guardrail).")
+
+    logger.info("Scanning user message for prompt injection, tool extraction, and safety guardrails via LLM...")
 
     from app.prompts import load_prompt
 

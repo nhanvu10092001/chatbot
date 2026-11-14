@@ -996,6 +996,22 @@ async def stream_chat_to_ws(
         clear_turn_citations()
         agent_splitter = ThinkingTagSplitter()
 
+        # Dynamic Tool Pruning via Gemini Decisions API (Zero output tokens, intent-based pre-filtering)
+        if last_user_msg and enabled_tools and len(enabled_tools) > 4:
+            try:
+                from app.services.decision_service import aprune_tools_for_query
+
+                pruned_tools = await aprune_tools_for_query(
+                    user_message=last_user_msg,
+                    available_tools=enabled_tools,
+                    user_id=user_id,
+                    has_attached_files=bool(selected_file_ids or last_attachments),
+                )
+                if pruned_tools:
+                    enabled_tools = pruned_tools
+            except Exception as prune_err:
+                logger.debug(f"Dynamic tool pruning skipped: {prune_err}")
+
         agent_config: dict[str, Any] = {
             "recursion_limit": settings.recursion_limit,
             "callbacks": callbacks,
@@ -1236,6 +1252,32 @@ async def stream_chat_to_ws(
             done_payload["session_id"] = session_id
         await websocket.send_json(done_payload)
         logger.info("Agent response stream completed successfully.")
+
+        # Background: Auto-detect and persist long-term user memories via Gemini Decisions API
+        if last_user_msg and user_id:
+            async def _auto_save_memory_bg():
+                try:
+                    from app.services.decision_service import adetect_and_extract_memory
+                    from app.services.memory_service import save_user_memory
+
+                    mem_info = await adetect_and_extract_memory(
+                        user_message=last_user_msg, user_id=user_id
+                    )
+                    if mem_info and mem_info.get("should_save"):
+                        saved = save_user_memory(
+                            content=mem_info["content"],
+                            category=mem_info.get("category", "fact"),
+                            importance=mem_info.get("importance", 3),
+                            user_id=user_id,
+                        )
+                        logger.info(
+                            f"Auto Memory: Persisted user memory ID={saved.get('id')} "
+                            f"(category={saved.get('category')}) via Gemini Decisions API"
+                        )
+                except Exception as mem_err:
+                    logger.debug(f"Auto memory extraction background task skipped: {mem_err}")
+
+            asyncio.create_task(_auto_save_memory_bg())
 
         if last_user_msg and accumulated_agent_text and not has_scoped_context and not is_dynamic_daily_query:
             try:

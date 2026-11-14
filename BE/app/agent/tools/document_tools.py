@@ -245,6 +245,20 @@ def _format_search_documents_result(
         return f"Query: '{query}'{filter_note}. Result: No relevant passages found."
 
     if sources:
+        # Document Grading Step via Gemini Decisions API (Zero output tokens, fast relevance filter)
+        try:
+            from app.services.decision_service import grade_document_chunks_sync
+
+            graded = grade_document_chunks_sync(
+                query=query,
+                sources=sources,
+                user_id=user_id,
+            )
+            if graded:
+                sources = graded
+        except Exception as grade_err:
+            logger.debug(f"Document grading step skipped: {grade_err}")
+
         passages_for_format = []
         for idx, src in enumerate(sources, start=1):
             p_copy = dict(src)

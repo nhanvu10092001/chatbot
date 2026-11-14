@@ -80,6 +80,32 @@ Document: {document.page_content[:1500]}"""
         if not documents:
             return []
 
+        # 1. Try high-throughput single-request batch evaluation via Gemini Decisions API
+        try:
+            from app.services.decision_service import grade_document_chunks_sync
+
+            pseudo_sources = [
+                {"content": d.page_content, "metadata": dict(d.metadata)}
+                for d in documents
+            ]
+            graded_sources = grade_document_chunks_sync(query=query, sources=pseudo_sources)
+            if graded_sources:
+                relevant_docs = [
+                    Document(page_content=s["content"], metadata=s.get("metadata", {}))
+                    for s in graded_sources
+                    if s.get("metadata", {}).get("relevance_grade") in ("relevant", "marginal")
+                ]
+                if relevant_docs:
+                    logger.info(
+                        "Document grading (Gemini Decisions API): %d/%d docs passed relevance check",
+                        len(relevant_docs),
+                        len(documents),
+                    )
+                    return relevant_docs
+        except Exception as dec_err:
+            logger.debug(f"Decisions API batch grading skipped: {dec_err}")
+
+        # 2. Fallback: Concurrently grade with LLM
         results = await asyncio.gather(
             *(self.grade(query, doc) for doc in documents),
             return_exceptions=True,
