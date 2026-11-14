@@ -558,6 +558,22 @@ class IndexWorker(BaseWorker):
 
         self.check_cancellation(doc_id)
 
+        # Pre-cleanup: Delete any existing vector embeddings for this file_id across collections
+        # to ensure re-indexing or retry tasks never create duplicate chunks.
+        services = self._get_services()
+        for coll in ("documents", "images"):
+            try:
+                services.deletion_service.delete_sync(
+                    {
+                        "action": "delete",
+                        "collection_name": coll,
+                        "file_id": doc_id,
+                        "unique_filename": doc_id,
+                    }
+                )
+            except Exception as cleanup_err:
+                logger.debug(f"Pre-indexing vector cleanup on collection '{coll}' for {doc_id}: {cleanup_err}")
+
         # 2. Route images through the multimodal CLIP + Vision + OCR pipeline
         if file_type == "image":
             return self._execute_image_pipeline(

@@ -466,7 +466,6 @@ def get_document_chunks(
               AND (
                   e.cmetadata::jsonb ->> 'file_id' = :file_id
                   OR e.cmetadata::jsonb ->> 'unique_filename' = :file_id
-                  OR e.cmetadata::jsonb ->> 'filename' = :filename
               )
             ORDER BY
                 COALESCE(
@@ -483,11 +482,41 @@ def get_document_chunks(
             sql_query,
             {
                 "file_id": resolved_id,
-                "filename": resolved_name,
                 "fetch_limit": safe_limit * 4,
                 "offset": safe_offset,
             },
         ).fetchall()
+
+        if not rows and resolved_name:
+            sql_fallback = text(
+                """
+                SELECT
+                    e.document,
+                    e.cmetadata
+                FROM langchain_pg_embedding e
+                JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                WHERE c.name = 'documents'
+                  AND e.cmetadata::jsonb ->> 'filename' = :filename
+                  AND (e.cmetadata::jsonb ->> 'file_id' IS NULL OR e.cmetadata::jsonb ->> 'file_id' = '')
+                ORDER BY
+                    COALESCE(
+                        (e.cmetadata::jsonb ->> 'parent_index')::int,
+                        (e.cmetadata::jsonb ->> 'chunk_index')::int,
+                        (e.cmetadata::jsonb ->> 'chunk_id')::int,
+                        0
+                    ) ASC,
+                    COALESCE((e.cmetadata::jsonb ->> 'child_index')::int, 0) ASC
+                LIMIT :fetch_limit OFFSET :offset
+                """
+            )
+            rows = db.execute(
+                sql_fallback,
+                {
+                    "filename": resolved_name,
+                    "fetch_limit": safe_limit * 4,
+                    "offset": safe_offset,
+                },
+            ).fetchall()
 
         if not rows and image_header_parts:
             return "\n\n".join(image_header_parts)

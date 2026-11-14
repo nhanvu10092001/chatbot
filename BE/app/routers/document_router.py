@@ -663,7 +663,6 @@ async def lookup_file_chunk(
           AND (
               e.cmetadata::jsonb ->> 'file_id' = :fid
               OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
-              OR e.cmetadata::jsonb ->> 'filename' = :fname
           )
         ORDER BY
             COALESCE(
@@ -675,7 +674,31 @@ async def lookup_file_chunk(
             e.id ASC
         """
     )
-    rows = db.execute(sql_query, {"fid": resolved_file_id, "fname": resolved_filename}).fetchall()
+    rows = db.execute(sql_query, {"fid": resolved_file_id}).fetchall()
+    if not rows and resolved_filename:
+        # Fallback for legacy documents indexed without file_id
+        sql_fallback = text(
+            """
+            SELECT
+                e.id,
+                e.document,
+                e.cmetadata
+            FROM langchain_pg_embedding e
+            JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+            WHERE c.name = 'documents'
+              AND e.cmetadata::jsonb ->> 'filename' = :fname
+              AND (e.cmetadata::jsonb ->> 'file_id' IS NULL OR e.cmetadata::jsonb ->> 'file_id' = '')
+            ORDER BY
+                COALESCE(
+                    (e.cmetadata::jsonb ->> 'chunk_id')::int,
+                    (e.cmetadata::jsonb ->> 'chunk_index')::int,
+                    (e.cmetadata::jsonb ->> 'child_index')::int,
+                    0
+                ) ASC,
+                e.id ASC
+            """
+        )
+        rows = db.execute(sql_fallback, {"fname": resolved_filename}).fetchall()
     total_chunks = len(rows)
 
     target_idx = safe_chunk_id if safe_chunk_id is not None else safe_chunk_idx
@@ -820,7 +843,6 @@ async def list_file_chunks(
           AND (
               e.cmetadata::jsonb ->> 'file_id' = :fid
               OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
-              OR e.cmetadata::jsonb ->> 'filename' = :fname
           )
         ORDER BY
             COALESCE(
@@ -832,7 +854,30 @@ async def list_file_chunks(
             e.id ASC
         """
     )
-    rows = db.execute(sql_query, {"fid": target_file.id, "fname": target_file.filename}).fetchall()
+    rows = db.execute(sql_query, {"fid": target_file.id}).fetchall()
+    if not rows and target_file.filename:
+        sql_fallback = text(
+            """
+            SELECT
+                e.id,
+                e.document,
+                e.cmetadata
+            FROM langchain_pg_embedding e
+            JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+            WHERE c.name = 'documents'
+              AND e.cmetadata::jsonb ->> 'filename' = :fname
+              AND (e.cmetadata::jsonb ->> 'file_id' IS NULL OR e.cmetadata::jsonb ->> 'file_id' = '')
+            ORDER BY
+                COALESCE(
+                    (e.cmetadata::jsonb ->> 'chunk_id')::int,
+                    (e.cmetadata::jsonb ->> 'chunk_index')::int,
+                    (e.cmetadata::jsonb ->> 'child_index')::int,
+                    0
+                ) ASC,
+                e.id ASC
+            """
+        )
+        rows = db.execute(sql_fallback, {"fname": target_file.filename}).fetchall()
 
     chunks = []
     if rows:
@@ -908,7 +953,6 @@ async def update_file_chunk(
           AND (
               e.cmetadata::jsonb ->> 'file_id' = :fid
               OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
-              OR e.cmetadata::jsonb ->> 'filename' = :fname
           )
         """
     )
@@ -917,9 +961,32 @@ async def update_file_chunk(
         {
             "cid": chunk_id.strip(),
             "fid": target_file.id,
-            "fname": target_file.filename,
         },
     ).fetchone()
+
+    if not row and target_file.filename:
+        fallback_find = text(
+            """
+            SELECT
+                e.id,
+                e.document,
+                e.cmetadata,
+                e.collection_id
+            FROM langchain_pg_embedding e
+            JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+            WHERE e.id = :cid
+              AND c.name = 'documents'
+              AND e.cmetadata::jsonb ->> 'filename' = :fname
+              AND (e.cmetadata::jsonb ->> 'file_id' IS NULL OR e.cmetadata::jsonb ->> 'file_id' = '')
+            """
+        )
+        row = db.execute(
+            fallback_find,
+            {
+                "cid": chunk_id.strip(),
+                "fname": target_file.filename,
+            },
+        ).fetchone()
 
     if not row:
         raise HTTPException(status_code=404, detail="Chunk not found for this file.")
