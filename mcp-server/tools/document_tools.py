@@ -9,6 +9,10 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, Field
 
 from app.agent.context_optimizer import format_passages_xml
+from app.services.citation_context import (
+    extract_citations_from_sources,
+    set_turn_citations,
+)
 from tools.scope import (
     _get_turn_scope,
     _get_turn_user_id,
@@ -247,6 +251,12 @@ def _format_search_documents_result(
             p_copy["original_id"] = idx
             passages_for_format.append(p_copy)
 
+        try:
+            citations = extract_citations_from_sources(passages_for_format)
+            set_turn_citations(citations)
+        except Exception as cit_err:
+            logger.debug(f"Failed to extract citations for turn context: {cit_err}")
+
         return format_passages_xml(
             passages=passages_for_format,
             query=query,
@@ -254,6 +264,7 @@ def _format_search_documents_result(
             filter_file_ids=effective_ids,
             reranker=meta.get("reranker"),
             apply_lost_in_the_middle=True,
+            include_scores=False,
         )
 
     return answer

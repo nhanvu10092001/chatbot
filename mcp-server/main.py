@@ -36,6 +36,10 @@ from langchain_core.tools import StructuredTool
 
 from tools.catalog import TOOLS_CATALOG, get_mcp_server_tools
 from app.services.file_storage import init_minio
+from app.services.citation_context import (
+    clear_turn_citations,
+    get_turn_citations,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -257,11 +261,19 @@ async def call_mcp_tool_endpoint(request: Request) -> Dict[str, Any]:
         }
 
     try:
+        clear_turn_citations()
         output_text = await execute_mcp_tool(
             tool_name=str(tool_name),
             arguments=arguments if isinstance(arguments, dict) else {},
             configurable=configurable if isinstance(configurable, dict) else {},
         )
+
+        res_meta: Dict[str, Any] = {}
+        turn_cits = get_turn_citations()
+        if turn_cits:
+            res_meta["citations"] = turn_cits
+            clear_turn_citations()
+
         return {
             "jsonrpc": "2.0",
             "id": rpc_id,
@@ -272,6 +284,7 @@ async def call_mcp_tool_endpoint(request: Request) -> Dict[str, Any]:
                         "text": output_text,
                     }
                 ],
+                "_meta": res_meta,
                 "isError": False,
             },
         }

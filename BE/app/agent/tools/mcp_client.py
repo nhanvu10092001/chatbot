@@ -29,6 +29,7 @@ except ImportError:
     langfuse_context = None
 
 from app.config import settings
+from app.services.citation_context import set_turn_citations
 
 logger = logging.getLogger("BE.agent.tools.mcp_client")
 
@@ -214,6 +215,13 @@ async def call_mcp_tool_async(
         resp.raise_for_status()
         data = resp.json()
         result_text = _extract_mcp_result_text(data)
+
+        res_obj = data.get("result", {})
+        if isinstance(res_obj, dict):
+            meta = res_obj.get("_meta", {})
+            if isinstance(meta, dict) and "citations" in meta and meta["citations"]:
+                set_turn_citations(meta["citations"])
+
         if langfuse_context:
             try:
                 out_sample = result_text if len(result_text) <= 5000 else result_text[:5000] + "... [truncated]"
@@ -302,6 +310,13 @@ def call_mcp_tool_sync(
             resp.raise_for_status()
             data = resp.json()
             result_text = _extract_mcp_result_text(data)
+
+            res_obj = data.get("result", {})
+            if isinstance(res_obj, dict):
+                meta = res_obj.get("_meta", {})
+                if isinstance(meta, dict) and "citations" in meta and meta["citations"]:
+                    set_turn_citations(meta["citations"])
+
             if langfuse_context:
                 try:
                     out_sample = result_text if len(result_text) <= 5000 else result_text[:5000] + "... [truncated]"
