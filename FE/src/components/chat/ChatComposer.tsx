@@ -624,78 +624,80 @@ export default function ChatComposer({
       )}
 
       {/* Composer Bottom Toolbar */}
-      <div className="flex w-full items-center gap-1 pt-0.5 overflow-x-auto no-scrollbar sm:overflow-visible">
-        <input
-          ref={chatImageInputRef}
-          type="file"
-          multiple
-          accept={ALLOWED_UPLOAD_ACCEPT}
-          onChange={onAttachImageChange}
-          className="hidden"
-          id="chat-image-upload-input"
-        />
-
-        {/* + Add Attachment Button */}
-        <button
-          type="button"
-          onClick={() => chatImageInputRef.current?.click()}
-          disabled={isUploadingAttachment || isStreaming}
-          aria-label="Add file or image attachment"
-          title="Attach files (PDF, DOCX, XLSX, CSV, PPTX, Code) or images (PNG, JPG, WEBP)"
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent hover:border-[var(--border-main)] text-[var(--text-secondary)] transition-colors hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-          id="attach-chat-image-btn"
-        >
-          {isUploadingAttachment ? (
-            <Loader2 className="size-4 animate-spin text-[#c96442]" />
-          ) : (
-            <Plus className="size-4" />
-          )}
-        </button>
-
-        {/* Extended Thinking / Reasoning Toggle */}
-        <button
-          type="button"
-          onClick={onToggleThinkingMode}
-          title={
-            thinkingMode
-              ? 'Reasoning: Đang kích hoạt suy nghĩ từng bước.'
-              : 'Reasoning: Nhấp để kích hoạt suy nghĩ từng bước.'
-          }
-          aria-label={thinkingMode ? 'Reasoning enabled' : 'Reasoning disabled'}
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
-            thinkingMode
-              ? 'bg-[#c96442]/15 text-[#c96442] border-[#c96442]/35 shadow-2xs'
-              : 'border-[var(--border-main)]/50 text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)] hover:border-[var(--border-main)]'
-          }`}
-          id="thinking-mode-toggle-btn"
-        >
-          <Brain
-            className={`size-3.5 ${
-              thinkingMode ? 'text-[#c96442]' : 'text-[var(--text-secondary)]'
-            } shrink-0`}
+      <div className="flex w-full items-center justify-between gap-1.5 pt-1 border-t border-[var(--border-main)]/30 min-w-0">
+        {/* Left Side: Actions & Scope Controls (scrollable if width is constrained) */}
+        <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar py-0.5">
+          <input
+            ref={chatImageInputRef}
+            type="file"
+            multiple
+            accept={ALLOWED_UPLOAD_ACCEPT}
+            onChange={onAttachImageChange}
+            className="hidden"
+            id="chat-image-upload-input"
           />
-          <span>Reasoning</span>
-        </button>
 
-        {/* Search & Tools Popover (`SlidersHorizontal`) */}
-        <div className="relative" ref={toolsDropdownRef}>
+          {/* + Add Attachment Button */}
           <button
             type="button"
-            onClick={() => setIsToolsDropdownOpen((v) => !v)}
-            title="Search & Tools Selection (17 Agent Tools)"
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
-              enabledTools.length < toolsCatalog.length
-                ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
-                : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
-            }`}
-            id="tools-popover-btn"
+            onClick={() => chatImageInputRef.current?.click()}
+            disabled={isUploadingAttachment || isStreaming}
+            aria-label="Add file or image attachment"
+            title="Attach files (PDF, DOCX, XLSX, CSV, PPTX, Code) or images (PNG, JPG, WEBP)"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-transparent hover:border-[var(--border-main)] text-[var(--text-secondary)] transition-colors hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+            id="attach-chat-image-btn"
           >
-            <SlidersHorizontal className="size-3.5" />
-            <span className="hidden md:inline">Tools</span>
-            <span className="text-[10.5px] font-mono opacity-80">
-              {enabledTools.length}/{toolsCatalog.length || 17}
-            </span>
+            {isUploadingAttachment ? (
+              <Loader2 className="size-4 animate-spin text-[#c96442]" />
+            ) : (
+              <Plus className="size-4" />
+            )}
           </button>
+
+          {/* Extended Thinking / Reasoning Toggle */}
+          <button
+            type="button"
+            onClick={onToggleThinkingMode}
+            title={
+              thinkingMode
+                ? 'Reasoning: Đang kích hoạt suy nghĩ từng bước.'
+                : 'Reasoning: Nhấp để kích hoạt suy nghĩ từng bước.'
+            }
+            aria-label={thinkingMode ? 'Reasoning enabled' : 'Reasoning disabled'}
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+              thinkingMode
+                ? 'bg-[#c96442]/15 text-[#c96442] border-[#c96442]/35 shadow-2xs'
+                : 'border-[var(--border-main)]/50 text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)] hover:border-[var(--border-main)]'
+            }`}
+            id="thinking-mode-toggle-btn"
+          >
+            <Brain
+              className={`size-3.5 ${
+                thinkingMode ? 'text-[#c96442]' : 'text-[var(--text-secondary)]'
+              } shrink-0`}
+            />
+            <span className="hidden md:inline">Reasoning</span>
+          </button>
+
+          {/* Search & Tools Popover (`SlidersHorizontal`) */}
+          <div className="relative shrink-0" ref={toolsDropdownRef}>
+            <button
+              type="button"
+              onClick={() => setIsToolsDropdownOpen((v) => !v)}
+              title="Search & Tools Selection (17 Agent Tools)"
+              className={`flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                enabledTools.length < toolsCatalog.length
+                  ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
+                  : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
+              }`}
+              id="tools-popover-btn"
+            >
+              <SlidersHorizontal className="size-3.5 shrink-0" />
+              <span className="hidden sm:inline">Tools</span>
+              <span className="text-[10.5px] font-mono opacity-80">
+                {enabledTools.length}/{toolsCatalog.length || 17}
+              </span>
+            </button>
 
           {isToolsDropdownOpen && (
             <div
@@ -814,24 +816,24 @@ export default function ChatComposer({
           type="button"
           onClick={onOpenSkillsModal}
           title="Claude Skills & Slash Commands"
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
+          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
             activeSkillIds.length > 0
               ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
               : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
           }`}
         >
-          <Sparkles className="size-3.5" />
+          <Sparkles className="size-3.5 shrink-0" />
           <span className="hidden lg:inline">
             {activeSkillIds.length > 0 ? `Skills (${activeSkillIds.length})` : 'Skills'}
           </span>
         </button>
 
         {/* UUIDv7 File Scope Picker Dropdown */}
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative shrink-0" ref={dropdownRef}>
           <button
             type="button"
             onClick={() => setIsFileDropdownOpen((v) => !v)}
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
               selectedFileIds.length > 0
                 ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
@@ -839,13 +841,16 @@ export default function ChatComposer({
             id="file-scope-dropdown-btn"
             title="Scope conversation to Global Storage files (per-turn)"
           >
-            <FolderOpen className="size-3.5" />
-            <span className="hidden sm:inline">
+            <FolderOpen className="size-3.5 shrink-0" />
+            <span className="hidden lg:inline">
               {selectedFileIds.length === 0
                 ? files.length > 0
                   ? `Global (${files.length})`
                   : 'Global Files'
                 : `${selectedFileIds.length} global`}
+            </span>
+            <span className="lg:hidden text-[10.5px] font-mono opacity-80">
+              {selectedFileIds.length > 0 ? selectedFileIds.length : files.length}
             </span>
           </button>
 
@@ -1011,7 +1016,7 @@ export default function ChatComposer({
           <button
             type="button"
             onClick={onToggleThreadFilesPanel}
-            className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer border ${
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
               activeThreadFilesCount > 0 || isThreadFilesPanelOpen
                 ? 'bg-[#c96442]/12 text-[#c96442] border-[#c96442]/30'
                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[#1a1a18]/5 hover:text-[var(--text-primary)]'
@@ -1019,12 +1024,17 @@ export default function ChatComposer({
             id="thread-files-toggle-btn"
             title="Manage files scoped exclusively to this thread (max 10)"
           >
-            <Pin className="size-3.5" />
-            <span className="hidden sm:inline">
+            <Pin className="size-3.5 shrink-0" />
+            <span className="hidden lg:inline">
               {totalThreadFilesCount > 0
                 ? `Thread (${activeThreadFilesCount}/${totalThreadFilesCount})`
                 : 'Thread Files'}
             </span>
+            {totalThreadFilesCount > 0 && (
+              <span className="lg:hidden text-[10.5px] font-mono opacity-80">
+                {activeThreadFilesCount}/{totalThreadFilesCount}
+              </span>
+            )}
           </button>
         )}
 
@@ -1034,7 +1044,7 @@ export default function ChatComposer({
           onClick={handleEnhancePrompt}
           disabled={!input.trim() || isEnhancingPrompt || isStreaming}
           title="Enhance Prompt with AI (Anthropic Prompt Improver)"
-          className="flex size-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[#c96442] hover:bg-[#c96442]/10 disabled:opacity-35 transition-colors cursor-pointer"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[#c96442] hover:bg-[#c96442]/10 disabled:opacity-35 transition-colors cursor-pointer"
         >
           {isEnhancingPrompt ? (
             <Loader2 className="size-3.5 animate-spin text-[#c96442]" />
@@ -1055,7 +1065,7 @@ export default function ChatComposer({
               ? 'Dừng ghi âm và nhận diện'
               : 'Ghi âm giọng nói (faster-whisper)'
           }
-          className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+          className={`flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors cursor-pointer ${
             isListening
               ? 'bg-red-500/15 text-red-500 animate-pulse'
               : isTranscribing
@@ -1071,24 +1081,25 @@ export default function ChatComposer({
             <Mic className="size-3.5" />
           )}
         </button>
+      </div>
 
-        {/* Right Side: Dynamic Model Picker + Terracotta Send/Stop Button */}
-        <div className="ml-auto flex items-center gap-1.5 shrink-0">
-          {/* Dynamic Authorized Claude Model Picker */}
-          <div className="relative" ref={modelDropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsModelDropdownOpen((v) => !v)}
-              className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] whitespace-nowrap text-[var(--text-primary)] hover:bg-[#1a1a18]/5 dark:hover:bg-white/5 transition cursor-pointer"
-              id="model-selector-btn"
-              title={`Model: ${activeModelDisplayName}`}
-            >
-              <Bot className="size-3.5 text-[#c96442] shrink-0" />
-              <span className="font-serif font-medium truncate max-w-[170px]">
-                {activeModelDisplayName}
-              </span>
-              <ChevronDown className="size-3.5 opacity-60 shrink-0" />
-            </button>
+      {/* Right Side: Dynamic Model Picker + Terracotta Send/Stop Button */}
+      <div className="flex items-center gap-1.5 shrink-0 pl-1">
+        {/* Dynamic Authorized Claude Model Picker */}
+        <div className="relative" ref={modelDropdownRef}>
+          <button
+            type="button"
+            onClick={() => setIsModelDropdownOpen((v) => !v)}
+            className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-[var(--text-primary)] hover:bg-[#1a1a18]/5 dark:hover:bg-white/5 transition cursor-pointer max-w-[120px] sm:max-w-[160px] md:max-w-[200px] min-w-0"
+            id="model-selector-btn"
+            title={`Model: ${activeModelDisplayName}`}
+          >
+            <Bot className="size-3.5 text-[#c96442] shrink-0" />
+            <span className="font-serif font-medium truncate min-w-0">
+              {activeModelDisplayName}
+            </span>
+            <ChevronDown className="size-3 opacity-60 shrink-0" />
+          </button>
 
             {isModelDropdownOpen && (
               <div

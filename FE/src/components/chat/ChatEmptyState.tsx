@@ -65,7 +65,7 @@ export default function ChatEmptyState({
 }: ChatEmptyStateProps) {
   return (
     <div className="flex grow flex-col items-center justify-center px-4 pb-14 overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch gap-5">
+      <div className="mx-auto flex w-full max-w-2xl lg:max-w-3xl flex-col items-stretch gap-5">
         {/* Signature Claude Greeting */}
         <p className="flex items-center justify-center gap-3 font-serif text-3xl text-[var(--text-primary)] sm:text-4xl tracking-[-0.015em] text-center">
           <Sparkle className="size-7 fill-[#c96442] text-[#c96442] shrink-0" />
