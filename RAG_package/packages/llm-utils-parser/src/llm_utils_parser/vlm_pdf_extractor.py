@@ -56,12 +56,15 @@ class VLMPDFExtractor:
         dpi: int = 150,
         max_concurrency: int = 8,
         max_pages: int = 200,
+        timeout: float = 45.0,
     ):
         self.llm = llm
         self.llm_config = llm_config
         self.dpi = dpi
         self.max_concurrency = max(1, max_concurrency)
         self.max_pages = max_pages
+        self.timeout = timeout
+        self._circuit_broken = False
 
     def _get_llm(self):
         if self.llm is not None:
@@ -82,8 +85,7 @@ class VLMPDFExtractor:
         semaphore: asyncio.Semaphore,
         page_num: int,
         img_bytes: bytes,
-        fallback_text: str,
-    ) -> Tuple[int, str, bool]:
+    ) -> Tuple[int, str]:
         """Invoke VLM asynchronously for a single page image under a concurrency semaphore."""
         async with semaphore:
             llm = self._get_llm()
@@ -104,9 +106,11 @@ class VLMPDFExtractor:
             try:
                 # Prefer async ainvoke if available, otherwise dispatch invoke to thread
                 if hasattr(llm, "ainvoke"):
-                    resp = await llm.ainvoke([msg])
+                    coro = llm.ainvoke([msg])
                 else:
-                    resp = await asyncio.to_thread(llm.invoke, [msg])
+                    coro = asyncio.to_thread(llm.invoke, [msg])
+
+                resp = await asyncio.wait_for(coro, timeout=self.timeout)
 
                 content = resp.content
                 if isinstance(content, list):
@@ -122,13 +126,11 @@ class VLMPDFExtractor:
 
                 cleaned = _clean_markdown_output(raw_text)
                 if cleaned:
-                    return page_num, cleaned, True
+                    return page_num, cleaned
+                raise RuntimeError(f"Mô hình trả về nội dung rỗng cho trang {page_num}")
             except Exception as e:
-                logger.warning(
-                    f"VLM async parse failed for page {page_num}: {e}, using fallback digital text"
-                )
-
-            return page_num, fallback_text.strip(), False
+                logger.error(f"VLM parse failed for page {page_num}: {e}")
+                raise RuntimeError(f"Lỗi khi xử lý trang {page_num} bằng mô hình: {e}") from e
 
     async def aextract_bytes(
         self, pdf_bytes: bytes, filename: str = "document.pdf"
@@ -145,21 +147,20 @@ class VLMPDFExtractor:
             f"dpi={self.dpi}, coroutine_concurrency={self.max_concurrency})..."
         )
 
-        pages_payload: List[Tuple[int, bytes, str]] = []
+        pages_payload: List[Tuple[int, bytes]] = []
         for i in range(total_pages):
             page = doc[i]
             page_num = i + 1
             pix = page.get_pixmap(dpi=self.dpi)
             img_bytes = pix.tobytes("png")
-            fallback_text = page.get_text()
-            pages_payload.append((page_num, img_bytes, fallback_text))
+            pages_payload.append((page_num, img_bytes))
 
         doc.close()
 
         semaphore = asyncio.Semaphore(self.max_concurrency)
         tasks = [
-            self._aprocess_single_page(semaphore, p_num, img_b, fb)
-            for p_num, img_b, fb in pages_payload
+            self._aprocess_single_page(semaphore, p_num, img_b)
+            for p_num, img_b in pages_payload
         ]
 
         page_results = await asyncio.gather(*tasks)
@@ -168,14 +169,7 @@ class VLMPDFExtractor:
         page_results.sort(key=lambda r: r[0])
 
         ordered_page_contents = []
-        vlm_success_count = 0
-        fallback_count = 0
-
-        for p_num, text, is_success in page_results:
-            if is_success:
-                vlm_success_count += 1
-            else:
-                fallback_count += 1
+        for p_num, text in page_results:
             if text:
                 ordered_page_contents.append(f"<!-- Page {p_num} -->\n{text}")
 
@@ -192,8 +186,8 @@ class VLMPDFExtractor:
             "extractor": "vlm_pdf",
             "model": str(model_name or "vlm"),
             "pages": total_pages,
-            "vlm_success_count": vlm_success_count,
-            "fallback_count": fallback_count,
+            "vlm_success_count": len(page_results),
+            "fallback_count": 0,
             "coroutine_concurrency": self.max_concurrency,
             "extraction_time_ms": elapsed_ms,
             "ocr_used": True,
@@ -201,8 +195,8 @@ class VLMPDFExtractor:
         }
 
         logger.info(
-            f"Async VLM PDF extraction completed for '{filename}': {vlm_success_count}/{total_pages} pages parsed via VLM, "
-            f"{fallback_count} fallbacks in {elapsed_ms}ms (concurrency={self.max_concurrency})."
+            f"Async VLM PDF extraction completed for '{filename}': {len(page_results)}/{total_pages} pages parsed via VLM "
+            f"in {elapsed_ms}ms (concurrency={self.max_concurrency})."
         )
 
         return full_markdown, meta

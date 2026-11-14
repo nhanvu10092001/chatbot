@@ -194,24 +194,7 @@ def _process_and_store_uploaded_file(
         db=db,
     )
 
-    # 4. Dispatch async extraction & indexing task via Kafka (non-blocking if Kafka is down)
-    user_llm_cfg = None
-    if uid:
-        try:
-            from app.services.llm_provider_service import get_user_llm_config
-
-            cfg = get_user_llm_config(uid)
-            if cfg and cfg.get("provider") and cfg.get("model"):
-                user_llm_cfg = {
-                    "provider": cfg["provider"],
-                    "model": cfg["model"],
-                    "api_key": cfg.get("api_key") or "",
-                    "host": cfg.get("host") or "",
-                    "temperature": 0.0,
-                }
-        except Exception as e:
-            logger.debug(f"Failed to lookup user LLM config for file {file_id}: {e}")
-
+    # 4. Dispatch async extraction & indexing task via Kafka (worker reads user LLM directly from DB)
     kafka_dispatched = False
     try:
         correlation_id = get_mq_producer().send_index_task(
@@ -220,8 +203,8 @@ def _process_and_store_uploaded_file(
             filename=filename,
             file_type=file_type,
             mime_type=mime_type,
-            llm_config=user_llm_cfg,
-            parsing_strategy="vlm" if (user_llm_cfg and ext == ".pdf") else None,
+            llm_config=None,
+            parsing_strategy="vlm" if ext == ".pdf" else None,
         )
         kafka_dispatched = True
         logger.info(
