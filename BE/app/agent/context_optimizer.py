@@ -532,11 +532,16 @@ def format_passages_xml(
     filter_file_ids: Optional[List[str]] = None,
     reranker: Optional[str] = None,
     apply_lost_in_the_middle: bool = True,
+    include_scores: bool = False,
 ) -> str:
     """Formats retrieved passages into clean, token-efficient XML tags.
 
     XML tags (`<passage ...>`) consume 15-20% fewer tokens than repeated markdown headers
     and provide unambiguous semantic boundary delimiters for modern LLMs.
+
+    By default (`include_scores=False`), raw rerank, RRF, MMR, and similarity scores are
+    omitted from the LLM prompt to eliminate token bloat and prevent model attention bias,
+    while full score metadata is preserved in tool `_meta` for frontend citation display.
     """
     if not passages:
         filter_note = ""
@@ -560,7 +565,7 @@ def format_passages_xml(
         header_parts.append(f"Filter file_ids: {filter_file_ids}")
     elif filter_filename:
         header_parts.append(f"Filter: file='{filter_filename}'")
-    if reranker:
+    if reranker and include_scores:
         header_parts.append(f"Reranker: {reranker}")
 
     header_str = " | ".join(header_parts)
@@ -576,14 +581,15 @@ def format_passages_xml(
         score_attrs = []
         if file_id:
             score_attrs.append(f'file_id="{file_id}"')
-        if p.get("rerank_score") is not None:
-            score_attrs.append(f'rerank="{p["rerank_score"]:.4f}"')
-        if p.get("mmr_rank") is not None:
-            score_attrs.append(f'mmr_rank="{p["mmr_rank"]}"')
-        if p.get("hybrid_rrf_score") is not None:
-            score_attrs.append(f'rrf="{p["hybrid_rrf_score"]:.4f}"')
-        elif p.get("relevance_score") is not None:
-            score_attrs.append(f'sim="{p["relevance_score"]:.4f}"')
+        if include_scores:
+            if p.get("rerank_score") is not None:
+                score_attrs.append(f'rerank="{p["rerank_score"]:.4f}"')
+            if p.get("mmr_rank") is not None:
+                score_attrs.append(f'mmr_rank="{p["mmr_rank"]}"')
+            if p.get("hybrid_rrf_score") is not None:
+                score_attrs.append(f'rrf="{p["hybrid_rrf_score"]:.4f}"')
+            elif p.get("relevance_score") is not None:
+                score_attrs.append(f'sim="{p["relevance_score"]:.4f}"')
 
         score_attr_str = (" " + " ".join(score_attrs)) if score_attrs else ""
 

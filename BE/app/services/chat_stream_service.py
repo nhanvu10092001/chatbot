@@ -19,6 +19,10 @@ from app.const import (
 )
 from app.services.langfuse_service import flush_langfuse, get_langfuse_callback_handler, is_langfuse_enabled
 from app.agent.patch_langchain import apply_langchain_patches
+from app.services.citation_context import (
+    clear_turn_citations,
+    get_turn_citations,
+)
 
 try:
     from langfuse.decorators import observe, langfuse_context
@@ -989,6 +993,7 @@ async def stream_chat_to_ws(
 
         accumulated_agent_text = ""
         accumulated_citations: List[dict[str, Any]] = []
+        clear_turn_citations()
         agent_splitter = ThinkingTagSplitter()
 
         agent_config: dict[str, Any] = {
@@ -1146,7 +1151,15 @@ async def stream_chat_to_ws(
                             output_str = safe_json_dumps(raw_output)
 
                     if tool_name == "search_documents" or "<passage" in output_str:
-                        parsed_cits = _parse_citations_from_output(output_str)
+                        # 1. Prefer structured citations from tool / MCP _meta context (scores preserved out-of-prompt)
+                        turn_cits = get_turn_citations()
+                        if turn_cits:
+                            parsed_cits = turn_cits
+                            clear_turn_citations()
+                        else:
+                            # Fallback parser if legacy XML attributes contain scores
+                            parsed_cits = _parse_citations_from_output(output_str)
+
                         if parsed_cits:
                             accumulated_citations.extend(parsed_cits)
                             await websocket.send_json(
