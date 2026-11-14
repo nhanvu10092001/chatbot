@@ -41,6 +41,7 @@ Graph subagent::
 from .factory import create_simple_subagent, create_react_subagent, create_graph_subagent
 from .registry import SubagentRegistry
 from .tool_wrapper import SubagentTool
+from .prompts import ReviewResult
 from . import prompts
 
 __version__ = "0.1.0"
@@ -51,5 +52,6 @@ __all__ = [
     "create_graph_subagent",
     "SubagentRegistry",
     "SubagentTool",
+    "ReviewResult",
     "prompts",
 ]

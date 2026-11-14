@@ -12,7 +12,6 @@ This significantly improves answer quality at the cost of ~2-3x latency.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import time
@@ -174,41 +173,29 @@ Context:
 
 Answer: {answer}"""
 
-        if hasattr(self.llm, "with_structured_output"):
-            try:
-                structured_llm = self.llm.with_structured_output(HallucinationCheckResult)
-                res = await structured_llm.ainvoke(prompt)
-                grounded = getattr(res, "grounded", True) if not isinstance(res, dict) else res.get("grounded", True)
-                confidence = getattr(res, "confidence", 0.5) if not isinstance(res, dict) else res.get("confidence", 0.5)
-                reasoning = getattr(res, "reasoning", "") if not isinstance(res, dict) else res.get("reasoning", "")
-                return {
-                    "is_grounded": grounded,
-                    "confidence": confidence,
-                    "reasoning": reasoning,
-                }
-            except Exception as e:
-                logger.warning("Structured hallucination check failed: %s, using fallback", e)
+        if not hasattr(self.llm, "with_structured_output"):
+            raise NotImplementedError(
+                f"LLM {type(self.llm).__name__} does not support .with_structured_output."
+            )
 
         try:
-            response = await self.llm.ainvoke(prompt)
-            text = response.content if hasattr(response, "content") else str(response)
-            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+            structured_llm = self.llm.with_structured_output(HallucinationCheckResult)
+            if hasattr(structured_llm, "ainvoke"):
+                res = await structured_llm.ainvoke(prompt)
+            else:
+                res = await asyncio.to_thread(structured_llm.invoke, prompt)
 
-            # Try parse JSON
-            if "```" in text:
-                match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
-                if match:
-                    text = match.group(1)
-
-            result = json.loads(text.strip())
+            grounded = getattr(res, "grounded", True) if not isinstance(res, dict) else res.get("grounded", True)
+            confidence = getattr(res, "confidence", 0.5) if not isinstance(res, dict) else res.get("confidence", 0.5)
+            reasoning = getattr(res, "reasoning", "") if not isinstance(res, dict) else res.get("reasoning", "")
             return {
-                "is_grounded": result.get("grounded", True),
-                "confidence": result.get("confidence", 0.5),
-                "reasoning": result.get("reasoning", ""),
+                "is_grounded": grounded,
+                "confidence": confidence,
+                "reasoning": reasoning,
             }
         except Exception as e:
-            logger.warning("Hallucination check failed: %s", e)
-            return {"is_grounded": True, "confidence": 0.5, "reasoning": "Check failed"}
+            logger.warning("Structured hallucination check failed: %s", e)
+            return {"is_grounded": True, "confidence": 0.5, "reasoning": f"Check failed: {e}"}
 
 
 class AdaptiveRAGPipeline:
