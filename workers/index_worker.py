@@ -67,26 +67,42 @@ class IndexWorker(BaseWorker):
             )
         return self._s3_client
 
-    def _is_file_cancelled_or_deleted(self, file_id: str) -> bool:
-        """Check if file has been deleted or marked for deletion in DB."""
+    def _get_file_db_status(self, file_id: str) -> Optional[str]:
+        """Fetch current file status from DB."""
         if not file_id:
-            return False
+            return None
         try:
             from app.database import SessionLocal
             from app.models import StorageFile
 
             with SessionLocal() as db:
                 f = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
-                if f and getattr(f, "status", None) in ("deleting", "deleted"):
-                    return True
+                if f:
+                    return getattr(f, "status", None)
         except Exception as e:
             logger.debug(f"Could not verify file status from DB for {file_id}: {e}")
-        return False
+        return None
+
+    def _is_file_cancelled_or_deleted(self, file_id: str) -> bool:
+        """Check if file has been deleted or marked for deletion in DB."""
+        status = self._get_file_db_status(file_id)
+        return status in ("deleting", "deleted")
 
     def should_skip(self, data: dict) -> bool:
-        """Skip indexing task if the document was already deleted/cancelled before processing."""
+        """Skip indexing task if the document was already deleted/cancelled or already indexed."""
         doc_id = str(data.get("doc_id", ""))
-        return self._is_file_cancelled_or_deleted(doc_id)
+        status = self._get_file_db_status(doc_id)
+        if status in ("deleting", "deleted"):
+            logger.info(
+                f"Skipping task for doc_id={doc_id} because file status is '{status}'."
+            )
+            return True
+        if status == "indexed":
+            logger.info(
+                f"Skipping task for doc_id={doc_id} because file is already indexed in DB."
+            )
+            return True
+        return False
 
     def _get_file_from_minio(self, minio_key: str) -> Optional[bytes]:
         """Fetch file bytes from MinIO. Returns None if object does not exist."""
@@ -487,12 +503,18 @@ class IndexWorker(BaseWorker):
             f"strategy={parsing_strategy or 'auto'})..."
         )
 
-        # Pre-check: if document was deleted or marked for deletion in DB, skip indexing
-        if self._is_file_cancelled_or_deleted(doc_id):
+        # Pre-check: if document was deleted, cancelled, or already indexed in DB, skip indexing
+        status = self._get_file_db_status(doc_id)
+        if status in ("deleting", "deleted"):
             logger.info(
                 f"File {doc_id} ('{filename}') was deleted or marked for deletion prior to indexing. Skipping."
             )
             return {"status": "skipped", "reason": "file_deleted_or_cancelled"}
+        if status == "indexed":
+            logger.info(
+                f"File {doc_id} ('{filename}') is already indexed in DB. Skipping redundant run."
+            )
+            return {"status": "skipped", "reason": "already_indexed"}
 
         # 1. Fetch raw file bytes from MinIO
         file_bytes = self._get_file_from_minio(minio_key)
@@ -650,6 +672,9 @@ def main():
         mq_type=worker_settings.mq_type,
         mq_broker_url=worker_settings.mq_broker_url,
         queue_name=worker_settings.mq_index_topic,
+        max_poll_interval_ms=worker_settings.kafka_max_poll_interval_ms,
+        max_poll_records=worker_settings.kafka_max_poll_records,
+        session_timeout_ms=worker_settings.kafka_session_timeout_ms,
     )
 
     worker = IndexWorker(consumer)

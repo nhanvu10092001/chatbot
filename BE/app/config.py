@@ -209,7 +209,7 @@ class Settings:
         self.mcp_timeout = float(
             os.getenv("MCP_TIMEOUT")
             or mcp_dict.get("timeout")
-            or 120.0
+            or 300.0
         )
         self.mcp_fallback_local = _parse_bool(
             os.getenv("MCP_FALLBACK_LOCAL")

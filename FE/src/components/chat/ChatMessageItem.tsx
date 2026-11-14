@@ -29,8 +29,7 @@ import {
   ToolCallState,
 } from '../../types';
 import MarkdownRenderer from '../MarkdownRenderer';
-import { ToolCallGroup } from '../ToolCallGroup';
-import ThinkingPanel from '../ThinkingPanel';
+import AgentProcessPanel from './AgentProcessPanel';
 import {
   formatBytes,
   getFileFormatBadge,
@@ -305,27 +304,19 @@ export default function ChatMessageItem({
       ) : (
         /* Assistant Message (Unboxed on Parchment Canvas) */
         <div className="flex flex-col">
-          {/* Tool Calls Accordion */}
-          {message.toolCalls &&
-            typeof message.toolCalls === 'object' &&
-            Object.keys(message.toolCalls).length > 0 && (
-              <div className="mb-2">
-                <ToolCallGroup
-                  toolCalls={message.toolCalls as Record<number, ToolCallState>}
-                  isStreaming={isStreaming && isLastMessage}
-                  onOpenArtifact={onOpenArtifact}
-                  apiBase={apiBase}
-                  threadId={message.session_id}
-                />
-              </div>
-            )}
-
-          {/* Thinking Accordion */}
-          {message.thinking && (
-            <ThinkingPanel
-              thinking={message.thinking}
+          {/* Unified Agent Process (Thinking + Tool Calls Loop) */}
+          {((message.agentSteps && message.agentSteps.length > 0) ||
+            Boolean(message.thinking) ||
+            (message.toolCalls && Object.keys(message.toolCalls).length > 0)) && (
+            <AgentProcessPanel
+              steps={message.agentSteps}
+              legacyThinking={message.thinking}
+              legacyToolCalls={message.toolCalls as Record<number, ToolCallState> | undefined}
               isStreaming={isStreaming && isLastMessage}
               hasContent={Boolean(message.content && message.content.trim().length > 0)}
+              onOpenArtifact={onOpenArtifact}
+              apiBase={apiBase}
+              threadId={message.session_id}
             />
           )}
 
@@ -334,6 +325,7 @@ export default function ChatMessageItem({
             isLastMessage &&
             !message.content &&
             !message.thinking &&
+            (!message.agentSteps || message.agentSteps.length === 0) &&
             (!message.toolCalls || Object.keys(message.toolCalls).length === 0) && (
               <div className="flex items-center gap-2 py-2 text-sm text-[var(--text-secondary)] font-serif italic">
                 <Sparkle className="size-4 fill-[#c96442] text-[#c96442] animate-spin" />

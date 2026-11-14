@@ -276,12 +276,35 @@ export interface DailyTaskItem {
   created_at?: string;
 }
 
+export type AgentStepType = 'thinking' | 'tool_call';
+
+export interface ThinkingStep {
+  id: string;
+  type: 'thinking';
+  content: string;
+  status: 'streaming' | 'completed';
+  startTime?: number;
+  endTime?: number;
+}
+
+export interface ToolCallStep {
+  id: string;
+  type: 'tool_call';
+  toolIndex?: number;
+  toolCall: ToolCallState;
+  status: 'calling' | 'executing' | 'completed' | 'error';
+}
+
+export type AgentStep = ThinkingStep | ToolCallStep;
+
 export interface Message {
   id: string;
+  session_id?: string;
   role: Role;
   content: string;
   thinking?: string;
   toolCalls?: Record<number, ToolCallState>;
+  agentSteps?: AgentStep[];
   citations?: Citation[];
   attachments?: ChatAttachment[];
   selectedFileIds?: string[];

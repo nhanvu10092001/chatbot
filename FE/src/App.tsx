@@ -1212,10 +1212,13 @@ export default function App() {
     let accumulatedThinking = '';
     let accumulatedCitations: import('./types').Citation[] = [];
     const currentToolCalls: Record<number, ToolCallState> = {};
+    const currentSteps: import('./types').AgentStep[] = [];
 
     const updateSessionMessages = () => {
       const toolCallsSnapshot =
         Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+      const stepsSnapshot =
+        currentSteps.length > 0 ? [...currentSteps] : undefined;
 
       setSessions((prevSessions) => {
         const next = prevSessions.map((s) => {
@@ -1229,6 +1232,7 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(toolCallsSnapshot ? { toolCalls: toolCallsSnapshot } : {}),
+                    ...(stepsSnapshot ? { agentSteps: stepsSnapshot } : {}),
                     ...(accumulatedCitations.length > 0
                       ? { citations: [...accumulatedCitations] }
                       : {}),
@@ -1262,8 +1266,20 @@ export default function App() {
         }
       }
 
+      for (const step of currentSteps) {
+        if (step.type === 'thinking' && step.status === 'streaming') {
+          step.status = 'completed';
+          step.endTime = Date.now();
+        } else if (step.type === 'tool_call' && step.status !== 'completed' && step.status !== 'error') {
+          step.status = 'completed';
+          step.toolCall.status = 'completed';
+        }
+      }
+
       const finalToolCallsSnapshot =
         Object.keys(currentToolCalls).length > 0 ? { ...currentToolCalls } : undefined;
+      const finalStepsSnapshot =
+        currentSteps.length > 0 ? [...currentSteps] : undefined;
 
       // Auto-open Claude Artifact or Sandbox file created in this turn
       const { artifacts } = extractArtifactsFromContent(accumulatedText);
@@ -1319,6 +1335,7 @@ export default function App() {
                     content: accumulatedText,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(finalToolCallsSnapshot ? { toolCalls: finalToolCallsSnapshot } : {}),
+                    ...(finalStepsSnapshot ? { agentSteps: finalStepsSnapshot } : {}),
                     ...(accumulatedCitations.length > 0
                       ? { citations: [...accumulatedCitations] }
                       : {}),
@@ -1371,6 +1388,11 @@ export default function App() {
       const msgType = parsed.type;
 
       if (msgType === 'text_delta') {
+        const lastStep = currentSteps[currentSteps.length - 1];
+        if (lastStep && lastStep.type === 'thinking' && lastStep.status === 'streaming') {
+          lastStep.status = 'completed';
+          lastStep.endTime = Date.now();
+        }
         const chunkText = parsed.content || parsed.text || '';
         accumulatedText += chunkText;
         updateSessionMessages();
@@ -1388,8 +1410,31 @@ export default function App() {
       } else if (msgType === 'thinking_delta') {
         const chunkThinking = parsed.content || '';
         accumulatedThinking += chunkThinking;
+
+        const lastStep = currentSteps[currentSteps.length - 1];
+        if (lastStep && lastStep.type === 'thinking' && lastStep.status === 'streaming') {
+          lastStep.content += chunkThinking;
+        } else {
+          if (lastStep && lastStep.type === 'thinking' && lastStep.status === 'streaming') {
+            lastStep.status = 'completed';
+            lastStep.endTime = Date.now();
+          }
+          currentSteps.push({
+            id: `step-thinking-${Date.now()}-${currentSteps.length}`,
+            type: 'thinking',
+            content: chunkThinking,
+            status: 'streaming',
+            startTime: Date.now(),
+          });
+        }
         updateSessionMessages();
       } else if (msgType === 'tool_call_delta') {
+        const lastStep = currentSteps[currentSteps.length - 1];
+        if (lastStep && lastStep.type === 'thinking' && lastStep.status === 'streaming') {
+          lastStep.status = 'completed';
+          lastStep.endTime = Date.now();
+        }
+
         const index = parsed.index ?? 0;
         const existing = currentToolCalls[index] || { args: '', status: 'calling' };
         currentToolCalls[index] = {
@@ -1399,14 +1444,50 @@ export default function App() {
           args: existing.args + (parsed.args || ''),
           status: existing.status === 'completed' ? 'completed' : 'calling',
         };
+
+        let toolStep = currentSteps.find(
+          (s): s is import('./types').ToolCallStep =>
+            s.type === 'tool_call' &&
+            (s.toolIndex === index ||
+              (Boolean(s.toolCall.id) && s.toolCall.id === currentToolCalls[index].id))
+        );
+        if (!toolStep) {
+          toolStep = {
+            id: `step-tool-${index}-${Date.now()}`,
+            type: 'tool_call',
+            toolIndex: index,
+            toolCall: { ...currentToolCalls[index] },
+            status: currentToolCalls[index].status,
+          };
+          currentSteps.push(toolStep);
+        } else {
+          toolStep.toolCall = { ...currentToolCalls[index] };
+          toolStep.status = currentToolCalls[index].status;
+        }
         updateSessionMessages();
       } else if (msgType === 'tool_call_executing') {
+        const lastStep = currentSteps[currentSteps.length - 1];
+        if (lastStep && lastStep.type === 'thinking' && lastStep.status === 'streaming') {
+          lastStep.status = 'completed';
+          lastStep.endTime = Date.now();
+        }
+
         let targetIndex: number | null = null;
         for (const [k, v] of Object.entries(currentToolCalls)) {
           const idx = Number(k);
           if ((v as any).runId === parsed.id || v.id === parsed.id) {
             targetIndex = idx;
             break;
+          }
+        }
+        if (targetIndex === null) {
+          // Prioritize matching tools in 'calling' state first to avoid colliding with another executing tool of the same name
+          for (const [k, v] of Object.entries(currentToolCalls)) {
+            const idx = Number(k);
+            if (v.name === parsed.name && v.status === 'calling') {
+              targetIndex = idx;
+              break;
+            }
           }
         }
         if (targetIndex === null) {
@@ -1427,11 +1508,32 @@ export default function App() {
         currentToolCalls[targetIndex] = {
           ...existing,
           id: existing.id || parsed.id,
-          ...(parsed.id ? { runId: parsed.id } : {}),
+          runId: parsed.id || (existing as any).runId,
           name: parsed.name || existing.name,
           input: parsed.input || existing.input,
           status: 'executing',
         } as ToolCallState;
+
+        let toolStep = currentSteps.find(
+          (s): s is import('./types').ToolCallStep =>
+            s.type === 'tool_call' &&
+            (s.toolIndex === targetIndex ||
+              (Boolean(parsed.id) &&
+                (s.toolCall.id === parsed.id || (s.toolCall as any).runId === parsed.id)))
+        );
+        if (!toolStep) {
+          toolStep = {
+            id: `step-tool-${targetIndex}-${Date.now()}`,
+            type: 'tool_call',
+            toolIndex: targetIndex,
+            toolCall: { ...currentToolCalls[targetIndex] },
+            status: 'executing',
+          };
+          currentSteps.push(toolStep);
+        } else {
+          toolStep.toolCall = { ...currentToolCalls[targetIndex] };
+          toolStep.status = 'executing';
+        }
         updateSessionMessages();
       } else if (msgType === 'tool_call_end') {
         let targetIndex: number | null = null;
@@ -1461,7 +1563,16 @@ export default function App() {
           }
         }
         if (targetIndex === null) {
-          targetIndex = 0;
+          for (const [k, v] of Object.entries(currentToolCalls)) {
+            const idx = Number(k);
+            if (v.status !== 'completed') {
+              targetIndex = idx;
+              break;
+            }
+          }
+          if (targetIndex === null) {
+            targetIndex = 0;
+          }
         }
         const existing = currentToolCalls[targetIndex] || { args: '', status: 'completed' };
         currentToolCalls[targetIndex] = {
@@ -1469,6 +1580,26 @@ export default function App() {
           status: 'completed',
           output: parsed.output || undefined,
         };
+
+        let toolStep = currentSteps.find(
+          (s): s is import('./types').ToolCallStep =>
+            s.type === 'tool_call' &&
+            (s.toolIndex === targetIndex ||
+              (Boolean(parsed.id) &&
+                (s.toolCall.id === parsed.id || (s.toolCall as any).runId === parsed.id)))
+        );
+        if (toolStep) {
+          toolStep.toolCall = { ...currentToolCalls[targetIndex] };
+          toolStep.status = 'completed';
+        } else {
+          currentSteps.push({
+            id: `step-tool-${targetIndex}-${Date.now()}`,
+            type: 'tool_call',
+            toolIndex: targetIndex,
+            toolCall: { ...currentToolCalls[targetIndex] },
+            status: 'completed',
+          });
+        }
         updateSessionMessages();
       } else if (msgType === 'done') {
         finalizeStream();
@@ -1488,6 +1619,17 @@ export default function App() {
             }
           }
         }
+        for (const step of currentSteps) {
+          if (step.type === 'thinking' && step.status === 'streaming') {
+            step.status = 'completed';
+            step.endTime = Date.now();
+          } else if (step.type === 'tool_call' && step.status !== 'completed') {
+            step.status = 'error';
+            step.toolCall.status = 'error';
+          }
+        }
+        const errorStepsSnapshot =
+          currentSteps.length > 0 ? [...currentSteps] : undefined;
         const errText =
           parsed.error || 'Đã có lỗi xảy ra trong quá trình xử lý. Vui lòng thử lại.';
         if (
@@ -1514,6 +1656,7 @@ export default function App() {
                         error: true,
                         errorMessage: errText,
                         toolCalls: errorToolCalls,
+                        agentSteps: errorStepsSnapshot,
                       }
                     : m
                 ),
