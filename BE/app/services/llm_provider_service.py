@@ -463,6 +463,7 @@ def build_user_langchain_model(
     host: Optional[str] = None,
     temperature: float = 0.7,
     thinking_mode: bool = False,
+    max_tokens: Optional[int] = None,
 ):
     """Instantiate the corresponding LangChain Chat Model for a user."""
     from llm_utils_llm import LLMFactory
@@ -474,6 +475,7 @@ def build_user_langchain_model(
         "host": host,
         "temperature": temperature,
         "thinking_mode": bool(thinking_mode),
+        "max_tokens": max_tokens if max_tokens is not None else 1_000_000,
     }
     return LLMFactory.create_llm(cfg)
 
@@ -512,7 +514,8 @@ def get_user_llm_config(user_id: str, provider_id: Optional[str] = None) -> Opti
 
                 if record and record.provider_id and record.selected_model:
                     meta = SUPPORTED_PROVIDERS.get(record.provider_id, {})
-                    return {
+                    record_configs = record.configs if isinstance(getattr(record, "configs", None), dict) else {}
+                    res_cfg: dict[str, Any] = {
                         "id": record.id,
                         "provider": record.provider_id,
                         "provider_name": meta.get("name", record.provider_id),
@@ -521,8 +524,11 @@ def get_user_llm_config(user_id: str, provider_id: Optional[str] = None) -> Opti
                         "model": record.selected_model,
                         "models_cache": record.models_cache or [],
                         "is_active": bool(record.is_active),
-                        "configs": {},
+                        "configs": record_configs,
                     }
+                    if "max_tokens" in record_configs:
+                        res_cfg["max_tokens"] = int(record_configs["max_tokens"])
+                    return res_cfg
 
                 # Fallback to User table columns if migration hasn't touched this user yet
                 user = db.query(User).filter(User.id == clean_id).first()

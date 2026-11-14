@@ -176,14 +176,17 @@ def get_llm_for_model(
             f"Instantiating LangChain Chat Model for user={clean_uid} | provider={provider} | "
             f"model={effective_model} | host={host} | thinking_mode={thinking_mode}"
         )
-        instance = build_user_langchain_model(
-            provider=provider,
-            model=effective_model,
-            api_key=api_key or None,
-            host=host or None,
-            temperature=target_temp,
-            thinking_mode=thinking_mode,
-        )
+        build_kwargs: Dict[str, Any] = {
+            "provider": provider,
+            "model": effective_model,
+            "api_key": api_key or None,
+            "host": host or None,
+            "temperature": target_temp,
+            "thinking_mode": thinking_mode,
+        }
+        if "max_tokens" in user_cfg:
+            build_kwargs["max_tokens"] = int(user_cfg["max_tokens"])
+        instance = build_user_langchain_model(**build_kwargs)
         _llm_cache[cache_key] = instance
         return instance
 

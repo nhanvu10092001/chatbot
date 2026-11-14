@@ -57,11 +57,13 @@ class LLMFactory:
                 api_key = cfg.get("api_key") or cfg.get("openai_api_key") or config.get("api_key")
                 base_url = cfg.get("base_url") or cfg.get("openai_api_base") or config.get("host")
                 thinking_mode = bool(cfg.get("thinking_mode", config.get("thinking_mode", False)))
+                max_tokens = int(cfg.get("max_tokens") or config.get("max_tokens") or 1_000_000)
 
                 kwargs: Dict[str, Any] = {
                     "model": model,
                     "api_key": api_key or None,
                     "base_url": base_url or None,
+                    "max_tokens": max_tokens,
                 }
                 is_reasoning_model = any(k in model.lower() for k in ("o1", "o3", "reason"))
                 if is_reasoning_model:
@@ -325,11 +327,13 @@ class LLMFactory:
                 temp = float(cfg.get("temperature", config.get("temperature", 0.7)))
                 api_key = cfg.get("api_key") or config.get("api_key") or "not-needed"
                 base_url = cfg.get("host") or cfg.get("base_url") or config.get("host") or "http://localhost:8000/v1"
+                max_tokens = int(cfg.get("max_tokens") or config.get("max_tokens") or 1_000_000)
                 return ChatOpenAI(
                     model=model,
                     temperature=temp,
                     api_key=api_key,
                     base_url=base_url,
+                    max_tokens=max_tokens,
                 )
 
             cls.register_provider("custom_openai", create_custom_openai)

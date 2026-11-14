@@ -209,3 +209,29 @@ def test_user_multiple_providers_linking():
     assert "openai" in rem_ids
 
 
+def test_custom_openai_max_tokens_default():
+    """Verify custom_openai provider defaults max_tokens to 1_000_000."""
+    from llm_utils_llm import LLMFactory
+
+    instance = LLMFactory.create_llm({
+        "provider": "custom_openai",
+        "model": "gemini-3.8-flash-low",
+        "host": "http://localhost:8080/v1",
+    })
+    assert getattr(instance, "max_tokens", None) == 1_000_000
+
+
+def test_custom_openai_max_tokens_override():
+    """Verify custom_openai provider honors custom max_tokens parameter."""
+    from llm_utils_llm import LLMFactory
+
+    instance = LLMFactory.create_llm({
+        "provider": "custom_openai",
+        "model": "gemini-3.8-flash-low",
+        "host": "http://localhost:8080/v1",
+        "max_tokens": 500_000,
+    })
+    assert getattr(instance, "max_tokens", None) == 500_000
+
+
+
