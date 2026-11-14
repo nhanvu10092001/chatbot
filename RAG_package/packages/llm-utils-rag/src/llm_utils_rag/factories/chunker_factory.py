@@ -310,10 +310,10 @@ class ChunkerFactory:
 
                 config = config or {}
                 return ParentChildChunker(
-                    parent_chunk_size=config.get("parent_chunk_size", 2000),
-                    parent_chunk_overlap=config.get("parent_chunk_overlap", 200),
-                    child_chunk_size=config.get("child_chunk_size", 500),
-                    child_chunk_overlap=config.get("child_chunk_overlap", 50),
+                    parent_chunk_size=config.get("parent_chunk_size", 5000),
+                    parent_chunk_overlap=config.get("parent_chunk_overlap", 500),
+                    child_chunk_size=config.get("child_chunk_size", 1000),
+                    child_chunk_overlap=config.get("child_chunk_overlap", 100),
                     config=config,
                 )
 

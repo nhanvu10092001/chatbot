@@ -581,7 +581,11 @@ class IndexWorker(BaseWorker):
                     )
                     from llm_utils_parser.vlm_pdf_extractor import VLMPDFExtractor
 
-                    vlm_extractor = VLMPDFExtractor(llm=user_llm)
+                    vlm_extractor = VLMPDFExtractor(
+                        llm=user_llm,
+                        timeout=worker_settings.vlm_timeout,
+                        max_concurrency=worker_settings.vlm_max_concurrency,
+                    )
                     extracted_text, vlm_meta = vlm_extractor.extract_bytes(
                         file_bytes,
                         filename=filename,
@@ -601,10 +605,10 @@ class IndexWorker(BaseWorker):
                             "chunking_config": {
                                 "provider": "parent_child",
                                 "parent_child": {
-                                    "parent_chunk_size": 2000,
-                                    "parent_chunk_overlap": 200,
-                                    "child_chunk_size": 500,
-                                    "child_chunk_overlap": 50,
+                                    "parent_chunk_size": 5000,
+                                    "parent_chunk_overlap": 500,
+                                    "child_chunk_size": 1000,
+                                    "child_chunk_overlap": 100,
                                 },
                             },
                             "extraction_metadata": {
@@ -638,8 +642,8 @@ class IndexWorker(BaseWorker):
                             "ocr_text": extracted_text[:20000],
                             "chunking": {
                                 "provider": "parent_child",
-                                "parent_chunk_size": 2000,
-                                "child_chunk_size": 500,
+                                "parent_chunk_size": 5000,
+                                "child_chunk_size": 1000,
                                 "child_chunks": chunk_count,
                                 **chunking_meta,
                             },
@@ -677,6 +681,15 @@ class IndexWorker(BaseWorker):
                 "filename": filename,
                 "file_id": doc_id,
                 "collection_name": "documents",
+                "chunking_config": {
+                    "provider": "parent_child",
+                    "parent_child": {
+                        "parent_chunk_size": 5000,
+                        "parent_chunk_overlap": 500,
+                        "child_chunk_size": 1000,
+                        "child_chunk_overlap": 100,
+                    },
+                },
                 "check_cancellation": lambda: self.check_cancellation(doc_id),
             }
         )
@@ -702,7 +715,13 @@ class IndexWorker(BaseWorker):
             "chunk_count": chunk_count,
             "extras": {
                 **extraction_meta,
-                "chunking": chunking_meta,
+                "chunking": {
+                    "provider": "parent_child",
+                    "parent_chunk_size": 5000,
+                    "child_chunk_size": 1000,
+                    "child_chunks": chunk_count,
+                    **chunking_meta,
+                },
             },
         }
 
