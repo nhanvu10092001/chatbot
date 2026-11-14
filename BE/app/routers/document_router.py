@@ -544,6 +544,20 @@ async def delete_uploaded_document(
     # Mark as "deleting" immediately
     update_document_status(str(doc_id), "deleting", db=db)
 
+    # Broadcast deleting event to SSE immediately so UI reflects 'deleting' state in real-time
+    try:
+        from app.services.file_event_bus import broadcast_file_event
+
+        broadcast_file_event(
+            {
+                "file_id": str(doc_id),
+                "task_type": "delete",
+                "status": "deleting",
+            }
+        )
+    except Exception as event_err:
+        logger.debug(f"Failed to broadcast file deleting event for {doc_id}: {event_err}")
+
     # Dispatch async deletion via Kafka, with immediate in-process fallback if Kafka is offline
     dispatched = False
     try:

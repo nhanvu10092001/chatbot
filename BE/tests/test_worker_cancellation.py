@@ -10,7 +10,7 @@ for mod in ("kafka", "kafka.errors", "pika", "pika.exceptions", "redis", "redis.
 import pytest
 from botocore.exceptions import ClientError
 
-from workers.base_worker import BaseWorker
+from workers.base_worker import BaseWorker, TaskCancelledException
 from workers.index_worker import IndexWorker
 from app.schemas.task_messages import TaskType, DocumentStatus, WebhookTaskComplete
 
@@ -90,3 +90,79 @@ def test_base_worker_does_not_retry_or_dlq_on_no_such_key():
     for call in worker._sign_and_send_webhook.call_args_list:
         payload = call[0][0]
         assert payload.get("status") != "failed"
+
+
+def test_index_worker_check_cancellation_raises():
+    mock_consumer = MagicMock()
+    worker = IndexWorker(mock_consumer)
+
+    # 1. Status 'deleting'
+    worker._get_file_db_status = MagicMock(return_value="deleting")
+    with pytest.raises(TaskCancelledException):
+        worker.check_cancellation("doc-del-1")
+
+    # 2. Status '__not_found__' (hard deleted by DeleteWorker)
+    worker._get_file_db_status = MagicMock(return_value="__not_found__")
+    with pytest.raises(TaskCancelledException):
+        worker.check_cancellation("doc-del-2")
+
+    # 3. Status 'processing' (should not raise)
+    worker._get_file_db_status = MagicMock(return_value="processing")
+    worker.check_cancellation("doc-ok")  # No exception raised
+
+
+def test_base_worker_clean_exit_on_task_cancelled_exception():
+    class TestCancelledWorker(BaseWorker):
+        def execute(self, data):
+            raise TaskCancelledException("User requested file deletion")
+
+    mock_consumer = MagicMock()
+    worker = TestCancelledWorker(mock_consumer, topic_name="test.topic")
+    worker._send_to_dlq = MagicMock()
+    worker._sign_and_send_webhook = MagicMock()
+
+    task_data = {
+        "task_type": "index",
+        "doc_id": "doc-cancel-123",
+        "attempt": 1,
+        "max_retries": 3,
+    }
+
+    # Execute _process
+    worker._process(task_data)
+
+    # Should NOT send to DLQ
+    worker._send_to_dlq.assert_not_called()
+
+    # Webhook was only called for initial "processing" (attempt 1), never for "failed" or "indexed"
+    for call in worker._sign_and_send_webhook.call_args_list:
+        payload = call[0][0]
+        assert payload.get("status") not in ("failed", "indexed")
+
+
+def test_indexing_service_sync_aborts_on_cancellation():
+    from llm_utils_rag.services.indexing_service import IndexingService
+
+    service = IndexingService(
+        config={"extraction": {}, "embeddings": {"provider": "dummy"}}
+    )
+
+    cancel_called = []
+
+    def mock_check_cancellation():
+        cancel_called.append(True)
+        raise TaskCancelledException("Aborted by test")
+
+    context = {
+        "action": "index",
+        "text_content": "Some text content to index",
+        "filename": "test.txt",
+        "file_id": "test-uuid-1",
+        "check_cancellation": mock_check_cancellation,
+    }
+
+    with pytest.raises(TaskCancelledException):
+        service.index_sync(context)
+
+    assert len(cancel_called) > 0
+

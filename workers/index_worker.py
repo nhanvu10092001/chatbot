@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "BE"))
 
 from mq import create_consumer
-from workers.base_worker import BaseWorker
+from workers.base_worker import BaseWorker, TaskCancelledException
 from workers.worker_config import worker_settings
 
 logging.basicConfig(
@@ -68,7 +68,11 @@ class IndexWorker(BaseWorker):
         return self._s3_client
 
     def _get_file_db_status(self, file_id: str) -> Optional[str]:
-        """Fetch current file status from DB."""
+        """Fetch current file status from DB.
+        Returns the status string ('processing', 'deleting', etc.) if found,
+        '__not_found__' if the record does not exist in DB,
+        or None if DB could not be reached.
+        """
         if not file_id:
             return None
         try:
@@ -79,20 +83,29 @@ class IndexWorker(BaseWorker):
                 f = db.query(StorageFile).filter(StorageFile.id == str(file_id)).first()
                 if f:
                     return getattr(f, "status", None)
+                return "__not_found__"
         except Exception as e:
             logger.debug(f"Could not verify file status from DB for {file_id}: {e}")
-        return None
+            return None
 
     def _is_file_cancelled_or_deleted(self, file_id: str) -> bool:
         """Check if file has been deleted or marked for deletion in DB."""
         status = self._get_file_db_status(file_id)
-        return status in ("deleting", "deleted")
+        return status in ("deleting", "deleted", "__not_found__")
+
+    def check_cancellation(self, file_id: str):
+        """Raise TaskCancelledException if the file was deleted or marked for deletion in DB."""
+        if self._is_file_cancelled_or_deleted(file_id):
+            logger.info(f"Cancellation detected for file {file_id}: aborting indexing immediately.")
+            raise TaskCancelledException(
+                f"Indexing task for file {file_id} was cancelled because file is deleted or being deleted."
+            )
 
     def should_skip(self, data: dict) -> bool:
         """Skip indexing task if the document was already deleted/cancelled or already indexed."""
         doc_id = str(data.get("doc_id", ""))
         status = self._get_file_db_status(doc_id)
-        if status in ("deleting", "deleted"):
+        if status in ("deleting", "deleted", "__not_found__"):
             logger.info(
                 f"Skipping task for doc_id={doc_id} because file status is '{status}'."
             )
@@ -398,9 +411,13 @@ class IndexWorker(BaseWorker):
         llm_config: Optional[dict] = None,
     ) -> dict:
         """Full multimodal extraction & indexing pipeline for an uploaded image."""
+        self.check_cancellation(file_id)
+
         meta_info, thumb_key = self._extract_image_metadata_and_thumbnail(file_bytes, file_id)
         width = meta_info["width"]
         height = meta_info["height"]
+
+        self.check_cancellation(file_id)
 
         # Fast-path: ensure CLIP vector is stored immediately in PGVector
         clip_indexed = self._store_clip_embedding(
@@ -416,10 +433,17 @@ class IndexWorker(BaseWorker):
             tags=[],
         )
 
+        self.check_cancellation(file_id)
+
         caption, tags = self._generate_vision_caption_and_tags(
             file_bytes, mime_type, filename, file_id=file_id, llm_config=llm_config
         )
+
+        self.check_cancellation(file_id)
+
         ocr_text = self._extract_image_ocr(file_bytes, filename)
+
+        self.check_cancellation(file_id)
 
         # Update CLIP vector record with rich caption and tags
         if caption or tags:
@@ -435,6 +459,8 @@ class IndexWorker(BaseWorker):
                 caption=caption,
                 tags=tags,
             )
+
+        self.check_cancellation(file_id)
 
         # Dual-index caption + OCR text into the 'documents' RAG collection so text search also finds this image
         doc_parts = [f"[Image File: {filename} | File ID: {file_id} | Dimensions: {width}x{height}]"]
@@ -463,12 +489,17 @@ class IndexWorker(BaseWorker):
                         "width": width,
                         "height": height,
                     },
+                    "check_cancellation": lambda: self.check_cancellation(file_id),
                 }
             )
             if res.get("status") == "success":
                 chunk_count = max(1, int(res.get("indexed_documents", 1)))
+        except TaskCancelledException:
+            raise
         except Exception as e:
             logger.warning(f"Text dual-indexing for image {file_id} failed: {e}")
+
+        self.check_cancellation(file_id)
 
         return {
             "status": "indexed",
@@ -504,6 +535,7 @@ class IndexWorker(BaseWorker):
         )
 
         # Pre-check: if document was deleted, cancelled, or already indexed in DB, skip indexing
+        self.check_cancellation(doc_id)
         status = self._get_file_db_status(doc_id)
         if status in ("deleting", "deleted"):
             logger.info(
@@ -524,6 +556,8 @@ class IndexWorker(BaseWorker):
             )
             return {"status": "skipped", "reason": "minio_key_not_found"}
 
+        self.check_cancellation(doc_id)
+
         # 2. Route images through the multimodal CLIP + Vision + OCR pipeline
         if file_type == "image":
             return self._execute_image_pipeline(
@@ -541,6 +575,7 @@ class IndexWorker(BaseWorker):
             user_llm = self._resolve_llm(llm_config, doc_id)
             if user_llm is not None:
                 try:
+                    self.check_cancellation(doc_id)
                     logger.info(
                         f"PDF {doc_id} ('{filename}'): parsing with user's VLM and hierarchical ParentChild chunking..."
                     )
@@ -548,8 +583,12 @@ class IndexWorker(BaseWorker):
 
                     vlm_extractor = VLMPDFExtractor(llm=user_llm)
                     extracted_text, vlm_meta = vlm_extractor.extract_bytes(
-                        file_bytes, filename=filename
+                        file_bytes,
+                        filename=filename,
+                        check_cancellation=lambda: self.check_cancellation(doc_id),
                     )
+
+                    self.check_cancellation(doc_id)
 
                     services = self._get_services()
                     res = services.indexing_service.index_sync(
@@ -574,11 +613,14 @@ class IndexWorker(BaseWorker):
                                 "file_id": doc_id,
                                 "parsing_strategy": "vlm_hierarchical",
                             },
+                            "check_cancellation": lambda: self.check_cancellation(doc_id),
                         }
                     )
 
                     if res.get("status") == "error":
                         raise RuntimeError(res.get("error", "Unknown indexing error"))
+
+                    self.check_cancellation(doc_id)
 
                     chunk_count = res.get("indexed_documents", 0)
                     chunking_meta = res.get("chunking_metadata", {})
@@ -603,6 +645,8 @@ class IndexWorker(BaseWorker):
                             },
                         },
                     }
+                except TaskCancelledException:
+                    raise
                 except Exception as vlm_err:
                     logger.error(
                         f"VLM indexing pipeline failed for PDF {doc_id} ('{filename}'): {vlm_err}. "
@@ -620,6 +664,8 @@ class IndexWorker(BaseWorker):
                     }
 
         # 4. Route documents, code, spreadsheets, and presentations through default RAG IndexingService
+        self.check_cancellation(doc_id)
+
         file_stream = io.BytesIO(file_bytes)
         file_stream.name = filename
 
@@ -631,11 +677,14 @@ class IndexWorker(BaseWorker):
                 "filename": filename,
                 "file_id": doc_id,
                 "collection_name": "documents",
+                "check_cancellation": lambda: self.check_cancellation(doc_id),
             }
         )
 
         if res.get("status") == "error":
             raise RuntimeError(res.get("error", "Unknown indexing error"))
+
+        self.check_cancellation(doc_id)
 
         chunk_count = res.get("indexed_documents", 0)
         extraction_meta = dict(res.get("extraction_metadata", {}) or {})
