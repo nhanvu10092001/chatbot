@@ -7,6 +7,7 @@ import base64
 import concurrent.futures
 import io
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -54,16 +55,18 @@ class VLMPDFExtractor:
         llm: Optional[Any] = None,
         llm_config: Optional[Dict[str, Any]] = None,
         dpi: int = 150,
-        max_concurrency: int = 8,
+        max_concurrency: Optional[int] = None,
         max_pages: int = 200,
-        timeout: float = 45.0,
+        timeout: Optional[float] = None,
     ):
         self.llm = llm
         self.llm_config = llm_config
         self.dpi = dpi
-        self.max_concurrency = max(1, max_concurrency)
+        env_concurrency = int(os.getenv("VLM_MAX_CONCURRENCY", "6"))
+        self.max_concurrency = max(1, max_concurrency if max_concurrency is not None else env_concurrency)
         self.max_pages = max_pages
-        self.timeout = timeout
+        env_timeout = float(os.getenv("VLM_PAGE_TIMEOUT", os.getenv("VLM_TIMEOUT", "90.0")))
+        self.timeout = timeout if timeout is not None else env_timeout
         self._circuit_broken = False
 
     def _get_llm(self):

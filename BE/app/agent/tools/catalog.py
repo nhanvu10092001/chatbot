@@ -51,9 +51,9 @@ def get_local_agent_tools(enabled_tool_names: Optional[List[str]] = None) -> Lis
         coroutine=search_documents_async,
         name="search_documents",
         description=(
-            "Search uploaded files (documents, code, spreadsheets, slides, and image captions/OCR) using the "
-            "multi-stage SOTA pipeline (Hybrid Dense Vector + BM25 RRF -> Cross-Encoder Reranking -> Parent Context Expansion). "
-            "Filter by UUIDv7 `file_id` or `file_ids` list (never filter by filename)."
+            "Search across all active files in the conversation turn (documents, code, spreadsheets, slides, and image captions/OCR) "
+            "using the multi-stage SOTA pipeline (Hybrid Dense Vector + BM25 RRF -> Cross-Encoder Reranking -> Parent Context Expansion). "
+            "Automatically scopes to all active files in the turn without needing file identifiers."
         ),
         args_schema=SearchDocumentsInput,
     )

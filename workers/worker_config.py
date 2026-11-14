@@ -85,6 +85,12 @@ class WorkerSettings:
             "IMAGE_AUTO_OCR", "true"
         ).lower() in ("true", "1", "yes")
 
+        # VLM PDF Extraction
+        self.vlm_timeout = float(
+            os.getenv("VLM_PAGE_TIMEOUT", os.getenv("VLM_TIMEOUT", "90.0"))
+        )
+        self.vlm_max_concurrency = int(os.getenv("VLM_MAX_CONCURRENCY", "6"))
+
     def get_database_url(self) -> str:
         return (
             f"postgresql://{self.pg_user}:{self.pg_password}"

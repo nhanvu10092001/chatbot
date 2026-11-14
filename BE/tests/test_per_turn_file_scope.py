@@ -24,6 +24,7 @@ from app.agent.tools import (
     search_similar_images,
     search_images_by_text,
 )
+from app.agent.tools.document_tools import SearchDocumentsInput
 from app.services.chat_stream_service import _build_attachment_context, stream_chat_to_ws as _stream_to_ws
 from app.schemas.chat import Message
 
@@ -188,6 +189,27 @@ class TestPerTurnFileScopeAndPrompts(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Access denied", res_blocked)
             self.assertIn("file-b", res_blocked)
             fake_query_service.query_sync.assert_not_called()
+
+    def test_search_documents_input_schema_has_no_file_id_and_auto_scopes_active_files(self):
+        # Verify LLM tool schema never exposes file_id or filename
+        self.assertEqual(set(SearchDocumentsInput.model_fields.keys()), {"query", "top_k"})
+        self.assertNotIn("file_id", SearchDocumentsInput.model_fields)
+        self.assertNotIn("file_ids", SearchDocumentsInput.model_fields)
+
+        # Verify auto-scoping across all active turn files
+        fake_query_service = MagicMock()
+        fake_query_service.query_sync.return_value = {
+            "status": "success",
+            "sources": [],
+            "retrieval_metadata": {},
+        }
+        fake_services = SimpleNamespace(query_service=fake_query_service)
+
+        with patch("app.agent.tools.document_tools.get_services", return_value=fake_services):
+            cfg_multi = {"configurable": {"selected_file_ids": ["doc-1", "doc-2", "doc-3"]}}
+            search_documents(query="quarterly results", config=cfg_multi)
+            called_ctx = fake_query_service.query_sync.call_args[0][0]
+            self.assertEqual(called_ctx["file_ids"], ["doc-1", "doc-2", "doc-3"])
 
     def test_get_document_chunks_blocks_out_of_scope_file(self):
         fake_session = MagicMock()
