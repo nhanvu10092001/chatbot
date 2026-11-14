@@ -71,7 +71,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     .slice(0, 5);
 
   const matchingModels = models
-    .filter((m) => !q || m.display_name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
+    .filter((m) => {
+      const label = (m.display_name || m.name || m.id || '').toLowerCase();
+      const id = (m.id || '').toLowerCase();
+      return !q || label.includes(q) || id.includes(q);
+    })
     .slice(0, 5);
 
   const matchingSkills = skills
@@ -190,7 +194,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   >
                     <div className="flex items-center gap-2">
                       <Cpu size={13} className="text-[var(--accent-warm)]" />
-                      <span className="font-medium">{m.display_name}</span>
+                      <span className="font-medium">{m.display_name || m.name || m.id}</span>
                     </div>
                     <span className="text-[10px] font-mono text-[var(--text-secondary)]">{m.id}</span>
                   </button>

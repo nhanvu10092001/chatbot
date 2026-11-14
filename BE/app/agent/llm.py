@@ -147,6 +147,8 @@ def get_llm_for_model(
 
     # Effective model is user's configured model, or turn-specific model_id if compatible
     effective_model = (model_id or user_cfg.get("model") or "").strip()
+    if effective_model == "claude-sonnet-4-6" and provider != "anthropic":
+        effective_model = (user_cfg.get("model") or "").strip()
     if not effective_model:
         effective_model = user_cfg["model"]
 

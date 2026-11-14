@@ -68,7 +68,7 @@ export interface StorageFileItem {
 
 export interface ArtifactItem {
   id: string;
-  type: 'html' | 'svg' | 'mermaid' | 'markdown' | 'code';
+  type: 'html' | 'svg' | 'mermaid' | 'markdown' | 'code' | string;
   title: string;
   language?: string;
   content: string;

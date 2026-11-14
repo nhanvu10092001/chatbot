@@ -28,6 +28,7 @@ import {
   FolderKanban,
   Server,
   Pin,
+  Bot,
 } from 'lucide-react';
 import {
   StorageFileItem,
@@ -201,16 +202,24 @@ export default function ChatComposer({
     );
   });
 
+  const getModelLabel = (m?: Partial<UpstreamModelItem> | null) => {
+    if (!m) return '';
+    return m.display_name || m.name || m.id || '';
+  };
+
   const activeModelObj =
     models.find((m) => m.id === selectedModelId) ||
     models[0] || {
       id: selectedModelId || '',
-      display_name: selectedModelId || (models.length > 0 ? models[0].display_name : 'Chưa có model'),
+      display_name: selectedModelId || (models.length > 0 ? getModelLabel(models[0]) : 'Chưa có model'),
       description: 'Chưa có model khả dụng. Vui lòng cấu hình trong Cài đặt -> Nhà cung cấp AI.',
       supports_thinking: false,
       supports_vision: false,
       supports_tools: false,
     };
+
+  const activeModelDisplayName =
+    getModelLabel(activeModelObj) || selectedModelId || (models.length > 0 ? getModelLabel(models[0]) : 'Chọn Model');
 
   const activeStyleObj =
     styles.find((st) => st.id === selectedStyle) ||
@@ -1070,11 +1079,13 @@ export default function ChatComposer({
             <button
               type="button"
               onClick={() => setIsModelDropdownOpen((v) => !v)}
-              className="flex h-8 items-center gap-1 rounded-lg px-2.5 text-[13px] whitespace-nowrap text-[var(--text-primary)] transition hover:bg-[#1a1a18]/5 cursor-pointer"
+              className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] whitespace-nowrap text-[var(--text-primary)] hover:bg-[#1a1a18]/5 dark:hover:bg-white/5 transition cursor-pointer"
               id="model-selector-btn"
+              title={`Model: ${activeModelDisplayName}`}
             >
-              <span className="font-serif font-medium truncate max-w-[160px]">
-                {activeModelObj.display_name}
+              <Bot className="size-3.5 text-[#c96442] shrink-0" />
+              <span className="font-serif font-medium truncate max-w-[170px]">
+                {activeModelDisplayName}
               </span>
               <ChevronDown className="size-3.5 opacity-60 shrink-0" />
             </button>
@@ -1109,7 +1120,7 @@ export default function ChatComposer({
                       </span>
                       <span className="flex flex-1 flex-col min-w-0">
                         <span className="font-serif text-sm text-[var(--text-primary)] truncate">
-                          {m.display_name}
+                          {m.display_name || m.name || m.id}
                         </span>
                         <span className="text-[10.5px] font-mono text-[var(--text-secondary)] truncate">
                           {m.id}

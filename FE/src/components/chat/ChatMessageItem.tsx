@@ -20,6 +20,7 @@ import {
   Volume2,
   VolumeX,
   Loader2,
+  Bot,
 } from 'lucide-react';
 import {
   Message,
@@ -409,103 +410,112 @@ export default function ChatMessageItem({
             </div>
           )}
 
-          {/* Claude Assistant Hover Action Bar */}
-          {(!isStreaming || !isLastMessage) && (
-            <div className="mt-1.5 flex items-center gap-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 font-sans">
-              <button
-                type="button"
-                onClick={() => handleCopyMessage(message.id, message.content)}
-                className={messageActionButtonClassName}
-                title="Copy response"
+          {/* Claude Assistant Action Bar & Always-Visible Model Badge */}
+          <div className="mt-2 flex items-center justify-between gap-2 min-h-[28px] font-sans">
+            {/* Left: Always-visible Model Badge */}
+            {message.modelUsed ? (
+              <div
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-card)] border border-[var(--border-main)] text-[10.5px] font-mono text-[var(--text-secondary)] shadow-2xs select-none"
+                title={`Được phản hồi bởi mô hình: ${message.modelUsed}`}
               >
-                {copiedMessageId === message.id ? (
-                  <Check className="size-3.5 text-[#2c6e49]" />
-                ) : (
-                  <Clipboard className="size-3.5" />
+                <Bot className="size-3 text-[#c96442] shrink-0" />
+                <span className="truncate max-w-[200px]">{message.modelUsed}</span>
+              </div>
+            ) : <div />}
+
+            {/* Right: Hover Action Bar */}
+            {(!isStreaming || !isLastMessage) && (
+              <div className="flex items-center gap-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+                <button
+                  type="button"
+                  onClick={() => handleCopyMessage(message.id, message.content)}
+                  className={messageActionButtonClassName}
+                  title="Copy response"
+                >
+                  {copiedMessageId === message.id ? (
+                    <Check className="size-3.5 text-[#2c6e49]" />
+                  ) : (
+                    <Clipboard className="size-3.5" />
+                  )}
+                </button>
+                {/* TTS Read Aloud (OmniVoice) */}
+                <button
+                  type="button"
+                  onClick={handleToggleSpeech}
+                  disabled={isSynthesizing}
+                  className={`${messageActionButtonClassName} ${
+                    isPlayingAudio ? 'text-[#c96442] bg-[#c96442]/10' : ''
+                  }`}
+                  title={
+                    isPlayingAudio
+                      ? 'Stop'
+                      : isSynthesizing
+                      ? 'Đang tạo giọng nói'
+                      : 'Đọc bằng giọng nói'
+                  }
+                  aria-label="Read aloud with OmniVoice"
+                >
+                  {isSynthesizing ? (
+                    <Loader2 className="size-3.5 animate-spin text-[#c96442]" />
+                  ) : isPlayingAudio ? (
+                    <VolumeX className="size-3.5 text-[#c96442] animate-pulse" />
+                  ) : (
+                    <Volume2 className="size-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedback((prev) => (prev === 'up' ? undefined : 'up'))}
+                  className={`${messageActionButtonClassName} ${
+                    feedback === 'up' ? 'text-[#c96442]' : ''
+                  }`}
+                  title="Good response"
+                >
+                  <ThumbsUp className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeedback((prev) => (prev === 'down' ? undefined : 'down'))}
+                  className={`${messageActionButtonClassName} ${
+                    feedback === 'down' ? 'text-[#c96442]' : ''
+                  }`}
+                  title="Bad response"
+                >
+                  <ThumbsDown className="size-3.5" />
+                </button>
+                {onRetryMessage && (
+                  <button
+                    type="button"
+                    onClick={() => onRetryMessage(message.id)}
+                    className={messageActionButtonClassName}
+                    title="Retry response"
+                  >
+                    <RefreshCw className="size-3.5" />
+                  </button>
                 )}
-              </button>
-              {/* TTS Read Aloud (OmniVoice) */}
-              <button
-                type="button"
-                onClick={handleToggleSpeech}
-                disabled={isSynthesizing}
-                className={`${messageActionButtonClassName} ${
-                  isPlayingAudio ? 'text-[#c96442] bg-[#c96442]/10' : ''
-                }`}
-                title={
-                  isPlayingAudio
-                    ? 'Stop'
-                    : isSynthesizing
-                    ? 'Đang tạo giọng nói'
-                    : 'Đọc bằng giọng nói'
-                }
-                aria-label="Read aloud with OmniVoice"
-              >
-                {isSynthesizing ? (
-                  <Loader2 className="size-3.5 animate-spin text-[#c96442]" />
-                ) : isPlayingAudio ? (
-                  <VolumeX className="size-3.5 text-[#c96442] animate-pulse" />
-                ) : (
-                  <Volume2 className="size-3.5" />
+                {onForkSession && (
+                  <button
+                    type="button"
+                    onClick={() => onForkSession(message.id)}
+                    className={messageActionButtonClassName}
+                    title="Fork conversation from here"
+                  >
+                    <GitFork className="size-3.5" />
+                  </button>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeedback((prev) => (prev === 'up' ? undefined : 'up'))}
-                className={`${messageActionButtonClassName} ${
-                  feedback === 'up' ? 'text-[#c96442]' : ''
-                }`}
-                title="Good response"
-              >
-                <ThumbsUp className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeedback((prev) => (prev === 'down' ? undefined : 'down'))}
-                className={`${messageActionButtonClassName} ${
-                  feedback === 'down' ? 'text-[#c96442]' : ''
-                }`}
-                title="Bad response"
-              >
-                <ThumbsDown className="size-3.5" />
-              </button>
-              {onRetryMessage && (
-                <button
-                  type="button"
-                  onClick={() => onRetryMessage(message.id)}
-                  className={messageActionButtonClassName}
-                  title="Retry response"
-                >
-                  <RefreshCw className="size-3.5" />
-                </button>
-              )}
-              {onForkSession && (
-                <button
-                  type="button"
-                  onClick={() => onForkSession(message.id)}
-                  className={messageActionButtonClassName}
-                  title="Fork conversation from here"
-                >
-                  <GitFork className="size-3.5" />
-                </button>
-              )}
-              {onDeleteMessage && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteMessage(message.id)}
-                  className={messageActionButtonClassName}
-                  title="Delete message"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              )}
-              {message.modelUsed && (
-                <span className="ml-2 text-[10.5px] font-mono text-[var(--text-secondary)]">
-                  {message.modelUsed}
-                </span>
-              )}
-            </div>
-          )}
+                {onDeleteMessage && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteMessage(message.id)}
+                    className={messageActionButtonClassName}
+                    title="Delete message"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

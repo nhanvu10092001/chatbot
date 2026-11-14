@@ -527,11 +527,13 @@ async def stream_chat_to_ws(
         allowed_models = key_info.get("allowed_models") or ["*"]
         if "*" not in allowed_models and key_info.get("role") != "admin":
             if effective_model_id and effective_model_id not in allowed_models:
-                effective_model_id = key_info.get("default_model") or (
-                    allowed_models[0] if allowed_models else None
+                effective_model_id = (
+                    key_info.get("llm_model")
+                    or key_info.get("default_model")
+                    or (allowed_models[0] if allowed_models else None)
                 )
         if not effective_model_id:
-            effective_model_id = key_info.get("default_model")
+            effective_model_id = key_info.get("llm_model") or key_info.get("default_model")
     elif user_id and str(user_id).strip():
         from app.services.auth_service import _get_user_by_id_sync
 
@@ -732,6 +734,7 @@ async def stream_chat_to_ws(
                         {"role": "assistant", "content": assistant_reply[:400]},
                     ],
                     model_id=effective_model_id,
+                    user_id=user_id,
                 )
                 if title:
                     await websocket.send_json(
@@ -914,7 +917,7 @@ async def stream_chat_to_ws(
                             pass
 
                     await _emit_auto_title(accumulated_direct)
-                    done_payload = {"type": "done"}
+                    done_payload = {"type": "done", "model_used": effective_model_id or ""}
                     if session_id:
                         done_payload["session_id"] = session_id
                     await websocket.send_json(done_payload)
@@ -1247,7 +1250,7 @@ async def stream_chat_to_ws(
                 pass
 
         await _emit_auto_title(accumulated_agent_text)
-        done_payload: dict[str, Any] = {"type": "done"}
+        done_payload: dict[str, Any] = {"type": "done", "model_used": effective_model_id or ""}
         if session_id:
             done_payload["session_id"] = session_id
         await websocket.send_json(done_payload)

@@ -258,11 +258,19 @@ export default function App() {
       if (data) {
         if (Array.isArray(data.models) && data.models.length > 0) {
           setModels(data.models);
-          setSelectedModelId((prev) =>
-            data.models.some((m: UpstreamModelItem) => m.id === prev)
-              ? prev
-              : data.default_model_id || data.models[0].id
-          );
+          const savedLastModel = localStorage.getItem('last_selected_model_id');
+          setSelectedModelId((prev) => {
+            if (prev && data.models.some((m: UpstreamModelItem) => m.id === prev)) {
+              return prev;
+            }
+            if (savedLastModel && data.models.some((m: UpstreamModelItem) => m.id === savedLastModel)) {
+              return savedLastModel;
+            }
+            if (data.default_model_id && data.models.some((m: UpstreamModelItem) => m.id === data.default_model_id)) {
+              return data.default_model_id;
+            }
+            return data.models[0].id;
+          });
         } else {
           setModels([]);
           setSelectedModelId('');
@@ -310,7 +318,12 @@ export default function App() {
       setAuthSession(sessionData);
       if (sessionData.models && sessionData.models.length > 0) {
         setModels(sessionData.models);
-        setSelectedModelId(sessionData.models[0].id);
+        const savedLast = localStorage.getItem('last_selected_model_id');
+        const chosen =
+          (savedLast && sessionData.models.some((m) => m.id === savedLast) && savedLast) ||
+          (sessionData.default_model && sessionData.models.some((m) => m.id === sessionData.default_model) && sessionData.default_model) ||
+          sessionData.models[0].id;
+        setSelectedModelId(chosen);
       } else {
         setModels([]);
         setSelectedModelId('');
@@ -395,7 +408,12 @@ export default function App() {
           setAuthSession(restored);
           if (restored.models && restored.models.length > 0) {
             setModels(restored.models);
-            setSelectedModelId(restored.models[0].id);
+            const savedLast = localStorage.getItem('last_selected_model_id');
+            const chosen =
+              (savedLast && restored.models.some((m) => m.id === savedLast) && savedLast) ||
+              (restored.default_model && restored.models.some((m) => m.id === restored.default_model) && restored.default_model) ||
+              restored.models[0].id;
+            setSelectedModelId(chosen);
           } else {
             setModels([]);
             setSelectedModelId('');
@@ -883,6 +901,19 @@ export default function App() {
       }
       if (target.modelId) {
         setSelectedModelId(target.modelId);
+        try {
+          localStorage.setItem('last_selected_model_id', target.modelId);
+        } catch {
+          // ignore
+        }
+      } else {
+        const fallback =
+          selectedModelId ||
+          localStorage.getItem('last_selected_model_id') ||
+          (models.length > 0 ? models[0].id : '');
+        if (fallback) {
+          setSelectedModelId(fallback);
+        }
       }
       if (target.responseStyle) {
         setSelectedStyle(target.responseStyle);
@@ -892,6 +923,41 @@ export default function App() {
       }
     }
   };
+
+  const handleSelectModel = useCallback(
+    (modelId: string) => {
+      const clean = modelId.trim();
+      if (!clean) return;
+      setSelectedModelId(clean);
+      try {
+        localStorage.setItem('last_selected_model_id', clean);
+      } catch {
+        // ignore
+      }
+      if (activeSessionId) {
+        setSessions((prevSessions) => {
+          let updatedSession: ChatSession | undefined;
+          const nextSessions = prevSessions.map((s) => {
+            if (s.id === activeSessionId) {
+              updatedSession = { ...s, modelId: clean };
+              return updatedSession;
+            }
+            return s;
+          });
+          try {
+            localStorage.setItem(userSessionsStorageKey, JSON.stringify(nextSessions));
+          } catch {
+            // ignore
+          }
+          if (updatedSession) {
+            syncThreadToBackend(updatedSession);
+          }
+          return nextSessions;
+        });
+      }
+    },
+    [activeSessionId, userSessionsStorageKey, syncThreadToBackend]
+  );
 
   const handleToggleThinkingMode = () => {
     setThinkingMode((prev) => {
@@ -922,6 +988,10 @@ export default function App() {
   };
 
   const handleNewSession = (): ChatSession => {
+    const fallbackModel =
+      selectedModelId ||
+      localStorage.getItem('last_selected_model_id') ||
+      (models.length > 0 ? models[0].id : '');
     const newSession: ChatSession = {
       id: safeRandomUUID(),
       title: 'New Conversation',
@@ -930,7 +1000,7 @@ export default function App() {
       temperature: config.temperature,
       createdAt: Date.now(),
       projectId: activeProjectId || undefined,
-      modelId: selectedModelId,
+      modelId: fallbackModel,
       responseStyle: selectedStyle,
       thinkingMode,
       activeSkillIds,
@@ -1211,6 +1281,7 @@ export default function App() {
     let accumulatedText = '';
     let accumulatedThinking = '';
     let accumulatedCitations: import('./types').Citation[] = [];
+    let executedModelUsed = selectedModelId;
     const currentToolCalls: Record<number, ToolCallState> = {};
     const currentSteps: import('./types').AgentStep[] = [];
 
@@ -1230,6 +1301,7 @@ export default function App() {
                   return {
                     ...m,
                     content: accumulatedText,
+                    modelUsed: executedModelUsed || m.modelUsed || selectedModelId,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(toolCallsSnapshot ? { toolCalls: toolCallsSnapshot } : {}),
                     ...(stepsSnapshot ? { agentSteps: stepsSnapshot } : {}),
@@ -1333,6 +1405,7 @@ export default function App() {
                   return {
                     ...m,
                     content: accumulatedText,
+                    modelUsed: executedModelUsed || m.modelUsed || selectedModelId,
                     ...(accumulatedThinking ? { thinking: accumulatedThinking } : {}),
                     ...(finalToolCallsSnapshot ? { toolCalls: finalToolCallsSnapshot } : {}),
                     ...(finalStepsSnapshot ? { agentSteps: finalStepsSnapshot } : {}),
@@ -1602,6 +1675,9 @@ export default function App() {
         }
         updateSessionMessages();
       } else if (msgType === 'done') {
+        if (parsed.model_used) {
+          executedModelUsed = parsed.model_used;
+        }
         finalizeStream();
       } else if (msgType === 'cancelled') {
         if (!accumulatedText.trim()) {
@@ -2008,7 +2084,7 @@ export default function App() {
           apiBase={API_BASE}
           models={models}
           selectedModelId={selectedModelId}
-          onSelectModel={setSelectedModelId}
+          onSelectModel={handleSelectModel}
           thinkingMode={thinkingMode}
           onToggleThinkingMode={handleToggleThinkingMode}
           toolsCatalog={toolsCatalog}
@@ -2137,7 +2213,7 @@ export default function App() {
         projects={projects}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewSession}
-        onSelectModel={setSelectedModelId}
+        onSelectModel={handleSelectModel}
         onToggleSkill={handleToggleSkill}
         onSelectProject={handleSelectProject}
         onOpenAdmin={() => setIsAdminModalOpen(true)}

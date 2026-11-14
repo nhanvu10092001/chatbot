@@ -17,8 +17,9 @@ import {
   FolderOpen,
   Check,
   X,
+  Bot,
 } from 'lucide-react';
-import { ChatSession } from '../../types';
+import { ChatSession, UpstreamModelItem } from '../../types';
 
 interface ChatHeaderProps {
   session: ChatSession | null;
@@ -33,6 +34,9 @@ interface ChatHeaderProps {
   onDeleteSession?: (sessionId: string) => void;
   onToggleArtifactDrawer?: () => void;
   onOpenStorageModal: (inspectFileId?: string) => void;
+  models?: UpstreamModelItem[];
+  selectedModelId?: string;
+  onSelectModel?: (modelId: string) => void;
 }
 
 export default function ChatHeader({
@@ -48,11 +52,16 @@ export default function ChatHeader({
   onDeleteSession,
   onToggleArtifactDrawer,
   onOpenStorageModal,
+  models,
+  selectedModelId,
+  onSelectModel,
 }: ChatHeaderProps) {
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+  const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
   const headerMenuRef = useRef<HTMLDivElement>(null);
+  const modelDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setIsRenaming(false);
@@ -63,10 +72,19 @@ export default function ChatHeader({
       if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
         setIsHeaderMenuOpen(false);
       }
+      if (modelDropdownRef.current && !modelDropdownRef.current.contains(e.target as Node)) {
+        setIsModelDropdownOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const activeModel =
+    models?.find((m) => m.id === selectedModelId) ||
+    (models && models.length > 0 ? models[0] : null);
+  const activeModelLabel =
+    activeModel?.display_name || activeModel?.name || activeModel?.id || selectedModelId || 'Chưa chọn model';
 
   const handleExportMarkdown = () => {
     if (!session) return;
@@ -250,6 +268,56 @@ export default function ChatHeader({
       </div>
 
       <div className="flex items-center gap-2">
+        {/* Active Model Indicator & Switcher */}
+        {models && models.length > 0 && (
+          <div className="relative" ref={modelDropdownRef}>
+            <button
+              type="button"
+              onClick={() => setIsModelDropdownOpen((v) => !v)}
+              className="flex items-center gap-1.5 px-2.5 py-1 bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-main)] rounded-lg text-xs font-medium transition-colors cursor-pointer"
+              title={`Mô hình AI: ${activeModelLabel}`}
+              id="header-model-picker-btn"
+            >
+              <Bot className="size-3.5 text-[#c96442] shrink-0" />
+              <span className="max-w-[120px] sm:max-w-[180px] truncate">{activeModelLabel}</span>
+              <ChevronDown className="size-3 text-[var(--text-secondary)] opacity-70 shrink-0" />
+            </button>
+
+            {isModelDropdownOpen && (
+              <div className="absolute right-0 top-full mt-1.5 w-64 sm:w-72 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-1.5 shadow-xl z-50">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Chuyển đổi Mô hình AI
+                </div>
+                {models.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      if (onSelectModel) {
+                        onSelectModel(m.id);
+                      }
+                      setIsModelDropdownOpen(false);
+                    }}
+                    className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] text-xs cursor-pointer transition-colors"
+                  >
+                    <span className="mt-0.5 flex size-3.5 items-center justify-center text-[#c96442] shrink-0">
+                      {m.id === selectedModelId ? <Check className="size-3.5" /> : null}
+                    </span>
+                    <span className="flex flex-1 flex-col min-w-0">
+                      <span className="font-medium text-[var(--text-primary)] truncate">
+                        {m.display_name || m.name || m.id}
+                      </span>
+                      <span className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
+                        {m.id}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {sessionArtifactsCount > 0 && onToggleArtifactDrawer && (
           <button
             type="button"

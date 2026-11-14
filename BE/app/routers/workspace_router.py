@@ -47,9 +47,26 @@ async def get_capabilities(
 
     uid = str(current_user["id"])
     role = current_user.get("role") or "user"
-    models = current_user.get("models", [])
-    default_model = current_user.get("default_model") or (
-        models[0]["id"] if models else ""
+    raw_models = current_user.get("models", [])
+    models = []
+    for rm in raw_models:
+        if isinstance(rm, dict):
+            mid = rm.get("id") or rm.get("name") or ""
+            mname = rm.get("name") or rm.get("display_name") or mid
+            mdisp = rm.get("display_name") or mname or mid
+            models.append({
+                **rm,
+                "id": mid,
+                "name": mname,
+                "display_name": mdisp,
+            })
+        elif isinstance(rm, str) and rm.strip():
+            models.append({"id": rm.strip(), "name": rm.strip(), "display_name": rm.strip()})
+
+    default_model = (
+        current_user.get("llm_model")
+        or current_user.get("default_model")
+        or (models[0]["id"] if models else "")
     )
 
     # 1. Filter tools from DB by user.allowed_tools

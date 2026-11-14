@@ -17,6 +17,60 @@ export interface ChunkDetailResponse {
   metadata?: Record<string, any>;
 }
 
+export interface DocumentChunkItem {
+  id: string;
+  chunk_index: number;
+  content: string;
+  parent_content?: string | null;
+  metadata?: Record<string, any>;
+}
+
+export interface DocumentChunkListResponse {
+  file_id: string;
+  filename: string;
+  total_chunks: number;
+  chunks: DocumentChunkItem[];
+}
+
+export interface UpdateChunkResponse {
+  status: string;
+  message: string;
+  chunk: DocumentChunkItem;
+}
+
+export async function fetchFileAllChunks(
+  apiBase: string,
+  fileId: string
+): Promise<DocumentChunkListResponse> {
+  const res = await fetch(`${apiBase}/api/files/${encodeURIComponent(fileId)}/chunks`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to fetch file chunks');
+  }
+  return res.json();
+}
+
+export async function updateFileChunk(
+  apiBase: string,
+  fileId: string,
+  chunkId: string,
+  content: string
+): Promise<UpdateChunkResponse> {
+  const res = await fetch(
+    `${apiBase}/api/files/${encodeURIComponent(fileId)}/chunks/${encodeURIComponent(chunkId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to update chunk');
+  }
+  return res.json();
+}
+
 export async function fetchChunkDetail(
   apiBase: string,
   params: {

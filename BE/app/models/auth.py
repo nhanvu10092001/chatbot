@@ -21,7 +21,7 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     role = Column(String(30), nullable=False, default="user", index=True)  # "admin" | "user"
     allowed_models = Column(JSONB, default=lambda: ["*"])
-    default_model = Column(String(200), nullable=True, default="claude-sonnet-4-6")
+    default_model = Column(String(200), nullable=True, default=None)
     allowed_tools = Column(JSONB, default=lambda: ["*"])
     allowed_skills = Column(JSONB, default=lambda: ["*"])
     is_active = Column(Boolean, nullable=False, default=True, index=True)

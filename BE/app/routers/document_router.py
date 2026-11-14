@@ -14,9 +14,13 @@ from app.auth.dependencies import get_current_user
 from app.dependencies import get_db
 from app.models import StorageFile
 from app.schemas.document import (
+    ChunkItemResponse,
+    DocumentChunkListResponse,
     DocumentDeleteResponse,
     DocumentResponse,
     DocumentUploadResponse,
+    UpdateChunkRequest,
+    UpdateChunkResponse,
 )
 from app.services.document_service import (
     ALL_ALLOWED_EXTENSIONS,
@@ -778,4 +782,208 @@ async def get_specific_file_chunk(
         current_user=current_user,
         db=db,
     )
+
+
+@router.get("/api/files/{file_id}/chunks", response_model=DocumentChunkListResponse)
+async def list_file_chunks(
+    file_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List all sequential chunks and metadata for a specific document file."""
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+
+    clean_fid = file_id.strip()
+    target_file = db.query(StorageFile).filter(
+        (StorageFile.id == clean_fid) | (StorageFile.filename == clean_fid)
+    ).first()
+
+    if not target_file:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    if role != "admin" and str(target_file.user_id) != uid and target_file.user_id != "system":
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied: You do not have permission to view chunks for this file.",
+        )
+
+    sql_query = text(
+        """
+        SELECT
+            e.id,
+            e.document,
+            e.cmetadata
+        FROM langchain_pg_embedding e
+        JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+        WHERE c.name = 'documents'
+          AND (
+              e.cmetadata::jsonb ->> 'file_id' = :fid
+              OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
+              OR e.cmetadata::jsonb ->> 'filename' = :fname
+          )
+        ORDER BY
+            COALESCE(
+                (e.cmetadata::jsonb ->> 'chunk_id')::int,
+                (e.cmetadata::jsonb ->> 'chunk_index')::int,
+                (e.cmetadata::jsonb ->> 'child_index')::int,
+                0
+            ) ASC,
+            e.id ASC
+        """
+    )
+    rows = db.execute(sql_query, {"fid": target_file.id, "fname": target_file.filename}).fetchall()
+
+    chunks = []
+    if rows:
+        for idx, r in enumerate(rows):
+            meta = r[2] if isinstance(r[2], dict) else {}
+            c_idx = meta.get("chunk_id") if meta.get("chunk_id") is not None else meta.get("chunk_index")
+            if c_idx is None:
+                c_idx = idx
+            chunks.append(
+                ChunkItemResponse(
+                    id=str(r[0]),
+                    chunk_index=int(c_idx),
+                    content=r[1] or "",
+                    parent_content=meta.get("parent_content"),
+                    metadata=meta,
+                )
+            )
+
+    return DocumentChunkListResponse(
+        file_id=target_file.id,
+        filename=target_file.filename,
+        total_chunks=len(chunks),
+        chunks=chunks,
+    )
+
+
+@router.put("/api/files/{file_id}/chunks/{chunk_id}", response_model=UpdateChunkResponse)
+async def update_file_chunk(
+    file_id: str,
+    chunk_id: str,
+    payload: UpdateChunkRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Update text content of a specific chunk.
+    Re-computes embedding vector and updates langchain_pg_embedding synchronously.
+    """
+    import asyncio
+    import json
+    from datetime import datetime, timezone
+    from app.services.registry import get_services
+
+    uid = str(current_user["id"])
+    role = current_user.get("role")
+
+    clean_fid = file_id.strip()
+    target_file = db.query(StorageFile).filter(
+        (StorageFile.id == clean_fid) | (StorageFile.filename == clean_fid)
+    ).first()
+
+    if not target_file:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    if role != "admin" and str(target_file.user_id) != uid and target_file.user_id != "system":
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied: You do not have permission to edit this file.",
+        )
+
+    # Find the specific chunk row
+    find_sql = text(
+        """
+        SELECT
+            e.id,
+            e.document,
+            e.cmetadata,
+            e.collection_id
+        FROM langchain_pg_embedding e
+        JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+        WHERE e.id = :cid
+          AND c.name = 'documents'
+          AND (
+              e.cmetadata::jsonb ->> 'file_id' = :fid
+              OR e.cmetadata::jsonb ->> 'unique_filename' = :fid
+              OR e.cmetadata::jsonb ->> 'filename' = :fname
+          )
+        """
+    )
+    row = db.execute(
+        find_sql,
+        {
+            "cid": chunk_id.strip(),
+            "fid": target_file.id,
+            "fname": target_file.filename,
+        },
+    ).fetchone()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Chunk not found for this file.")
+
+    new_text = payload.content.strip()
+    if not new_text:
+        raise HTTPException(status_code=400, detail="Chunk content cannot be empty.")
+
+    services = get_services()
+    try:
+        new_embeddings = await asyncio.to_thread(services.embeddings.embed_documents, [new_text])
+        new_vector = new_embeddings[0]
+    except Exception as emb_err:
+        logger.error(f"Failed to compute embedding for updated chunk {chunk_id}: {emb_err}")
+        raise HTTPException(status_code=500, detail=f"Failed to generate embedding: {emb_err}")
+
+    # Prepare updated metadata
+    meta = dict(row[2]) if isinstance(row[2], dict) else {}
+    meta["char_count"] = len(new_text)
+    meta["user_edited"] = True
+    meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    # Update database
+    update_sql = text(
+        """
+        UPDATE langchain_pg_embedding
+        SET document = :doc,
+            embedding = CAST(:emb AS vector),
+            cmetadata = CAST(:meta AS json)
+        WHERE id = :cid
+        """
+    )
+    db.execute(
+        update_sql,
+        {
+            "cid": str(row[0]),
+            "doc": new_text,
+            "emb": str(new_vector),
+            "meta": json.dumps(meta),
+        },
+    )
+    db.commit()
+
+    # Invalidate semantic cache
+    try:
+        from app.services.cache_service import get_cache_service
+
+        get_cache_service().invalidate()
+    except Exception as cache_err:
+        logger.debug(f"Cache invalidation note: {cache_err}")
+
+    c_idx = meta.get("chunk_id") if meta.get("chunk_id") is not None else meta.get("chunk_index")
+    chunk_index = int(c_idx) if c_idx is not None else 0
+
+    return UpdateChunkResponse(
+        status="success",
+        message="Chunk content and vector embedding updated successfully.",
+        chunk=ChunkItemResponse(
+            id=str(row[0]),
+            chunk_index=chunk_index,
+            content=new_text,
+            parent_content=meta.get("parent_content"),
+            metadata=meta,
+        ),
+    )
+
 

@@ -419,7 +419,9 @@ def inspect_image(
         from app.agent.tools.scope import get_turn_user_id
 
         uid = get_turn_user_id(config)
-        llm = get_llm_for_model(user_id=uid)
+        turn_cfg = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
+        turn_model_id = turn_cfg.get("model_id")
+        llm = get_llm_for_model(model_id=turn_model_id, user_id=uid)
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},
@@ -480,7 +482,9 @@ async def inspect_image_async(
         from app.agent.tools.scope import get_turn_user_id
 
         uid = get_turn_user_id(config)
-        llm = get_llm_for_model(user_id=uid)
+        turn_cfg = config.get("configurable", {}) if (config and isinstance(config, dict)) else {}
+        turn_model_id = turn_cfg.get("model_id")
+        llm = get_llm_for_model(model_id=turn_model_id, user_id=uid)
         msg = HumanMessage(
             content=[
                 {"type": "text", "text": question},

@@ -12,9 +12,13 @@ from app.schemas.auth import (
 )
 from app.schemas.chat import ChatStreamRequest, Message
 from app.schemas.document import (
+    ChunkItemResponse,
+    DocumentChunkListResponse,
     DocumentDeleteResponse,
     DocumentResponse,
     DocumentUploadResponse,
+    UpdateChunkRequest,
+    UpdateChunkResponse,
 )
 from app.schemas.memory import CreateMemoryRequest, CreateOrUpdateTaskRequest
 from app.schemas.workspace import (

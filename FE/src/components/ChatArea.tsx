@@ -503,6 +503,9 @@ export default function ChatArea({
         onDeleteSession={onDeleteSession}
         onToggleArtifactDrawer={onToggleArtifactDrawer}
         onOpenStorageModal={onOpenStorageModal}
+        models={models}
+        selectedModelId={selectedModelId}
+        onSelectModel={onSelectModel}
       />
 
       {!hasLlmConfigured && (

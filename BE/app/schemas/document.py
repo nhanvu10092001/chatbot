@@ -42,3 +42,29 @@ class DocumentUploadResponse(BaseModel):
 class DocumentDeleteResponse(BaseModel):
     status: str
     message: str
+
+
+class ChunkItemResponse(BaseModel):
+    id: str
+    chunk_index: int
+    content: str
+    parent_content: Optional[str] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DocumentChunkListResponse(BaseModel):
+    file_id: str
+    filename: str
+    total_chunks: int
+    chunks: list[ChunkItemResponse]
+
+
+class UpdateChunkRequest(BaseModel):
+    content: str = Field(..., min_length=1, description="New text content for the chunk")
+
+
+class UpdateChunkResponse(BaseModel):
+    status: str
+    message: str
+    chunk: ChunkItemResponse
+

@@ -230,18 +230,37 @@ def _build_auth_profile_dict(
 ) -> Dict[str, Any]:
     allowed_list = user_dict.get("allowed_models") or ["*"]
     role = user_dict.get("role") or "user"
-    default_m = user_dict.get("default_model") or user_dict.get("llm_model") or ""
+    # Prioritize user's actual configured LLM model over any legacy default_model
+    default_m = user_dict.get("llm_model") or user_dict.get("default_model") or ""
     display_name = (
         user_dict.get("full_name")
         or user_dict.get("name")
         or user_dict.get("username")
         or "Workspace User"
     )
-    user_models = user_dict.get("llm_models_cache") or (
+    raw_models = user_dict.get("llm_models_cache") or (
         [{"id": user_dict["llm_model"], "name": user_dict["llm_model"]}]
         if user_dict.get("llm_model")
         else []
     )
+    user_models = []
+    for rm in raw_models:
+        if isinstance(rm, dict):
+            m_id = str(rm.get("id") or rm.get("name") or "")
+            m_name = str(rm.get("name") or rm.get("display_name") or m_id)
+            m_disp = str(rm.get("display_name") or m_name or m_id)
+            user_models.append({
+                **rm,
+                "id": m_id,
+                "name": m_name,
+                "display_name": m_disp,
+            })
+        elif isinstance(rm, str) and rm.strip():
+            user_models.append({
+                "id": rm.strip(),
+                "name": rm.strip(),
+                "display_name": rm.strip(),
+            })
     payload: Dict[str, Any] = {
         "valid": True,
         "id": str(user_dict["id"]),

@@ -23,9 +23,11 @@ import {
   RefreshCw,
   FolderOpen,
   Eye,
+  Layers,
 } from 'lucide-react';
 import { StorageFileItem } from '../types';
 import { withAuthUrl } from '../authClient';
+import DocumentChunksModal from './DocumentChunksModal';
 
 export const ALLOWED_UPLOAD_ACCEPT =
   '.pdf,.txt,.md,.docx,.doc,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tiff,.tif,' +
@@ -111,6 +113,7 @@ export default function FileStorageModal({
     initialInspectFileId || null
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [chunksModalFile, setChunksModalFile] = useState<{ id: string; filename: string } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -468,6 +471,19 @@ export default function FileStorageModal({
                               >
                                 {file.status}
                               </span>
+                              {file.file_type !== 'image' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setChunksModalFile({ id: file.id, filename: file.filename });
+                                  }}
+                                  title="Xem & sửa chunks"
+                                  className="opacity-0 group-hover:opacity-100 p-0.5 text-[#8a8780] hover:text-[#c96442] hover:bg-[#c96442]/10 rounded transition cursor-pointer"
+                                >
+                                  <Layers className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -595,22 +611,41 @@ export default function FileStorageModal({
                   </div>
                 </div>
 
-                {/* Action Button: Scope this file in Chat */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleSelectFile(inspectedFile.id)}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
-                      selectedFileIds.includes(inspectedFile.id)
-                        ? 'bg-[#c96442] text-white border-[#c96442]'
-                        : 'bg-white hover:bg-[#F5F4ED] text-[#141413] border-[#E5E0D6]'
-                    }`}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    {selectedFileIds.includes(inspectedFile.id)
-                      ? 'Scoped for Chat Interaction (UUIDv7)'
-                      : 'Scope file for Chat Interaction'}
-                  </button>
+                {/* Action Buttons: Scope this file in Chat & Inspect Chunks */}
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onToggleSelectFile(inspectedFile.id)}
+                      className={`flex-1 flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                        selectedFileIds.includes(inspectedFile.id)
+                          ? 'bg-[#c96442] text-white border-[#c96442]'
+                          : 'bg-white hover:bg-[#F5F4ED] text-[#141413] border-[#E5E0D6]'
+                      }`}
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      {selectedFileIds.includes(inspectedFile.id)
+                        ? 'Scoped for Chat Interaction (UUIDv7)'
+                        : 'Scope file for Chat Interaction'}
+                    </button>
+                  </div>
+
+                  {inspectedFile.file_type !== 'image' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChunksModalFile({
+                          id: inspectedFile.id,
+                          filename: inspectedFile.filename,
+                        })
+                      }
+                      className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl text-xs font-semibold bg-[#FAF9F5] hover:bg-[#EAE4D3] text-[#c96442] border border-[#c96442]/30 transition cursor-pointer shadow-2xs"
+                      title="Xem và chỉnh sửa từng chunk của tài liệu này"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Xem &amp; Quản lý Chunks ({inspectedFile.chunk_count || 0})</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Image Preview if Image */}
@@ -653,21 +688,10 @@ export default function FileStorageModal({
                   </div>
                 )}
 
-                {/* Extracted Content Preview & Metadata */}
+                {/* Extracted Metadata (Preview #1 removed) */}
                 {inspectedFile.extracted_metadata &&
                   Object.keys(inspectedFile.extracted_metadata).length > 0 && (
                     <div className="space-y-2">
-                      {inspectedFile.extracted_metadata.content_preview && (
-                        <div className="space-y-1.5">
-                          <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono">
-                            Extracted Content Preview
-                          </h4>
-                          <div className="p-3 rounded-xl bg-white border border-[#E5E0D6] text-xs text-[#3d3a35] font-mono leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
-                            {inspectedFile.extracted_metadata.content_preview}
-                          </div>
-                        </div>
-                      )}
-
                       <h4 className="text-[11px] font-medium text-[#8a8780] uppercase tracking-wider font-mono pt-1">
                         Extracted Metadata
                       </h4>
@@ -681,6 +705,18 @@ export default function FileStorageModal({
           </div>
         </div>
       </div>
+
+      {/* Document Chunks Inspector & Editor Modal */}
+      {chunksModalFile && (
+        <DocumentChunksModal
+          isOpen={!!chunksModalFile}
+          onClose={() => setChunksModalFile(null)}
+          fileId={chunksModalFile.id}
+          filename={chunksModalFile.filename}
+          apiBase={apiBase}
+          onChunkUpdated={onRefreshFiles}
+        />
+      )}
     </div>
   );
 }
