@@ -11,7 +11,7 @@ Execute systematic, evidence-grounded document analysis following these operatio
 1. Per-Turn File Scope Compliance:
    - File and document inspection capabilities are strictly bound to authorized files for the active turn.
    - Verify active document identifiers when file references require resolution.
-   - Query authorized files and inspect detailed passages using valid identifiers.
+   - Query across all active files in the turn directly without needing file identifiers or filenames; use sequential chunk inspection only when reading specific document sections.
 
 2. Evidence Extraction & Strict Grounding:
    - Base all conclusions strictly on retrieved passage blocks from the document corpus.

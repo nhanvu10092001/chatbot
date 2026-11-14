@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -45,10 +46,10 @@ class ParentChildChunker(BaseChunker):
 
     def __init__(
         self,
-        parent_chunk_size: int = 2000,
-        parent_chunk_overlap: int = 200,
-        child_chunk_size: int = 500,
-        child_chunk_overlap: int = 50,
+        parent_chunk_size: int = 5000,
+        parent_chunk_overlap: int = 500,
+        child_chunk_size: int = 1000,
+        child_chunk_overlap: int = 100,
         config: Optional[Dict[str, Any]] = None,
     ):
         self.parent_chunk_size = parent_chunk_size
@@ -89,10 +90,55 @@ class ParentChildChunker(BaseChunker):
         # Instance reference backed by shared store for seamless cross-instance lookup
         self._parent_store: Dict[str, Document] = self._shared_parent_store
 
-    def split_documents(self, documents: List[Document]) -> List[Document]:
-        """Split documents into parent/child hierarchy.
+    @staticmethod
+    def _extract_document_headings(text: str) -> List[Tuple[int, int, str]]:
+        """Extract all markdown headings with (char_index, level, title)."""
+        headings: List[Tuple[int, int, str]] = []
+        if not text:
+            return headings
+        for m in re.finditer(r"^(#{1,6})\s+(.+)$", text, flags=re.MULTILINE):
+            level = len(m.group(1))
+            title = m.group(2).strip()
+            headings.append((m.start(), level, title))
+        return headings
 
-        Returns CHILD chunks (small, optimized for embedding search).
+    @staticmethod
+    def _get_heading_hierarchy_at_pos(
+        headings: List[Tuple[int, int, str]], pos: int
+    ) -> Tuple[str, str, int]:
+        """Compute the active header path, innermost section title, and level at character position.
+
+        Returns:
+            (header_path, section_title, level)
+        """
+        stack: List[Tuple[int, str]] = []
+        for h_pos, level, title in headings:
+            if h_pos > pos:
+                break
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            stack.append((level, title))
+
+        if not stack:
+            return "", "", 0
+        header_path = " > ".join(t for _, t in stack)
+        section_title = stack[-1][1]
+        innermost_level = stack[-1][0]
+        return header_path, section_title, innermost_level
+
+    @staticmethod
+    def _extract_table_header(parent_text: str) -> Optional[str]:
+        """Extract Markdown table header (header line + separator line) if present in parent."""
+        match = re.search(r"(\|[^\n]+\|\n\|[-:\s|]+\|)", parent_text)
+        if match:
+            return match.group(1).strip()
+        return None
+
+    def split_documents(self, documents: List[Document]) -> List[Document]:
+        """Split documents into structure-aware parent/child hierarchy.
+
+        Returns CHILD chunks (small, optimized for embedding search) with injected
+        breadcrumb context and preserved Markdown table structures.
         Parent chunks are stored both in the shared in-memory store and embedded
         in child metadata (`parent_content`) for stateless expansion across restarts.
         """
@@ -100,12 +146,30 @@ class ParentChildChunker(BaseChunker):
 
         for doc in documents:
             source_meta = doc.metadata.copy()
+            full_text = doc.page_content or ""
+            doc_headings = self._extract_document_headings(full_text)
 
             # Step 1: Create parent chunks
             parent_chunks = self._parent_splitter.split_documents([doc])
+            parent_search_cursor = 0
 
             for parent_idx, parent in enumerate(parent_chunks):
                 parent_id = self._generate_parent_id(parent.page_content, parent_idx)
+
+                # Resolve parent heading path from document position
+                parent_preview = parent.page_content[:120]
+                parent_pos = full_text.find(parent_preview, parent_search_cursor)
+                if parent_pos == -1:
+                    parent_pos = parent_search_cursor
+                else:
+                    parent_search_cursor = parent_pos
+
+                parent_header_path, parent_section, parent_level = self._get_heading_hierarchy_at_pos(
+                    doc_headings, parent_pos + 5
+                )
+
+                has_table = bool(re.search(r"\|[^\n]+\|\n\|[-:\s|]+\|", parent.page_content))
+                table_header = self._extract_table_header(parent.page_content) if has_table else None
 
                 # Store parent for later expansion
                 parent_meta = {
@@ -116,6 +180,10 @@ class ParentChildChunker(BaseChunker):
                     "parent_index": parent_idx,
                     "parent_chunk_size": len(parent.page_content),
                     "total_parents": len(parent_chunks),
+                    "header_path": parent_header_path,
+                    "section_title": parent_section,
+                    "header_level": parent_level,
+                    "table_detected": has_table,
                 }
                 parent_doc = Document(
                     page_content=parent.page_content,
@@ -128,9 +196,62 @@ class ParentChildChunker(BaseChunker):
                 child_chunks = self._child_splitter.split_documents(
                     [Document(page_content=parent.page_content, metadata={})]
                 )
+                child_search_cursor = 0
+                parent_internal_headings = self._extract_document_headings(parent.page_content)
 
                 for child_idx, child in enumerate(child_chunks):
                     child_id = f"{parent_id}_child_{child_idx}"
+                    raw_child_text = child.page_content
+
+                    # Determine child heading within parent
+                    child_preview = raw_child_text[:80]
+                    child_pos = parent.page_content.find(child_preview, child_search_cursor)
+                    if child_pos == -1:
+                        child_pos = child_search_cursor
+                    else:
+                        child_search_cursor = child_pos
+
+                    child_path, child_section, child_level = self._get_heading_hierarchy_at_pos(
+                        parent_internal_headings, child_pos + 5
+                    )
+
+                    if child_path:
+                        if parent_header_path and parent_header_path not in child_path:
+                            effective_header_path = f"{parent_header_path} > {child_path}"
+                        else:
+                            effective_header_path = child_path
+                        effective_section = child_section
+                        effective_level = child_level
+                    else:
+                        effective_header_path = parent_header_path
+                        effective_section = parent_section
+                        effective_level = parent_level
+
+                    # Table row continuity: if child starts with table row but lacks header row, prepend table header
+                    child_processed_text = raw_child_text
+                    child_is_table_continuation = False
+                    if (
+                        table_header
+                        and child_processed_text.lstrip().startswith("|")
+                        and not re.search(r"\|[-:\s|]+\|", child_processed_text)
+                    ):
+                        child_processed_text = f"{table_header}\n{child_processed_text}"
+                        child_is_table_continuation = True
+
+                    # Breadcrumb context injection for dense vector & sparse BM25 retrieval
+                    # (only inject if breadcrumb not already at start of text)
+                    if effective_header_path and not child_processed_text.startswith("[Ngữ cảnh:"):
+                        searchable_child_text = f"[Ngữ cảnh: {effective_header_path}]\n{child_processed_text}"
+                    else:
+                        searchable_child_text = child_processed_text
+
+                    child.page_content = searchable_child_text
+
+                    child_has_table = (
+                        bool(re.search(r"\|[^\n]+\|\n\|[-:\s|]+\|", child_processed_text))
+                        or child_is_table_continuation
+                    )
+
                     enriched = self._enrich_metadata(
                         chunk=child,
                         index=len(all_children),
@@ -145,6 +266,10 @@ class ParentChildChunker(BaseChunker):
                             "parent_index": parent_idx,
                             "siblings_count": len(child_chunks),
                             "parent_chunk_size": len(parent.page_content),
+                            "header_path": effective_header_path,
+                            "section_title": effective_section,
+                            "header_level": effective_level,
+                            "table_detected": child_has_table,
                         },
                     )
                     all_children.append(enriched)
@@ -236,6 +361,14 @@ class ParentChildChunker(BaseChunker):
                     "child_similarity_score": child.metadata.get("similarity_score"),
                     "child_rerank_score": child.metadata.get("rerank_score"),
                 }
+                for meta_key in (
+                    "header_path",
+                    "section_title",
+                    "header_level",
+                    "table_detected",
+                ):
+                    if meta_key in child.metadata and meta_key not in expanded_meta:
+                        expanded_meta[meta_key] = child.metadata[meta_key]
                 expanded_meta.pop("parent_content", None)
 
                 expanded = Document(

@@ -454,19 +454,33 @@ export default function FileStorageModal({
                             >
                               {file.filename}
                             </p>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono shrink-0 ${
-                                file.status === 'indexed'
-                                  ? 'bg-[#e8f2ec] text-[#2c6e49]'
-                                  : file.status === 'processing'
-                                    ? 'bg-[#c96442]/15 text-[#c96442] animate-pulse'
-                                    : file.status === 'queued' || file.status === 'pending'
-                                      ? 'bg-[#8a8780]/15 text-[#8a8780]'
-                                      : 'bg-[#b53333]/10 text-[#b53333]'
-                              }`}
-                            >
-                              {file.status}
-                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-mono shrink-0 ${
+                                  file.status === 'indexed'
+                                    ? 'bg-[#e8f2ec] text-[#2c6e49]'
+                                    : file.status === 'processing'
+                                      ? 'bg-[#c96442]/15 text-[#c96442] animate-pulse'
+                                      : file.status === 'queued' || file.status === 'pending'
+                                        ? 'bg-[#8a8780]/15 text-[#8a8780]'
+                                        : 'bg-[#b53333]/10 text-[#b53333]'
+                                }`}
+                              >
+                                {file.status}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteFile(file.id);
+                                }}
+                                disabled={file.status === 'deleting'}
+                                title={file.status === 'deleting' ? 'File is being deleted...' : 'Delete file'}
+                                className="opacity-0 group-hover:opacity-100 p-0.5 text-[#8a8780] hover:text-[#b53333] hover:bg-[#b53333]/10 rounded transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1.5 mt-1 text-[10px] text-[#8a8780] font-mono">
@@ -572,8 +586,9 @@ export default function FileStorageModal({
                     <button
                       type="button"
                       onClick={() => onDeleteFile(inspectedFile.id)}
-                      className="p-2 text-[#8a8780] hover:text-[#b53333] hover:bg-[#b53333]/10 rounded-xl transition cursor-pointer"
-                      title="Delete file"
+                      disabled={inspectedFile.status === 'deleting'}
+                      className="p-2 text-[#8a8780] hover:text-[#b53333] hover:bg-[#b53333]/10 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition cursor-pointer"
+                      title={inspectedFile.status === 'deleting' ? 'File is being deleted...' : 'Delete file'}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

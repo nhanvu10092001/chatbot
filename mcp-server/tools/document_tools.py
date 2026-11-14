@@ -3,10 +3,10 @@
 import asyncio
 import json
 import logging
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.context_optimizer import format_passages_xml
 from app.services.citation_context import (
@@ -43,27 +43,16 @@ class ListDocumentsInput(BaseModel):
 
 
 class SearchDocumentsInput(BaseModel):
-    """Input schema for the multi-stage hybrid file search tool using UUIDv7 file_id."""
+    """Input schema for the multi-stage hybrid file search tool across all active files in the conversation turn."""
+
+    model_config = ConfigDict(extra="ignore")
 
     query: str = Field(
         description=(
             "A clear, specific search query or sub-question to retrieve relevant passages "
-            "from the uploaded files (including documents, code, spreadsheets, presentations, and image captions/OCR) "
+            "across all active files in this conversation (including documents, code, spreadsheets, presentations, and image captions/OCR) "
             "via Hybrid (Dense + BM25 RRF) Search and Cross-Encoder Reranking."
         )
-    )
-    file_id: Optional[str] = Field(
-        default=None,
-        description=(
-            "Optional single UUIDv7 `file_id` (e.g., '019a5000-...') to restrict search to a specific file. "
-            "Use `list_indexed_documents` to check available `file_id`s."
-        ),
-    )
-    file_ids: Optional[List[str]] = Field(
-        default=None,
-        description=(
-            "Optional list of UUIDv7 `file_id`s to restrict search to a selected subset of files."
-        ),
     )
     top_k: int = Field(
         default=5,
@@ -286,29 +275,37 @@ def _format_search_documents_result(
 
 def search_documents(
     query: str,
-    file_id: Optional[str] = None,
-    file_ids: Optional[List[str]] = None,
     top_k: int = 5,
     config: RunnableConfig = None,
+    **kwargs: Any,
 ) -> str:
-    """Search the unified knowledge base using SOTA Hybrid (Dense + BM25 RRF) + Cross-Encoder Reranking + Parent-Child Expansion filtered by UUIDv7 file_id(s)."""
+    """Search the unified knowledge base across all active files in the conversation turn using SOTA Hybrid (Dense + BM25 RRF) + Cross-Encoder Reranking."""
     services = get_services()
-    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
-        file_id, file_ids, config
-    )
-    if not is_allowed:
-        if unauthorized_ids:
-            return (
-                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
-                "Call `list_indexed_documents` to check available `file_id`s or search without specifying `file_id`."
-            )
+    is_scoped, allowed_ids = _get_turn_scope(config)
+    if is_scoped and not allowed_ids:
         return "No files are accessible in the current conversation turn."
+
+    explicit_file_id = kwargs.get("file_id")
+    explicit_file_ids = kwargs.get("file_ids")
+    if explicit_file_id or explicit_file_ids:
+        is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+            explicit_file_id, explicit_file_ids, config
+        )
+        if not is_allowed:
+            if unauthorized_ids:
+                return (
+                    f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                    "Search automatically operates across all active files without specifying file_id."
+                )
+            return "No files are accessible in the current conversation turn."
+    else:
+        effective_ids = list(allowed_ids) if (is_scoped and allowed_ids) else None
 
     safe_top_k = max(1, min(int(top_k or 5), 15))
     turn_user_id = _get_turn_user_id(config)
 
     logger.info(
-        f"Agent is searching storage files for: '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
+        f"Agent is searching active storage files for: '{query}' (active_file_ids={effective_ids}, top_k={safe_top_k})"
     )
     try:
         query_ctx = {
@@ -336,29 +333,37 @@ def search_documents(
 
 async def search_documents_async(
     query: str,
-    file_id: Optional[str] = None,
-    file_ids: Optional[List[str]] = None,
     top_k: int = 5,
     config: RunnableConfig = None,
+    **kwargs: Any,
 ) -> str:
-    """Async version of search_documents to run natively on the active event loop."""
+    """Async version of search_documents to run natively on the active event loop across all active turn files."""
     services = get_services()
-    is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
-        file_id, file_ids, config
-    )
-    if not is_allowed:
-        if unauthorized_ids:
-            return (
-                f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
-                "Call `list_indexed_documents` to check available `file_id`s or search without specifying `file_id`."
-            )
+    is_scoped, allowed_ids = _get_turn_scope(config)
+    if is_scoped and not allowed_ids:
         return "No files are accessible in the current conversation turn."
+
+    explicit_file_id = kwargs.get("file_id")
+    explicit_file_ids = kwargs.get("file_ids")
+    if explicit_file_id or explicit_file_ids:
+        is_allowed, effective_ids, unauthorized_ids = _resolve_effective_file_ids(
+            explicit_file_id, explicit_file_ids, config
+        )
+        if not is_allowed:
+            if unauthorized_ids:
+                return (
+                    f"Access denied: file_id(s) {unauthorized_ids} are not accessible in the current conversation turn. "
+                    "Search automatically operates across all active files without specifying file_id."
+                )
+            return "No files are accessible in the current conversation turn."
+    else:
+        effective_ids = list(allowed_ids) if (is_scoped and allowed_ids) else None
 
     safe_top_k = max(1, min(int(top_k or 5), 15))
     turn_user_id = _get_turn_user_id(config)
 
     logger.info(
-        f"Agent is searching storage files (async) for: '{query}' (file_ids={effective_ids}, top_k={safe_top_k})"
+        f"Agent is searching active storage files (async) for: '{query}' (active_file_ids={effective_ids}, top_k={safe_top_k})"
     )
     try:
         query_ctx = {

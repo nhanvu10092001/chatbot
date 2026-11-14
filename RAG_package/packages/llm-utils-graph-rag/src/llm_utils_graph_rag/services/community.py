@@ -24,11 +24,11 @@ class CommunitySummaryReport(BaseModel):
 
 COMMUNITY_SUMMARY_PROMPT = """You are an AI assistant that generates a structured summary report for a group (community) of related entities from a knowledge graph.
 
-Given the following entities and their relationships within this community, produce a JSON report with:
-1. "title": A short descriptive title for this community (max 10 words).
-2. "summary": A comprehensive paragraph summarizing the key themes, facts, and connections within this community.
-3. "findings": A list of 3-5 key findings or insights about this community, each as a short sentence.
-4. "importance_score": A float from 0.0 to 1.0 indicating how informative or significant this community is.
+Given the following entities and their relationships within this community, produce a summary report containing:
+1. title: A short descriptive title for this community (max 10 words).
+2. summary: A comprehensive paragraph summarizing the key themes, facts, and connections within this community.
+3. findings: A list of 3-5 key findings or insights about this community, each as a short sentence.
+4. importance_score: A float from 0.0 to 1.0 indicating how informative or significant this community is.
 5. Include data references in your summary and findings using the format: [Data: Entities (id1, id2); Relationships (R1, R2)].
    - Reference the specific entity IDs and relationship IDs provided in the input.
    - Include no more than 5 record IDs per reference type. Add "+more" if there are more.
@@ -42,8 +42,6 @@ Relationships:
 
 Claims:
 {claims}
-
-Respond with raw JSON only, no markdown formatting or explanations.
 """
 
 
@@ -450,55 +448,27 @@ class CommunityDetectionService:
         # Generate summary with LLM using Structured Output
         prompt = COMMUNITY_SUMMARY_PROMPT.format(entities=entities_text, relationships=rels_text, claims=claims_text)
         report_dict = None
-        if hasattr(self.llm, "with_structured_output"):
-            try:
-                structured_llm = self.llm.with_structured_output(CommunitySummaryReport)
-                res = structured_llm.invoke(prompt)
-                if isinstance(res, CommunitySummaryReport):
-                    report_dict = res.dict()
-                elif isinstance(res, dict):
-                    report_dict = res
-            except Exception as e:
-                logger.warning(f"Structured output for community summary failed ({e}), falling back to text parsing.")
+        if not hasattr(self.llm, "with_structured_output"):
+            raise NotImplementedError(
+                f"LLM {type(self.llm).__name__} does not support .with_structured_output."
+            )
 
-        if not report_dict:
-            try:
-                response = self.llm.invoke(prompt)
-                raw_content = getattr(response, "content", response)
-                if isinstance(raw_content, str):
-                    response_text = raw_content
-                elif isinstance(raw_content, list):
-                    text_parts = []
-                    for part in raw_content:
-                        if isinstance(part, str):
-                            text_parts.append(part)
-                        elif isinstance(part, dict):
-                            if part.get("type") == "text" and part.get("text"):
-                                text_parts.append(part["text"])
-                            elif "text" in part and isinstance(part["text"], str):
-                                text_parts.append(part["text"])
-                        elif hasattr(part, "text") and getattr(part, "text"):
-                            text_parts.append(str(getattr(part, "text")))
-                    response_text = "".join(text_parts)
-                else:
-                    response_text = str(raw_content)
+        try:
+            structured_llm = self.llm.with_structured_output(CommunitySummaryReport)
+            res = structured_llm.invoke(prompt)
+            if isinstance(res, CommunitySummaryReport):
+                report_dict = res.dict()
+            elif isinstance(res, dict):
+                report_dict = res
+        except Exception as e:
+            logger.error(f"Failed to generate structured community summary: {e}", exc_info=True)
+            report_dict = {
+                "title": f"Community {community_id}",
+                "summary": f"A group of {len(entities_result)} related entities.",
+                "findings": [],
+                "importance_score": 0.5,
+            }
 
-                response_text = re.sub(r"<think>.*?</think>", "", response_text, flags=re.DOTALL)
-
-                # Parse JSON
-                json_match = re.search(r"(\{.*\})", response_text, re.DOTALL)
-                if json_match:
-                    report_dict = json.loads(json_match.group(1))
-                else:
-                    report_dict = json.loads(response_text)
-            except Exception as e:
-                logger.error(f"Failed to generate/parse community summary: {e}", exc_info=True)
-                report_dict = {
-                    "title": f"Community {community_id}",
-                    "summary": f"A group of {len(entities_result)} related entities.",
-                    "findings": [],
-                    "importance_score": 0.5,
-                }
         report = report_dict
 
         # Generate embedding for the summary

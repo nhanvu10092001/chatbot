@@ -343,39 +343,17 @@ class LLMReranker(BaseReranker):
             truncated_content = doc.page_content[: self.max_chars_per_doc]
             doc_list_str += f"----- Document [{i}] -----\n{truncated_content}\n\n"
 
-        return f"""You are an advanced information retrieval assistant. Your task is to rank the following candidate documents based on their relevance to the user's query.
+        return f"""You are an advanced information retrieval assistant. Your task is to rank the following candidate documents based on their relevance to the user's query from most relevant to least relevant.
 
 Query: {query}
 
 Candidates:
 {doc_list_str}
-Task: Evaluate the candidates. Rank them from most relevant to least relevant.
-Response format: Return ONLY a JSON object containing a "ranking" key, which points to a list of document indices (integers) in order of decreasing relevance.
-Do not include any thinking tags, preambles, or markdown format blocks. Just return the JSON object.
+Task: Evaluate the candidates. Rank them from most relevant to least relevant."""
 
-Example Output:
-{{
-  "ranking": [2, 0, 1]
-}}
-"""
-
-    def _parse_ranking(self, raw: str, num_docs: int) -> List[int]:
-        """Parse ranking indices from LLM response."""
-        try:
-            data = json.loads(raw)
-            ranking = data.get("ranking", [])
-        except json.JSONDecodeError:
-            import re
-            match = re.search(r"\{[^}]*\"ranking\"\s*:\s*\[([^\]]*)\][^}]*\}", raw)
-            if match:
-                try:
-                    data = json.loads(match.group(0))
-                    ranking = data.get("ranking", [])
-                except json.JSONDecodeError:
-                    ranking = []
-            else:
-                ranking = []
-
+    def _sanitize_ranking(self, raw_ranking: Any, num_docs: int) -> List[int]:
+        """Validate and sanitize ranking indices from structured LLM response."""
+        ranking = raw_ranking if isinstance(raw_ranking, list) else []
         seen = set()
         valid = []
         for i in ranking:
@@ -402,24 +380,19 @@ Example Output:
 
         try:
             prompt = self._build_prompt(query, documents)
-            ranking = None
-            if hasattr(self.llm, "with_structured_output"):
-                try:
-                    structured_llm = self.llm.with_structured_output(LLMRerankResult)
-                    res = await structured_llm.ainvoke(prompt)
-                    raw_ranking = getattr(res, "ranking", None) or (res.get("ranking") if isinstance(res, dict) else None)
-                    if raw_ranking is not None:
-                        ranking = self._parse_ranking(json.dumps({"ranking": raw_ranking}), len(documents))
-                except Exception as e:
-                    logger.warning(f"Structured output LLM reranking failed: {e}, falling back to text parsing.")
+            if not hasattr(self.llm, "with_structured_output"):
+                raise NotImplementedError(
+                    f"LLM {type(self.llm).__name__} does not support .with_structured_output."
+                )
 
-            if ranking is None:
-                res = await self.llm.ainvoke(prompt)
-                raw_text = res.content if hasattr(res, "content") else str(res)
-                import re
-                raw_text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL)
-                raw_text = re.sub(r"```json|```", "", raw_text).strip()
-                ranking = self._parse_ranking(raw_text, len(documents))
+            structured_llm = self.llm.with_structured_output(LLMRerankResult)
+            if hasattr(structured_llm, "ainvoke"):
+                res = await structured_llm.ainvoke(prompt)
+            else:
+                res = await asyncio.to_thread(structured_llm.invoke, prompt)
+
+            raw_ranking = getattr(res, "ranking", None) or (res.get("ranking") if isinstance(res, dict) else None)
+            ranking = self._sanitize_ranking(raw_ranking, len(documents))
 
             reranked = []
             for position, idx in enumerate(ranking):
@@ -455,24 +428,16 @@ Example Output:
 
         try:
             prompt = self._build_prompt(query, documents)
-            ranking = None
-            if hasattr(self.llm, "with_structured_output"):
-                try:
-                    structured_llm = self.llm.with_structured_output(LLMRerankResult)
-                    res = structured_llm.invoke(prompt)
-                    raw_ranking = getattr(res, "ranking", None) or (res.get("ranking") if isinstance(res, dict) else None)
-                    if raw_ranking is not None:
-                        ranking = self._parse_ranking(json.dumps({"ranking": raw_ranking}), len(documents))
-                except Exception as e:
-                    logger.warning(f"Structured output LLM sync reranking failed: {e}, falling back to text parsing.")
+            if not hasattr(self.llm, "with_structured_output"):
+                raise NotImplementedError(
+                    f"LLM {type(self.llm).__name__} does not support .with_structured_output."
+                )
 
-            if ranking is None:
-                res = self.llm.invoke(prompt)
-                raw_text = res.content if hasattr(res, "content") else str(res)
-                import re
-                raw_text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL)
-                raw_text = re.sub(r"```json|```", "", raw_text).strip()
-                ranking = self._parse_ranking(raw_text, len(documents))
+            structured_llm = self.llm.with_structured_output(LLMRerankResult)
+            res = structured_llm.invoke(prompt)
+
+            raw_ranking = getattr(res, "ranking", None) or (res.get("ranking") if isinstance(res, dict) else None)
+            ranking = self._sanitize_ranking(raw_ranking, len(documents))
 
             reranked = []
             for position, idx in enumerate(ranking):

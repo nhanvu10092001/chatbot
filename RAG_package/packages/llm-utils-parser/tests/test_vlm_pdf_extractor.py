@@ -89,9 +89,33 @@ def test_vlm_pdf_extractor_fallback_on_error():
     mock_llm.ainvoke = AsyncMock(side_effect=RuntimeError("VLM API quota exceeded or network failure"))
 
     extractor = VLMPDFExtractor(llm=mock_llm, dpi=72, max_concurrency=8)
-    text, meta = extractor.extract_bytes(pdf_bytes, filename="test.pdf")
+    with pytest.raises(RuntimeError) as exc_info:
+        extractor.extract_bytes(pdf_bytes, filename="test.pdf")
 
-    assert meta["extractor"] == "vlm_pdf"
-    assert meta["vlm_success_count"] == 0
-    assert meta["fallback_count"] == 1
-    assert "Fallback digital text page content" in text
+    assert "VLM API quota exceeded or network failure" in str(exc_info.value)
+
+
+def test_vlm_pdf_extractor_cancellation():
+    doc = fitz.open()
+    for i in range(3):
+        page = doc.new_page()
+        page.insert_text((50, 72), f"Page {i + 1}")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    mock_llm = MagicMock()
+    mock_llm.ainvoke = AsyncMock(side_effect=lambda msgs: AIMessage(content="Page parsed"))
+
+    cancelled_called = []
+
+    def check_cancel():
+        cancelled_called.append(True)
+        if len(cancelled_called) >= 1:
+            raise RuntimeError("Task cancelled by test")
+
+    extractor = VLMPDFExtractor(llm=mock_llm, dpi=72, max_concurrency=1)
+    with pytest.raises(RuntimeError) as exc_info:
+        extractor.extract_bytes(pdf_bytes, filename="cancel_test.pdf", check_cancellation=check_cancel)
+
+    assert "Task cancelled by test" in str(exc_info.value)
+

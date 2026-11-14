@@ -268,8 +268,8 @@ def _build_attachment_context(
             f"  - {ref_str}minio_key='{mkey}' | filename='{fname}' | type='{ftype}' | preview='{url}'"
         )
     doc_hint = (
-        " For attached documents/code/spreadsheets/presentations, call `get_document_chunks(file_id='<file_id>')` "
-        "or `search_documents(query='...', file_id='<file_id>')` to read their contents."
+        " For attached documents/code/spreadsheets/presentations, call `search_documents(query='...')` "
+        "to search across all active documents in this conversation, or `get_document_chunks(file_id='<file_id>')` to read specific passages sequentially."
         if has_non_image
         else ""
     )

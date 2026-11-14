@@ -7,10 +7,11 @@ import base64
 import concurrent.futures
 import io
 import logging
+import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -54,16 +55,18 @@ class VLMPDFExtractor:
         llm: Optional[Any] = None,
         llm_config: Optional[Dict[str, Any]] = None,
         dpi: int = 150,
-        max_concurrency: int = 8,
+        max_concurrency: Optional[int] = None,
         max_pages: int = 200,
-        timeout: float = 45.0,
+        timeout: Optional[float] = None,
     ):
         self.llm = llm
         self.llm_config = llm_config
         self.dpi = dpi
-        self.max_concurrency = max(1, max_concurrency)
+        env_concurrency = int(os.getenv("VLM_MAX_CONCURRENCY", "6"))
+        self.max_concurrency = max(1, max_concurrency if max_concurrency is not None else env_concurrency)
         self.max_pages = max_pages
-        self.timeout = timeout
+        env_timeout = float(os.getenv("VLM_PAGE_TIMEOUT", os.getenv("VLM_TIMEOUT", "90.0")))
+        self.timeout = timeout if timeout is not None else env_timeout
         self._circuit_broken = False
 
     def _get_llm(self):
@@ -85,9 +88,14 @@ class VLMPDFExtractor:
         semaphore: asyncio.Semaphore,
         page_num: int,
         img_bytes: bytes,
+        check_cancellation: Optional[Callable[[], Any]] = None,
     ) -> Tuple[int, str]:
         """Invoke VLM asynchronously for a single page image under a concurrency semaphore."""
+        if check_cancellation:
+            check_cancellation()
         async with semaphore:
+            if check_cancellation:
+                check_cancellation()
             llm = self._get_llm()
             b64_img = base64.b64encode(img_bytes).decode("utf-8")
 
@@ -133,10 +141,16 @@ class VLMPDFExtractor:
                 raise RuntimeError(f"Lỗi khi xử lý trang {page_num} bằng mô hình: {e}") from e
 
     async def aextract_bytes(
-        self, pdf_bytes: bytes, filename: str = "document.pdf"
+        self,
+        pdf_bytes: bytes,
+        filename: str = "document.pdf",
+        check_cancellation: Optional[Callable[[], Any]] = None,
     ) -> Tuple[str, Dict[str, Any]]:
         """Asynchronously extract structured Markdown from PDF bytes via VLM using asyncio concurrency."""
         import fitz  # PyMuPDF
+
+        if check_cancellation:
+            check_cancellation()
 
         t0 = time.perf_counter()
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -157,13 +171,38 @@ class VLMPDFExtractor:
 
         doc.close()
 
+        if check_cancellation:
+            check_cancellation()
+
         semaphore = asyncio.Semaphore(self.max_concurrency)
         tasks = [
-            self._aprocess_single_page(semaphore, p_num, img_b)
+            asyncio.create_task(
+                self._aprocess_single_page(
+                    semaphore, p_num, img_b, check_cancellation=check_cancellation
+                )
+            )
             for p_num, img_b in pages_payload
         ]
 
-        page_results = await asyncio.gather(*tasks)
+        page_results: List[Tuple[int, str]] = []
+        try:
+            for fut in asyncio.as_completed(tasks):
+                try:
+                    res = await fut
+                    page_results.append(res)
+                    if check_cancellation:
+                        check_cancellation()
+                except Exception:
+                    # Immediately cancel all pending tasks to prevent wasteful inference
+                    for t in tasks:
+                        if not t.done():
+                            t.cancel()
+                    raise
+        except Exception:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            raise
 
         # Sort results strictly by page number
         page_results.sort(key=lambda r: r[0])
@@ -202,7 +241,10 @@ class VLMPDFExtractor:
         return full_markdown, meta
 
     def extract_bytes(
-        self, pdf_bytes: bytes, filename: str = "document.pdf"
+        self,
+        pdf_bytes: bytes,
+        filename: str = "document.pdf",
+        check_cancellation: Optional[Callable[[], Any]] = None,
     ) -> Tuple[str, Dict[str, Any]]:
         """Synchronous wrapper for aextract_bytes, safe to call from sync workers or async event loops."""
         try:
@@ -213,10 +255,21 @@ class VLMPDFExtractor:
         if loop and loop.is_running():
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 return pool.submit(
-                    asyncio.run, self.aextract_bytes(pdf_bytes, filename=filename)
+                    asyncio.run,
+                    self.aextract_bytes(
+                        pdf_bytes,
+                        filename=filename,
+                        check_cancellation=check_cancellation,
+                    ),
                 ).result()
         else:
-            return asyncio.run(self.aextract_bytes(pdf_bytes, filename=filename))
+            return asyncio.run(
+                self.aextract_bytes(
+                    pdf_bytes,
+                    filename=filename,
+                    check_cancellation=check_cancellation,
+                )
+            )
 
     async def aextract_file(self, file_path: Path) -> Tuple[str, Dict[str, Any]]:
         """Asynchronously extract structured Markdown from a PDF file path."""

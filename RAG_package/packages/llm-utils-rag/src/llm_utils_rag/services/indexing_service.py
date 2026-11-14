@@ -137,6 +137,10 @@ class IndexingService:
     def index_sync(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Index documents synchronously."""
         timer = PipelineTimer()
+        check_cancellation = context.get("check_cancellation")
+        if check_cancellation:
+            check_cancellation()
+
         file_obj, collection_name, filename, file_id = self._validate_and_extract_file(context)
 
         with timer.stage("extraction"):
@@ -151,10 +155,16 @@ class IndexingService:
                 except Exception as e:
                     raise ValueError(f"Error extracting content from File object: {e}")
 
+        if check_cancellation:
+            check_cancellation()
+
         with timer.stage("cleaning"):
             raw_chars = len(content_string)
             content_string = self._cleaner.clean(content_string, file_type=extraction_meta.get("file_type", "text"))
             cleaned_chars = len(content_string)
+
+        if check_cancellation:
+            check_cancellation()
 
         with timer.stage("embedding_init"):
             embeddings, _ = self._create_embeddings()
@@ -183,6 +193,9 @@ class IndexingService:
             texts = [t for t in texts if t.page_content and t.page_content.strip()]
             self._apply_doc_metadata(texts, filename, file_id=file_id)
 
+        if check_cancellation:
+            check_cancellation()
+
         uuids = []
         if texts:
             with timer.stage("vectorstore_create"):
@@ -192,6 +205,9 @@ class IndexingService:
                     collection_name=collection_name,
                     config=self.config,
                 )
+
+            if check_cancellation:
+                check_cancellation()
 
             with timer.stage("vectorstore_insert"):
                 try:
@@ -271,6 +287,10 @@ class IndexingService:
     async def index_async(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Index documents asynchronously with batched concurrent insertion."""
         timer = PipelineTimer()
+        check_cancellation = context.get("check_cancellation")
+        if check_cancellation:
+            check_cancellation()
+
         file_obj, collection_name, filename, file_id = self._validate_and_extract_file(context)
 
         with timer.stage("extraction"):
@@ -285,10 +305,16 @@ class IndexingService:
                 except Exception as e:
                     raise ValueError(f"Error extracting content from File object: {e}")
 
+        if check_cancellation:
+            check_cancellation()
+
         with timer.stage("cleaning"):
             raw_chars = len(content_string)
             content_string = self._cleaner.clean(content_string, file_type=extraction_meta.get("file_type", "text"))
             cleaned_chars = len(content_string)
+
+        if check_cancellation:
+            check_cancellation()
 
         with timer.stage("embedding_init"):
             embeddings, embeddings_config = self._create_embeddings()
@@ -320,6 +346,9 @@ class IndexingService:
                 texts = [t for t in texts if t.page_content and t.page_content.strip()]
                 self._apply_doc_metadata(texts, filename, file_id=file_id)
 
+            if check_cancellation:
+                check_cancellation()
+
             if texts:
                 with timer.stage("vectorstore_create"):
                     vectorstore = await VectorStoreFactory.create_vectorstore_async_with_config(
@@ -329,7 +358,12 @@ class IndexingService:
                         config=self.config,
                     )
 
+                if check_cancellation:
+                    check_cancellation()
+
                 async def add_batch(batch_docs):
+                    if check_cancellation:
+                        check_cancellation()
                     return await VectorStoreFactory.add_documents_to_vectorstore_async(
                         vectorstore=vectorstore, documents=batch_docs
                     )

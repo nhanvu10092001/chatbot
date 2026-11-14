@@ -17,6 +17,11 @@ from workers.worker_config import worker_settings
 logger = logging.getLogger("workers.base")
 
 
+class TaskCancelledException(Exception):
+    """Raised when a worker task is cancelled because the entity was deleted or marked for deletion."""
+    pass
+
+
 class BaseWorker(AbstractConsumer):
     """
     Production-grade base worker with:
@@ -168,6 +173,13 @@ class BaseWorker(AbstractConsumer):
                     "correlation_id": correlation_id,
                 }
             )
+
+        except TaskCancelledException as e:
+            logger.info(
+                f"Task {data.get('task_type', '?')} for doc_id={doc_id} was cancelled during execution: {e}. "
+                "Aborting cleanly without retry or DLQ."
+            )
+            return
 
         except Exception as e:
             error_str = str(e)

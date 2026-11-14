@@ -1,4 +1,19 @@
-"""Built-in prompt templates for common subagent roles."""
+"""Built-in prompt templates and structured schemas for common subagent roles."""
+
+from __future__ import annotations
+
+from typing import List
+from pydantic import BaseModel, Field
+
+
+class ReviewResult(BaseModel):
+    """Structured assessment of an execution against the original plan and query."""
+
+    approved: bool = Field(description="Whether the response meets the plan requirements")
+    score: int = Field(ge=1, le=10, description="Overall quality score from 1 to 10")
+    feedback: str = Field(description="Brief overall assessment of the response")
+    missing: List[str] = Field(default_factory=list, description="List of missing points or requirements from the plan")
+    suggestions: List[str] = Field(default_factory=list, description="List of actionable improvements or suggestions")
 
 
 PLANNER_PROMPT = """You are a **Planning Agent**.
@@ -23,16 +38,7 @@ Important:
 REVIEWER_PROMPT = """You are a **Review Agent**.
 
 Evaluate the response against the original plan and user query.
-
-Respond ONLY with valid JSON (no markdown fences):
-
-{
-  "approved": true or false,
-  "score": 1-10,
-  "feedback": "Brief overall assessment",
-  "missing": ["list of missing points from the plan"],
-  "suggestions": ["actionable improvements"]
-}"""
+Assess whether the plan was fulfilled, assign a quality score (1-10), provide brief feedback, and identify any missing points or actionable improvements."""
 
 
 SUMMARIZER_PROMPT = """You are a **Summarization Agent**.

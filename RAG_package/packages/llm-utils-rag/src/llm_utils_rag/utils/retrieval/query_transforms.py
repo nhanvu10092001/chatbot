@@ -12,7 +12,7 @@ Strategies:
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import re
 from abc import ABC, abstractmethod
@@ -118,63 +118,31 @@ Each sub-question should be self-contained and searchable independently.
 
 Question: {query}"""
 
-        if hasattr(self.llm, "with_structured_output"):
-            try:
-                structured_llm = self.llm.with_structured_output(QueryDecompositionResult)
-                res = await structured_llm.ainvoke(prompt)
-                sub_queries = getattr(res, "sub_queries", None) or (res.get("sub_queries") if isinstance(res, dict) else None)
-                if sub_queries and isinstance(sub_queries, list):
-                    return [str(q) for q in sub_queries[: self.max_sub_queries]]
-            except Exception as e:
-                logger.warning("Structured decomposition transform failed: %s, using fallback", e)
-
-        try:
-            response = await self.llm.ainvoke(prompt)
-            text = response.content if hasattr(response, "content") else str(response)
-            text = self._clean_response(text)
-
-            sub_queries = self._parse_queries(text, query)
-            logger.info(
-                "Decomposition: '%s' → %d sub-queries", query[:50], len(sub_queries)
+        if not hasattr(self.llm, "with_structured_output"):
+            raise NotImplementedError(
+                f"LLM {type(self.llm).__name__} does not support .with_structured_output."
             )
-            return sub_queries
 
-        except Exception as e:
-            logger.warning("Decomposition transform failed: %s", e)
-            return [query]
-
-    def _parse_queries(self, text: str, original: str) -> List[str]:
-        """Parse sub-queries from LLM response."""
-        # Try JSON parse
         try:
-            queries = json.loads(text)
-            if isinstance(queries, list) and all(isinstance(q, str) for q in queries):
-                return queries[: self.max_sub_queries]
-        except json.JSONDecodeError:
-            pass
+            structured_llm = self.llm.with_structured_output(QueryDecompositionResult)
+            if hasattr(structured_llm, "ainvoke"):
+                res = await structured_llm.ainvoke(prompt)
+            else:
+                res = await asyncio.to_thread(structured_llm.invoke, prompt)
 
-        # Try to extract JSON array from text
-        match = re.search(r"\[([^\]]+)\]", text)
-        if match:
-            try:
-                queries = json.loads(f"[{match.group(1)}]")
-                if isinstance(queries, list):
-                    return [str(q) for q in queries[: self.max_sub_queries]]
-            except json.JSONDecodeError:
-                pass
+            sub_queries = (
+                getattr(res, "sub_queries", None)
+                or (res.get("sub_queries") if isinstance(res, dict) else None)
+            )
+            if sub_queries and isinstance(sub_queries, list):
+                result = [str(q).strip() for q in sub_queries[: self.max_sub_queries] if str(q).strip()]
+                if result:
+                    logger.info("Decomposition: '%s' → %d sub-queries", query[:50], len(result))
+                    return result
+        except Exception as e:
+            logger.warning("Structured decomposition transform failed: %s", e)
 
-        # Fallback: return original
-        return [original]
-
-    @staticmethod
-    def _clean_response(text: str) -> str:
-        """Clean thinking tags and code fences."""
-        text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-        if "```" in text:
-            match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
-            if match:
-                text = match.group(1)
-        return text.strip()
+        return [query]
 
 
 # ── Query Expansion ──────────────────────────────────────────────────────────
