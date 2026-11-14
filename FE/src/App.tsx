@@ -1410,6 +1410,16 @@ export default function App() {
           }
         }
         if (targetIndex === null) {
+          // Prioritize matching tools in 'calling' state first to avoid colliding with another executing tool of the same name
+          for (const [k, v] of Object.entries(currentToolCalls)) {
+            const idx = Number(k);
+            if (v.name === parsed.name && v.status === 'calling') {
+              targetIndex = idx;
+              break;
+            }
+          }
+        }
+        if (targetIndex === null) {
           for (const [k, v] of Object.entries(currentToolCalls)) {
             const idx = Number(k);
             if (v.name === parsed.name && v.status !== 'completed') {
@@ -1427,7 +1437,7 @@ export default function App() {
         currentToolCalls[targetIndex] = {
           ...existing,
           id: existing.id || parsed.id,
-          ...(parsed.id ? { runId: parsed.id } : {}),
+          runId: parsed.id || (existing as any).runId,
           name: parsed.name || existing.name,
           input: parsed.input || existing.input,
           status: 'executing',
@@ -1461,7 +1471,16 @@ export default function App() {
           }
         }
         if (targetIndex === null) {
-          targetIndex = 0;
+          for (const [k, v] of Object.entries(currentToolCalls)) {
+            const idx = Number(k);
+            if (v.status !== 'completed') {
+              targetIndex = idx;
+              break;
+            }
+          }
+          if (targetIndex === null) {
+            targetIndex = 0;
+          }
         }
         const existing = currentToolCalls[targetIndex] || { args: '', status: 'completed' };
         currentToolCalls[targetIndex] = {

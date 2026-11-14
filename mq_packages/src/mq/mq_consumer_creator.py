@@ -20,8 +20,13 @@ def create_consumer(mq_type: str, mq_broker_url: str, queue_name: str, **kwargs)
     if mq_type == "kafka":
         from .kafka.kafka_customer import FusiKafkaConsumer
         boostrap_servers = mq_broker_url
-        group_id = os.getenv("GROUP_ID", "default-group")
-        consumer = FusiKafkaConsumer(boostrap_servers=boostrap_servers, queue_name=queue_name, group_id=group_id)
+        group_id = kwargs.pop("group_id", os.getenv("GROUP_ID", "default-group"))
+        consumer = FusiKafkaConsumer(
+            boostrap_servers=boostrap_servers,
+            queue_name=queue_name,
+            group_id=group_id,
+            **kwargs,
+        )
     
     elif mq_type == "rabbitmq":
         from .rabbitmq.rabbitmq_consumer import FusiRabbitConsumer

@@ -136,6 +136,12 @@ def apply_mmr_to_documents(
         logger.debug("No embeddings model provided for MMR; returning top_k by score.")
         return documents[:top_k]
 
+    # Cap candidate pool to top candidates to avoid expensive embedding calculation on large pools
+    max_candidates = max(top_k * 3, 15)
+    if len(documents) > max_candidates:
+        documents = documents[:max_candidates]
+        scores = scores[:max_candidates]
+
     try:
         texts = [doc.page_content for doc in documents]
         doc_vectors = embeddings.embed_documents(texts)
@@ -195,6 +201,12 @@ async def aapply_mmr_to_documents(
     if embeddings is None:
         logger.debug("No embeddings model provided for MMR; returning top_k by score.")
         return documents[:top_k]
+
+    # Cap candidate pool to top candidates to avoid expensive embedding calculation on large pools
+    max_candidates = max(top_k * 3, 15)
+    if len(documents) > max_candidates:
+        documents = documents[:max_candidates]
+        scores = scores[:max_candidates]
 
     try:
         texts = [doc.page_content for doc in documents]

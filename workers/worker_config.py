@@ -27,6 +27,13 @@ class WorkerSettings:
         self.mq_index_topic = os.getenv("MQ_INDEX_TOPIC", "document.index")
         self.mq_delete_topic = os.getenv("MQ_DELETE_TOPIC", "document.delete")
         self.mq_max_retries = int(os.getenv("MQ_MAX_RETRIES", "3"))
+        self.kafka_max_poll_interval_ms = int(
+            os.getenv("KAFKA_MAX_POLL_INTERVAL_MS", "1800000")
+        )
+        self.kafka_max_poll_records = int(os.getenv("KAFKA_MAX_POLL_RECORDS", "1"))
+        self.kafka_session_timeout_ms = int(
+            os.getenv("KAFKA_SESSION_TIMEOUT_MS", "60000")
+        )
 
         # DLQ Scheduler
         self.dlq_retry_interval = int(

@@ -46,7 +46,7 @@ def _get_async_http_client() -> httpx.AsyncClient:
     client = _async_clients.get(loop_id)
     if client is None or client.is_closed:
         timeout = httpx.Timeout(
-            timeout=float(getattr(settings, "mcp_timeout", 120.0)),
+            timeout=float(getattr(settings, "mcp_timeout", 300.0)),
             connect=5.0,
         )
         limits = httpx.Limits(max_keepalive_connections=20, max_connections=100)
@@ -294,7 +294,7 @@ def call_mcp_tool_sync(
 
     try:
         timeout = httpx.Timeout(
-            timeout=float(getattr(settings, "mcp_timeout", 120.0)),
+            timeout=float(getattr(settings, "mcp_timeout", 300.0)),
             connect=5.0,
         )
         with httpx.Client(timeout=timeout) as client:

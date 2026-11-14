@@ -30,11 +30,15 @@ class AbstractConsumer(ABC):
                 if message is None:
                     continue
                 self._process(message, **kwargs)
-                self.consumer.commit()
+                try:
+                    self.consumer.commit()
+                except Exception as commit_err:
+                    print(
+                        f"Warning: Commit failed for message (possible rebalance timeout or consumer group reassignment): {commit_err}"
+                    )
 
-        
         except Exception as e:
-            print(f"Consumer interrupted with error {e}")
+            print(f"Consumer interrupted with fatal error {e}")
 
         finally:    
             self.consumer.close()

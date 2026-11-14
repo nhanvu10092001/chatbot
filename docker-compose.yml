@@ -301,7 +301,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-f7e9a0c1d2e3b4a59687405162738495a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1}
       MCP_TOOLS_ENABLED: ${MCP_TOOLS_ENABLED:-true}
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://mcp-server:8003}
-      MCP_TIMEOUT: ${MCP_TIMEOUT:-120}
+      MCP_TIMEOUT: ${MCP_TIMEOUT:-300}
       NANGO_ENABLED: ${NANGO_ENABLED:-true}
       NANGO_SERVER_URL: ${NANGO_SERVER_URL:-http://nango-server:3003}
       NANGO_SECRET_KEY: ${NANGO_SECRET_KEY:-}
@@ -477,6 +477,9 @@ services:
       MQ_INDEX_TOPIC: document.index
       MQ_CONSUMER_GROUP: rag-workers
       MQ_MAX_RETRIES: "3"
+      KAFKA_MAX_POLL_INTERVAL_MS: "1800000"
+      KAFKA_MAX_POLL_RECORDS: "1"
+      KAFKA_SESSION_TIMEOUT_MS: "60000"
       WEBHOOK_BASE_URL: http://backend:8000
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-in-production}
       PG_HOST: postgres

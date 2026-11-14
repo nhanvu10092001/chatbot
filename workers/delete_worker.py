@@ -109,6 +109,9 @@ def main():
         mq_type=worker_settings.mq_type,
         mq_broker_url=worker_settings.mq_broker_url,
         queue_name=worker_settings.mq_delete_topic,
+        max_poll_interval_ms=worker_settings.kafka_max_poll_interval_ms,
+        max_poll_records=worker_settings.kafka_max_poll_records,
+        session_timeout_ms=worker_settings.kafka_session_timeout_ms,
     )
 
     worker = DeleteWorker(consumer)

@@ -262,7 +262,7 @@ image_service:
 mcp_server:
   enabled: true
   server_url: "http://mcp-server:8003"
-  timeout: 120
+  timeout: 300
   fallback_local: true
 
 # -----------------------------------------------------------------------------
