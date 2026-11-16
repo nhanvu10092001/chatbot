@@ -543,6 +543,31 @@ def reorder_passages_lost_in_the_middle(passages: List[dict[str, Any]]) -> List[
     return [p for p in reordered if p is not None]
 
 
+def _passage_locator(p: dict) -> str:
+    """Compact page/slide/sheet/line locator for a retrieved passage (e.g. ``p.3-4``)."""
+    if p.get("locator"):
+        return str(p["locator"]).replace('"', "").replace("'", "")
+    meta = p.get("metadata") if isinstance(p.get("metadata"), dict) else p
+    parts = []
+
+    def _rng(prefix, a, b):
+        if a is None:
+            return None
+        return f"{prefix}{a}" if b in (None, a) else f"{prefix}{a}-{b}"
+
+    if meta.get("sheet_name"):
+        parts.append(f"sheet:{meta['sheet_name']}")
+    for a, b, prefix in (
+        ("page_start", "page_end", "p."),
+        ("slide_start", "slide_end", "slide "),
+        ("line_start", "line_end", "L"),
+    ):
+        r = _rng(prefix, meta.get(a), meta.get(b))
+        if r:
+            parts.append(r)
+    return ", ".join(parts).replace('"', "").replace("'", "")
+
+
 def format_passages_xml(
     passages: List[dict[str, Any]],
     query: str,
@@ -600,6 +625,9 @@ def format_passages_xml(
         score_attrs = []
         if file_id:
             score_attrs.append(f'file_id="{file_id}"')
+        locator = _passage_locator(p)
+        if locator:
+            score_attrs.append(f'loc="{locator}"')
         if include_scores:
             if p.get("rerank_score") is not None:
                 score_attrs.append(f'rerank="{p["rerank_score"]:.4f}"')

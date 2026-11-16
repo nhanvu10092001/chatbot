@@ -22,6 +22,8 @@ export interface Citation {
   scores?: Record<string, any>;
   score: number;
   content: string;
+  /** Structural locator, e.g. "p.3-4", "slide 5", "sheet:Revenue", "L10-42" */
+  locator?: string;
 }
 
 export interface ChatAttachment {

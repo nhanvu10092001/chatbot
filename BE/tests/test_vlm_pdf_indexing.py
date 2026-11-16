@@ -74,6 +74,7 @@ def test_index_worker_vlm_pdf_pipeline():
     )
 
     with patch("workers.index_worker.IndexWorker._resolve_llm", return_value=mock_llm), \
+         patch("workers.index_worker.IndexWorker._is_file_cancelled_or_deleted", return_value=False), \
          patch("llm_utils_parser.vlm_pdf_extractor.VLMPDFExtractor.extract_bytes", return_value=(extracted_markdown, {"extractor": "vlm_pdf", "pages": 1})):
 
         task_data = {
@@ -98,9 +99,8 @@ def test_index_worker_vlm_pdf_pipeline():
         assert result["extras"]["extractor"] == "vlm_pdf"
         assert "$$P := \\{x \\in \\mathbb{R}^n : Ax \\le b; \\; Cx \\le d\\}$$" in result["extras"]["content_preview"]
 
-        # Verify index_sync was called with parent_child chunking config
+        # Verify index_sync was called with the per-data-type chunking profile
+        # (resolved by IndexingService into token-sized parent_child for documents)
         call_args = mock_indexing_service.index_sync.call_args[0][0]
         assert call_args["text_content"] == extracted_markdown
-        assert call_args["chunking_config"]["provider"] == "parent_child"
-        assert call_args["chunking_config"]["parent_child"]["parent_chunk_size"] == 2000
-        assert call_args["chunking_config"]["parent_child"]["child_chunk_size"] == 500
+        assert call_args["chunking_config"] == {"provider": "profile", "file_type": "document"}

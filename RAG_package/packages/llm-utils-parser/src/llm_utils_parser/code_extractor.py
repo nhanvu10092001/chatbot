@@ -13,18 +13,29 @@ logger = logging.getLogger(__name__)
 
 
 class CodeExtractor(BaseExtractor):
-    """Extract content from source code files using LangChain LanguageParser."""
+    """Extract content from source code files.
+
+    By default returns the file verbatim (plain text) so chunk offsets map 1:1 to
+    original line numbers and symbol-aware chunkers see the real structure.
+    Set ``code.use_language_parser: true`` to use LangChain ``LanguageParser``
+    (re-orders code into functions/classes + simplified code — breaks line numbers).
+    """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or {}
+        code_cfg = self.config.get("code") or self.config.get("extraction", {}).get("code") or {}
+        self.use_language_parser = bool(code_cfg.get("use_language_parser", False))
 
     def extract(self, file_path: Path, **kwargs) -> Tuple[str, Dict[str, Any]]:
-        """Extract code content with language-aware parsing."""
+        """Extract code content (verbatim by default)."""
         metadata = {
             "extractor": "code",
             "file_size": file_path.stat().st_size,
             "code_language": file_path.suffix.lower().lstrip("."),
         }
+
+        if not self.use_language_parser:
+            return self._extract_plain(file_path), metadata
 
         try:
             content = self._extract_with_parser(file_path)

@@ -12,11 +12,14 @@ from typing import Any, Dict, List, Optional
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from llm_utils_llm import EmbeddingsFactory, LLMFactory
+from llm_utils_parser import detect_file_type_from_extension
 from llm_utils_vector import VectorStoreManager as VectorStoreFactory
 
 from ..factories import ChunkerFactory
+from ..factories.chunking_profiles import resolve_chunking_profile
 from ..utils import extract_file_content_async, extract_text_from_file, is_supported_file, TextCleaner
 from ..utils.chunking import BaseChunker
+from ..utils.chunking.structure import strip_page_markers
 from ..utils.core import PipelineTimer
 
 logger = logging.getLogger(__name__)
@@ -81,6 +84,93 @@ class IndexingService:
             text.metadata["file_id"] = effective_id
             text.metadata["unique_filename"] = effective_id
 
+    # ── Shared post-extraction preparation ────────────────────────────
+
+    @staticmethod
+    def _cleaning_file_type(extraction_meta: Dict[str, Any], filename: str) -> str:
+        """File type used for cleaning rules.
+
+        Explicit ``extraction_meta["file_type"]`` (e.g. VLM path) wins; otherwise the
+        extension decides so code keeps its indentation and PDFs get page-number cleanup.
+        """
+        explicit = extraction_meta.get("file_type")
+        if explicit:
+            return str(explicit)
+        detected = detect_file_type_from_extension(filename or "")
+        return detected if detected in ("code", "pdf") else "text"
+
+    def _prepare_documents(
+        self,
+        content_string: str,
+        extraction_meta: Dict[str, Any],
+        metadata: Dict[str, Any],
+        filename: str,
+        file_id: str,
+    ):
+        """Clean extracted text and wrap it into a Document ready for chunking.
+
+        Segment markers (``--- Page N ---``, ``<!-- Page N -->``, ``--- Slide N ---``,
+        ``### Sheet: ...``) are preserved so structure-aware chunkers can attach
+        page/slide/sheet locators to every chunk.
+
+        Returns:
+            (documents, display_text, raw_chars, cleaned_chars)
+        """
+        raw_chars = len(content_string)
+        clean_type = self._cleaning_file_type(extraction_meta, filename)
+        content_string = self._cleaner.clean(
+            content_string, file_type=clean_type, preserve_segment_markers=True
+        )
+        cleaned_chars = len(content_string)
+        display_text = strip_page_markers(content_string)
+
+        doc_meta = dict(metadata or {})
+        doc_meta.setdefault("filename", filename)
+        doc_meta.setdefault("file_id", file_id)
+        documents = (
+            [Document(page_content=content_string, metadata=doc_meta)]
+            if content_string and content_string.strip()
+            else []
+        )
+        return documents, display_text, raw_chars, cleaned_chars
+
+    def resolve_chunking_config(
+        self, filename: str, file_type: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Resolve a per-data-type chunking config (``provider: "profile"``).
+
+        Uses the embedding model as tokenizer for token-based sizing. Tunable via
+        ``chunking.profile`` in the RAG config::
+
+            chunking:
+              profile:
+                length_unit: tokens        # or chars
+                tokenizer: null            # default: embeddings model id
+                overrides: {code: {child_chunk_size: 500}}
+        """
+        profile_cfg = (self.config.get("chunking", {}) or {}).get("profile", {}) or {}
+        tokenizer = profile_cfg.get("tokenizer")
+        if not tokenizer:
+            emb_cfg = self.config.get("embeddings", {}) or {}
+            provider = emb_cfg.get("provider", "")
+            provider_cfg = emb_cfg.get(provider, {}) if isinstance(emb_cfg.get(provider), dict) else {}
+            tokenizer = provider_cfg.get("model") or emb_cfg.get("model")
+        return resolve_chunking_profile(
+            filename,
+            file_type,
+            length_unit=profile_cfg.get("length_unit", "tokens"),
+            tokenizer=tokenizer,
+            overrides=profile_cfg.get("overrides"),
+        )
+
+    def _effective_chunking_config(
+        self, filename: str, chunking_override: Optional[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        chunking_config = chunking_override or self.config.get("chunking", {})
+        if (chunking_config or {}).get("provider") == "profile":
+            return self.resolve_chunking_config(filename, chunking_config.get("file_type"))
+        return chunking_config
+
     # ── Chunking ───────────────────────────────────────────────────────
 
     def _chunk_documents(
@@ -92,7 +182,7 @@ class IndexingService:
         chunking_override: Optional[Dict[str, Any]] = None,
     ) -> List[Document]:
         """Chunk documents using the configured strategy (sync)."""
-        chunking_config = chunking_override or self.config.get("chunking", {})
+        chunking_config = self._effective_chunking_config(filename, chunking_override)
         try:
             chunker = ChunkerFactory.create_chunker(
                 config=chunking_config, embeddings=embeddings, llm=llm,
@@ -115,7 +205,7 @@ class IndexingService:
         chunking_override: Optional[Dict[str, Any]] = None,
     ) -> List[Document]:
         """Chunk documents using the configured strategy (async)."""
-        chunking_config = chunking_override or self.config.get("chunking", {})
+        chunking_config = self._effective_chunking_config(filename, chunking_override)
         try:
             chunker = ChunkerFactory.create_chunker(
                 config=chunking_config, embeddings=embeddings, llm=llm,
@@ -159,9 +249,9 @@ class IndexingService:
             check_cancellation()
 
         with timer.stage("cleaning"):
-            raw_chars = len(content_string)
-            content_string = self._cleaner.clean(content_string, file_type=extraction_meta.get("file_type", "text"))
-            cleaned_chars = len(content_string)
+            documents, display_text, raw_chars, cleaned_chars = self._prepare_documents(
+                content_string, extraction_meta, metadata, filename, file_id
+            )
 
         if check_cancellation:
             check_cancellation()
@@ -171,11 +261,6 @@ class IndexingService:
             llm = self._create_llm()
 
         vector_provider = self._get_vector_provider(context)
-        documents = (
-            [Document(page_content=content_string, metadata=metadata)]
-            if content_string and content_string.strip()
-            else []
-        )
 
         chunking_override = context.get("chunking_config")
         with timer.stage("chunking"):
@@ -241,12 +326,13 @@ class IndexingService:
             "uuids": uuids,
             "timings": timer.timings,
             "chunking_metadata": BaseChunker.compute_stats(texts),
+            "chunking_config": self._effective_chunking_config(filename, context.get("chunking_config")),
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
                 "char_count": cleaned_chars,
-                "content_preview": content_string[:2500],
-                "extracted_text": content_string[:80000],
+                "content_preview": display_text[:2500],
+                "extracted_text": display_text[:80000],
                 **extraction_meta,
             },
         }
@@ -309,9 +395,9 @@ class IndexingService:
             check_cancellation()
 
         with timer.stage("cleaning"):
-            raw_chars = len(content_string)
-            content_string = self._cleaner.clean(content_string, file_type=extraction_meta.get("file_type", "text"))
-            cleaned_chars = len(content_string)
+            documents, display_text, raw_chars, cleaned_chars = self._prepare_documents(
+                content_string, extraction_meta, metadata, filename, file_id
+            )
 
         if check_cancellation:
             check_cancellation()
@@ -321,11 +407,6 @@ class IndexingService:
             llm = self._create_llm()
 
         vector_provider = self._get_vector_provider(context)
-        documents = (
-            [Document(page_content=content_string, metadata=metadata)]
-            if content_string and content_string.strip()
-            else []
-        )
 
         vectorstore = None
         uuids = []
@@ -408,12 +489,13 @@ class IndexingService:
             "uuids": uuids or [],
             "timings": timer.timings,
             "chunking_metadata": BaseChunker.compute_stats(texts),
+            "chunking_config": self._effective_chunking_config(filename, context.get("chunking_config")),
             "extraction_metadata": {
                 "raw_chars": raw_chars,
                 "cleaned_chars": cleaned_chars,
                 "char_count": cleaned_chars,
-                "content_preview": content_string[:2500],
-                "extracted_text": content_string[:80000],
+                "content_preview": display_text[:2500],
+                "extracted_text": display_text[:80000],
                 **extraction_meta,
             },
         }

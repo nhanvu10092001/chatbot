@@ -126,6 +126,18 @@ chunking:
     child_chunk_size: 1000
     child_chunk_overlap: 100
 
+  # Per-data-type profiles, used when callers pass chunking_config={"provider": "profile"}
+  # (the index worker does this for every non-image file). Routing by extension:
+  #   code (.py/.ts/.java/...) → symbol-aware (file > Class > method) + line_start/line_end
+  #   spreadsheet (.xlsx/.csv)  → never spans sheets, row-boundary children, header repeated
+  #   presentation (.pptx)      → slide-boundary parents, "Slide N: title" breadcrumbs
+  #   everything else           → heading-aware text with page locators (page_start/page_end)
+  # Sizes default to TOKENS of the embedding model (Vietnamese ≈ 2.8 chars/token vs ≈ 5 for English).
+  profile:
+    length_unit: "tokens"   # "tokens" | "chars"
+    tokenizer: null         # null → embeddings model id (falls back to tiktoken, then chars/3)
+    overrides: {}           # e.g. {code: {child_chunk_size: 500}, text: {parent_chunk_size: 2000}}
+
 # -----------------------------------------------------------------------------
 # Semantic Caching Configuration
 # -----------------------------------------------------------------------------

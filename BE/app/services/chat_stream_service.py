@@ -65,12 +65,15 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
             file_id_m = re.search(r'file_id=["\']([^"\']+)["\']', attrs_raw)
             file_id = file_id_m.group(1).strip() if file_id_m else ""
 
+            loc_m = re.search(r'loc=["\']([^"\']+)["\']', attrs_raw)
+            locator = loc_m.group(1).strip() if loc_m else ""
+
             score_dict: dict[str, Any] = {}
             attr_pattern = re.compile(r'([a-zA-Z_0-9]+)=["\']([^"\']+)["\']')
             for attr_m in attr_pattern.finditer(attrs_raw):
                 k = attr_m.group(1)
                 v = attr_m.group(2)
-                if k in ("file_id", "id", "file", "chunk"):
+                if k in ("file_id", "id", "file", "chunk", "loc"):
                     continue
                 try:
                     score_dict[k] = float(v)
@@ -97,6 +100,7 @@ def _parse_citations_from_output(output_str: str) -> List[dict[str, Any]]:
                     "scores": score_dict,
                     "score": numeric_score,
                     "content": content[:1500],
+                    "locator": locator,
                 }
             )
         except Exception as e:

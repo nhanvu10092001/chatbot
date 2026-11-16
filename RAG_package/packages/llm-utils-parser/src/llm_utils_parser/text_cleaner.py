@@ -43,12 +43,14 @@ class TextCleaner:
         self.strip_headers_footers = cleaning_cfg.get("strip_headers_footers", False)
         self.min_line_length = cleaning_cfg.get("min_line_length", 3)
 
-    def clean(self, text: str, file_type: str = "text") -> str:
+    def clean(self, text: str, file_type: str = "text", preserve_segment_markers: bool = False) -> str:
         """Run the full cleaning pipeline.
 
         Args:
             text: Raw extracted text.
             file_type: Source file type for type-specific cleaning.
+            preserve_segment_markers: Keep ``--- Page N ---`` markers so downstream
+                chunkers can attach page locators (they strip markers themselves).
 
         Returns:
             Cleaned text string.
@@ -65,15 +67,19 @@ class TextCleaner:
             text = self._normalize_unicode(text)
 
         if self.remove_page_markers and file_type == "pdf":
-            text = self._remove_page_markers(text)
+            text = self._remove_page_markers(text, keep_markers=preserve_segment_markers)
 
         if self.strip_headers_footers and file_type == "pdf":
             text = self._strip_repeating_headers(text)
 
         if self.collapse_whitespace:
-            text = self._collapse_whitespace(text)
+            if file_type == "code":
+                # Indentation is semantic in source code: only trim line ends / blank runs
+                text = self._collapse_code_whitespace(text)
+            else:
+                text = self._collapse_whitespace(text)
 
-        text = text.strip()
+        text = text.strip("\n") if file_type == "code" else text.strip()
 
         cleaned_len = len(text)
         if original_len > 0:
@@ -125,10 +131,19 @@ class TextCleaner:
         return text
 
     @staticmethod
-    def _remove_page_markers(text: str) -> str:
+    def _collapse_code_whitespace(text: str) -> str:
+        """Whitespace normalization that preserves indentation (for source code)."""
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = re.sub(r"[ \t]+\n", "\n", text)
+        text = re.sub(r"\n{4,}", "\n\n\n", text)
+        return text
+
+    @staticmethod
+    def _remove_page_markers(text: str, keep_markers: bool = False) -> str:
         """Remove PDF page markers and standalone page numbers."""
-        # Remove "--- Page N ---" markers
-        text = re.sub(r"---\s*Page\s*\d+\s*---\n?", "", text)
+        # Remove "--- Page N ---" markers (unless downstream needs them for locators)
+        if not keep_markers:
+            text = re.sub(r"---\s*Page\s*\d+\s*---\n?", "", text)
         # Remove standalone page numbers (a line with just a number)
         text = re.sub(r"^\s*\d{1,4}\s*$", "", text, flags=re.MULTILINE)
         # Remove "Page N of M" patterns

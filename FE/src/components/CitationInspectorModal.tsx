@@ -17,6 +17,7 @@ import {
   Check,
   Maximize2,
   Layers,
+  MapPin,
 } from 'lucide-react';
 import { Citation } from '../types';
 import { fetchChunkDetail, ChunkDetailResponse } from '../api/workspaceApi';
@@ -214,6 +215,15 @@ export default function CitationInspectorModal({
                 <Award className="w-3.5 h-3.5" />
                 Relevance: {scorePercent}%
               </div>
+              {citation.locator && (
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-[#EAE4D3] dark:bg-zinc-800 text-[#3d3a35] dark:text-zinc-300 border border-[#DCD4C2] dark:border-zinc-700"
+                  title="Vị trí trong tài liệu"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  {citation.locator}
+                </div>
+              )}
               {citation.scores &&
                 typeof citation.scores === 'object' &&
                 Object.entries(citation.scores).map(([k, v]) => (

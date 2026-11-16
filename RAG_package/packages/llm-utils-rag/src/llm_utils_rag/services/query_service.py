@@ -14,6 +14,7 @@ from langchain_core.runnables import RunnableLambda, RunnablePassthrough
 from llm_utils_llm import EmbeddingsFactory, LLMFactory
 from llm_utils_vector import VectorStoreManager as VectorStoreFactory
 
+from ..utils.chunking.structure import LOCATOR_KEYS, format_locator
 from ..factories import RetrieverFactory, RerankerFactory
 from ..utils.retrieval import create_semantic_rag_chain
 from ..utils.retrieval.query_transforms import QueryTransformPipeline
@@ -352,6 +353,11 @@ class QueryService:
                 "hybrid_rrf_score": meta.get("hybrid_rrf_score"),
                 "bm25_score": meta.get("bm25_score"),
                 "retrieved_via_child": meta.get("retrieved_via_child"),
+                # Structural locators (page / slide / sheet / code lines) for precise citations
+                "header_path": meta.get("header_path"),
+                "content_kind": meta.get("content_kind"),
+                **{k: meta[k] for k in LOCATOR_KEYS if meta.get(k) is not None},
+                "locator": format_locator(meta),
                 "content": getattr(doc, "page_content", ""),
             })
         return sources

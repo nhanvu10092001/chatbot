@@ -8,7 +8,7 @@ from typing import Any, List, Optional
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.context_optimizer import format_passages_xml
+from app.agent.context_optimizer import _passage_locator, format_passages_xml
 from app.services.citation_context import (
     extract_citations_from_sources,
     set_turn_citations,
@@ -553,12 +553,16 @@ def get_document_chunks(
                 seen_parents.add(parent_id)
                 content = (meta.get("parent_content") or doc_text).strip()
                 idx_label = meta.get("parent_index", meta.get("chunk_id", len(passages)))
+                loc_meta = meta.get("parent_locator") if isinstance(meta.get("parent_locator"), dict) else meta
             else:
                 content = doc_text.strip()
                 idx_label = meta.get("chunk_index", meta.get("chunk_id", len(passages)))
+                loc_meta = meta
 
+            locator = _passage_locator(loc_meta)
+            loc_label = f" | {locator}" if locator else ""
             passages.append(
-                f"[file_id: {resolved_id} | File: {resolved_name} | Section/Chunk #{idx_label}]\n{content}"
+                f"[file_id: {resolved_id} | File: {resolved_name} | Section/Chunk #{idx_label}{loc_label}]\n{content}"
             )
             if len(passages) >= safe_limit:
                 break

@@ -16,6 +16,16 @@ _current_turn_citations: ContextVar[List[Dict[str, Any]]] = ContextVar(
 )
 
 
+def _source_locator(src: dict) -> str:
+    """Page/slide/sheet/line locator string for a retrieval source (empty when unknown)."""
+    try:
+        from app.agent.context_optimizer import _passage_locator
+
+        return _passage_locator(src)
+    except Exception:
+        return str(src.get("locator") or "")
+
+
 def set_turn_citations(citations: List[Dict[str, Any]]) -> None:
     """Store structured citations with full scores for the current request turn."""
     _current_turn_citations.set(list(citations or []))
@@ -87,6 +97,7 @@ def extract_citations_from_sources(sources: List[Dict[str, Any]]) -> List[Dict[s
                 "scores": score_dict,
                 "score": numeric_score,
                 "content": content[:1500],
+                "locator": _source_locator(src),
             }
         )
 

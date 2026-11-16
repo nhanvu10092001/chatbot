@@ -618,15 +618,8 @@ class IndexWorker(BaseWorker):
                             "filename": filename,
                             "file_id": doc_id,
                             "collection_name": "documents",
-                            "chunking_config": {
-                                "provider": "parent_child",
-                                "parent_child": {
-                                    "parent_chunk_size": 5000,
-                                    "parent_chunk_overlap": 500,
-                                    "child_chunk_size": 1000,
-                                    "child_chunk_overlap": 100,
-                                },
-                            },
+                            # Per-data-type profile (token-sized, structure-aware, page locators)
+                            "chunking_config": {"provider": "profile", "file_type": "document"},
                             "extraction_metadata": {
                                 **vlm_meta,
                                 "file_type": "document",
@@ -657,9 +650,7 @@ class IndexWorker(BaseWorker):
                             "extracted_text": extracted_text[:80000],
                             "ocr_text": extracted_text[:20000],
                             "chunking": {
-                                "provider": "parent_child",
-                                "parent_chunk_size": 5000,
-                                "child_chunk_size": 1000,
+                                **_summarize_chunking(res.get("chunking_config")),
                                 "child_chunks": chunk_count,
                                 **chunking_meta,
                             },
@@ -697,15 +688,9 @@ class IndexWorker(BaseWorker):
                 "filename": filename,
                 "file_id": doc_id,
                 "collection_name": "documents",
-                "chunking_config": {
-                    "provider": "parent_child",
-                    "parent_child": {
-                        "parent_chunk_size": 5000,
-                        "parent_chunk_overlap": 500,
-                        "child_chunk_size": 1000,
-                        "child_chunk_overlap": 100,
-                    },
-                },
+                # Per-data-type profile: code → symbol-aware, spreadsheet → row/sheet-aware,
+                # presentation → slide-aware, documents → heading-aware; sized in tokens.
+                "chunking_config": {"provider": "profile", "file_type": file_type},
                 "check_cancellation": lambda: self.check_cancellation(doc_id),
             }
         )
@@ -732,14 +717,30 @@ class IndexWorker(BaseWorker):
             "extras": {
                 **extraction_meta,
                 "chunking": {
-                    "provider": "parent_child",
-                    "parent_chunk_size": 5000,
-                    "child_chunk_size": 1000,
+                    **_summarize_chunking(res.get("chunking_config")),
                     "child_chunks": chunk_count,
                     **chunking_meta,
                 },
             },
         }
+
+
+def _summarize_chunking(chunking_config: Optional[dict]) -> dict:
+    """Flatten the resolved chunking config for the file's extracted_metadata."""
+    cfg = chunking_config or {}
+    provider = cfg.get("provider", "parent_child")
+    params = cfg.get(provider, {}) if isinstance(cfg.get(provider), dict) else {}
+    keys = (
+        "content_kind",
+        "language",
+        "length_unit",
+        "tokenizer",
+        "parent_chunk_size",
+        "parent_chunk_overlap",
+        "child_chunk_size",
+        "child_chunk_overlap",
+    )
+    return {"provider": provider, **{k: params[k] for k in keys if params.get(k) is not None}}
 
 
 def main():
