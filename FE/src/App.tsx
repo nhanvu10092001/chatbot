@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Outlet } from 'react-router';
 import Sidebar from './components/Sidebar';
 import ChatArea, { extractArtifactsFromContent } from './components/ChatArea';
 import SettingsModal, { SettingsTabId } from './components/SettingsModal';
@@ -59,7 +60,10 @@ import {
   downloadSandboxZip,
   SandboxFileItem,
 } from './api/workspaceApi';
+import { useThreadRoute, type ThreadsLoadStatus } from './routing/useThreadRoute';
+import { mergeServerAndLocalThreads } from './routing/mergeThreads';
 
+const APP_TITLE = 'Superpower Assistant';
 const DEFAULT_SYSTEM_INSTRUCTION =
   'You are a professional, polite, and reliable AI assistant with access to a Unified File Storage & Multimodal RAG system. ' +
   'Provide clear, accurate, well-structured answers using Markdown format ' +
@@ -137,8 +141,10 @@ export default function App() {
   };
 
   // Sessions & Config
+  // NOTE: the active thread is derived from the URL (`/threads/:threadId`) via
+  // `useThreadRoute` below — there is intentionally no `activeSessionId` state.
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [threadsStatus, setThreadsStatus] = useState<ThreadsLoadStatus>('idle');
   const [config, setConfig] = useState<ModelConfig>(DEFAULT_CONFIG);
 
   // Modals & Layout States
@@ -158,7 +164,6 @@ export default function App() {
     }
   });
   const [streamingSessionIds, setStreamingSessionIds] = useState<Record<string, boolean>>({});
-  const isStreaming = Boolean(activeSessionId && streamingSessionIds[activeSessionId]);
 
   // Claude Capabilities State
   const [models, setModels] = useState<UpstreamModelItem[]>([]);
@@ -199,6 +204,29 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // URL-bound active thread. Re-derive the id list only when ids actually change
+  // (sessions is replaced on every streamed token).
+  const sessionIdsKey = sessions.map((s) => s.id).join('\u0000');
+  const sessionIds = useMemo(
+    () => (sessionIdsKey ? sessionIdsKey.split('\u0000') : []),
+    [sessionIdsKey]
+  );
+  const handleMissingThread = useCallback(() => {
+    showToast('Không tìm thấy cuộc hội thoại hoặc bạn không có quyền truy cập.', 'info');
+  }, [showToast]);
+  const {
+    activeSessionId,
+    isResolvingThread,
+    goToThread,
+    goHome,
+    markThreadDeleted,
+  } = useThreadRoute({
+    sessionIds,
+    status: threadsStatus,
+    onMissingThread: handleMissingThread,
+  });
+  const isStreaming = Boolean(activeSessionId && streamingSessionIds[activeSessionId]);
 
   const userSessionsStorageKey = useMemo(
     () => (authSession?.id ? `claude_chat_sessions_${authSession.id}` : 'claude_chat_sessions_guest'),
@@ -340,7 +368,8 @@ export default function App() {
     clearAccessToken();
     setAuthSession(null);
     setSessions([]);
-    setActiveSessionId(null);
+    // The URL is intentionally preserved: if the session merely expired, signing back in
+    // returns the user to the same thread. Explicit logouts navigate home (see below).
     setDocuments([]);
     setSelectedFileIds([]);
     setProjects([]);
@@ -380,7 +409,14 @@ export default function App() {
       // ignore network error on logout
     }
     forceExpireToLogin();
-  }, [forceExpireToLogin]);
+    // Do not leave the previous user's thread id in the address bar / history entry.
+    goHome({ replace: true });
+  }, [forceExpireToLogin, goHome]);
+
+  const handleLogoutAll = useCallback(() => {
+    forceExpireToLogin();
+    goHome({ replace: true });
+  }, [forceExpireToLogin, goHome]);
 
   // Install Zero-Trust fetch interceptor and restore session via HttpOnly refresh cookie
   useEffect(() => {
@@ -739,9 +775,13 @@ export default function App() {
   };
 
   const ensureActiveThreadSession = (): ChatSession => {
+    // While a deep-linked thread is still loading, never create a new thread in its place.
+    if (isResolvingThread) {
+      throw new Error('Đang tải cuộc hội thoại, vui lòng thử lại sau giây lát.');
+    }
     const existing = sessions.find((s) => s.id === activeSessionIdRef.current);
     if (existing) return existing;
-    return handleNewSession();
+    return createAndOpenSession();
   };
 
   const handleUploadChatImage = async (file: File): Promise<ChatAttachment | null> => {
@@ -780,6 +820,9 @@ export default function App() {
         }
       }
       await fetchThreadFiles(targetSession.id);
+    } catch (err: any) {
+      console.error('Failed to upload thread files:', err);
+      showToast(err?.message || 'Không thể tải tệp vào thread.', 'error');
     } finally {
       setIsUploadingThreadFile(false);
     }
@@ -821,59 +864,67 @@ export default function App() {
     }
   }, []);
 
+  // Load the user's threads once per signed-in user.
+  // Keyed on the user id (NOT the authSession object): the auth interceptor replaces the
+  // object on every token refresh, which previously reloaded the list and reset the
+  // selected thread every ~15 minutes.
+  const authUserId = authSession?.id ?? null;
+  const modelsRef = useRef(models);
   useEffect(() => {
-    if (!authSession) {
+    modelsRef.current = models;
+  }, [models]);
+
+  useEffect(() => {
+    if (!authUserId) {
       setSessions([]);
-      setActiveSessionId(null);
+      setThreadsStatus('idle');
       return;
     }
 
     let cancelled = false;
+    setThreadsStatus('loading');
+
     (async () => {
+      let serverThreads: Awaited<ReturnType<typeof fetchChatThreads>> = null;
       try {
-        const rawThreads = await fetchChatThreads(API_BASE);
-        if (!cancelled && rawThreads.length > 0) {
-          const loaded: ChatSession[] = rawThreads.map((t: any) => ({
-            id: t.id,
-            title: t.title || 'Conversation',
-            starred: Boolean(t.starred ?? t.isStarred),
-            projectId: t.projectId || undefined,
-            modelId: t.modelId || models[0]?.id || '',
-            systemInstruction: t.systemInstruction || DEFAULT_SYSTEM_INSTRUCTION,
-            temperature: t.temperature ?? 0.7,
-            messages: Array.isArray(t.messages) ? t.messages : [],
-            createdAt: t.createdAt || t.updatedAt || Date.now(),
-          }));
-          setSessions(loaded);
-          setActiveSessionId(loaded[0].id);
-          localStorage.setItem(userSessionsStorageKey, JSON.stringify(loaded));
-          return;
-        }
+        serverThreads = await fetchChatThreads(API_BASE);
       } catch {
-        // fallback to user-scoped localStorage
+        serverThreads = null; // fall back to the user-scoped local cache
+      }
+      if (cancelled) return;
+
+      let cached: ChatSession[] = [];
+      try {
+        const raw = localStorage.getItem(userSessionsStorageKey);
+        const parsed = raw ? JSON.parse(raw) : [];
+        cached = Array.isArray(parsed) ? parsed.filter((s) => s && typeof s.id === 'string') : [];
+      } catch {
+        cached = [];
       }
 
-      if (cancelled) return;
-      const savedSessions = localStorage.getItem(userSessionsStorageKey);
-      if (savedSessions) {
+      setSessions((prev) => {
+        // In-memory sessions (e.g. a thread created while loading) win over the cache.
+        const prevIds = new Set(prev.map((s) => s.id));
+        const local = [...prev, ...cached.filter((s) => !prevIds.has(s.id))];
+        const merged = mergeServerAndLocalThreads(serverThreads, local, {
+          modelId: modelsRef.current[0]?.id || '',
+          systemInstruction: DEFAULT_SYSTEM_INSTRUCTION,
+          temperature: 0.7,
+        });
         try {
-          const parsed = JSON.parse(savedSessions);
-          setSessions(parsed);
-          setActiveSessionId(parsed.length > 0 ? parsed[0].id : null);
+          localStorage.setItem(userSessionsStorageKey, JSON.stringify(merged));
         } catch {
-          setSessions([]);
-          setActiveSessionId(null);
+          // ignore quota errors
         }
-      } else {
-        setSessions([]);
-        setActiveSessionId(null);
-      }
+        return merged;
+      });
+      setThreadsStatus('ready');
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [authSession, userSessionsStorageKey]);
+  }, [authUserId, userSessionsStorageKey]);
 
   const saveSessionsToLocal = (newSessions: ChatSession[], changedSession?: ChatSession) => {
     setSessions(newSessions);
@@ -892,37 +943,65 @@ export default function App() {
     localStorage.setItem('chat_config', JSON.stringify(newConfig));
   };
 
+  /** User-initiated thread switch (Sidebar, Command Palette). Pushes a history entry. */
   const handleSelectSession = (id: string) => {
-    setActiveSessionId(id);
-    const target = sessions.find((s) => s.id === id);
-    if (target) {
-      if (typeof target.thinkingMode === 'boolean') {
-        setThinkingMode(target.thinkingMode);
+    goToThread(id);
+  };
+
+  // Latest sessions for effects that must NOT re-run on every streamed token.
+  const sessionsRef = useRef(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+
+  // Entering a thread — by click, Back/Forward, deep link or reload — restores that
+  // thread's per-thread preferences and closes the previous thread's artifact panel.
+  // Depends ONLY on the id on purpose (sessions changes constantly while streaming).
+  useEffect(() => {
+    if (!activeSessionId) return;
+    setActiveArtifact(null);
+    const target = sessionsRef.current.find((s) => s.id === activeSessionId);
+    if (!target) return;
+
+    if (typeof target.thinkingMode === 'boolean') {
+      setThinkingMode(target.thinkingMode);
+    }
+    const availableModels = modelsRef.current;
+    const isKnownModel =
+      Boolean(target.modelId) &&
+      (availableModels.length === 0 || availableModels.some((m) => m.id === target.modelId));
+    if (target.modelId && isKnownModel) {
+      setSelectedModelId(target.modelId);
+      try {
+        localStorage.setItem('last_selected_model_id', target.modelId);
+      } catch {
+        // ignore
       }
-      if (target.modelId) {
-        setSelectedModelId(target.modelId);
+    } else {
+      setSelectedModelId((prev) => {
+        if (prev) return prev;
         try {
-          localStorage.setItem('last_selected_model_id', target.modelId);
+          const saved = localStorage.getItem('last_selected_model_id');
+          if (saved) return saved;
         } catch {
           // ignore
         }
-      } else {
-        const fallback =
-          selectedModelId ||
-          localStorage.getItem('last_selected_model_id') ||
-          (models.length > 0 ? models[0].id : '');
-        if (fallback) {
-          setSelectedModelId(fallback);
-        }
-      }
-      if (target.responseStyle) {
-        setSelectedStyle(target.responseStyle);
-      }
-      if (target.activeSkillIds) {
-        setActiveSkillIds(target.activeSkillIds);
-      }
+        return availableModels.length > 0 ? availableModels[0].id : prev;
+      });
     }
-  };
+    if (target.responseStyle) {
+      setSelectedStyle(target.responseStyle);
+    }
+    if (target.activeSkillIds) {
+      setActiveSkillIds(target.activeSkillIds);
+    }
+  }, [activeSessionId]);
+
+  // Browser tab / history entry title.
+  const activeSessionTitle = sessions.find((s) => s.id === activeSessionId)?.title;
+  useEffect(() => {
+    document.title = activeSessionTitle ? `${activeSessionTitle} · ${APP_TITLE}` : APP_TITLE;
+  }, [activeSessionTitle]);
 
   const handleSelectModel = useCallback(
     (modelId: string) => {
@@ -987,12 +1066,13 @@ export default function App() {
     });
   };
 
-  const handleNewSession = (): ChatSession => {
+  /** Build a new, empty thread carrying the current composer preferences. */
+  const buildNewSession = (): ChatSession => {
     const fallbackModel =
       selectedModelId ||
       localStorage.getItem('last_selected_model_id') ||
       (models.length > 0 ? models[0].id : '');
-    const newSession: ChatSession = {
+    return {
       id: safeRandomUUID(),
       title: 'New Conversation',
       messages: [],
@@ -1005,25 +1085,37 @@ export default function App() {
       thinkingMode,
       activeSkillIds,
     };
+  };
 
-    const updatedSessions = [newSession, ...sessions];
-    saveSessionsToLocal(updatedSessions, newSession);
-    setActiveSessionId(newSession.id);
+  /**
+   * Eagerly create + persist a thread and open it. Only used when something must be
+   * attached to a thread before the first message (thread file upload / pin).
+   * Order matters: sessions are updated BEFORE navigating so the new id is already known
+   * when the URL changes (never flagged as "missing").
+   */
+  const createAndOpenSession = (): ChatSession => {
+    const newSession = buildNewSession();
+    saveSessionsToLocal([newSession, ...sessions], newSession);
     setActiveArtifact(null);
+    goToThread(newSession.id);
     return newSession;
   };
 
+  /** "New chat": go to `/` (empty composer). The thread is created on first send. */
+  const handleNewSession = () => {
+    setActiveArtifact(null);
+    goHome();
+  };
+
   const handleDeleteSession = (id: string) => {
+    markThreadDeleted(id);
     const updatedSessions = sessions.filter((s) => s.id !== id);
     saveSessionsToLocal(updatedSessions);
     deleteChatThread(API_BASE, id);
 
     if (activeSessionId === id) {
-      if (updatedSessions.length > 0) {
-        setActiveSessionId(updatedSessions[0].id);
-      } else {
-        setActiveSessionId(null);
-      }
+      // `replace` so Back does not lead to the deleted thread.
+      goHome({ replace: true });
     }
   };
 
@@ -1072,8 +1164,9 @@ export default function App() {
     };
 
     const updated = [forked, ...sessions];
-    saveSessionsToLocal(updated);
-    setActiveSessionId(forked.id);
+    // Persist the fork server-side too, otherwise its link is dead on other devices.
+    saveSessionsToLocal(updated, forked);
+    goToThread(forked.id);
   };
 
   const handleRegenerateTitle = async () => {
@@ -1133,6 +1226,12 @@ export default function App() {
   ) => {
     // Synchronous mutex guard against rapid double-invocation (e.g. Enter + click, IME composition end)
     if (isSendingMessageRef.current) return;
+    // The URL points at a thread that is still loading: sending now would silently start a
+    // brand-new thread instead of continuing the linked one.
+    if (isResolvingThread) {
+      showToast('Đang tải cuộc hội thoại, vui lòng thử lại sau giây lát.', 'info');
+      return;
+    }
     isSendingMessageRef.current = true;
 
     try {
@@ -1160,20 +1259,12 @@ export default function App() {
 
     let sessionToUse: ChatSession;
     let sessionsListToMap = sessions;
+    let isNewThread = false;
 
     if (!currentSession) {
-      sessionToUse = {
-        id: safeRandomUUID(),
-        title: 'New Conversation',
-        messages: [],
-        systemInstruction: config.systemInstruction,
-        temperature: config.temperature,
-        createdAt: Date.now(),
-        projectId: activeProjectId || undefined,
-        modelId: selectedModelId,
-      };
+      sessionToUse = buildNewSession();
       sessionsListToMap = [sessionToUse, ...sessions];
-      setActiveSessionId(sessionToUse.id);
+      isNewThread = true;
     } else {
       sessionToUse = currentSession;
     }
@@ -1225,6 +1316,10 @@ export default function App() {
 
     saveSessionsToLocal(initialSessionsState);
     setStreamingSessionIds((prev) => ({ ...prev, [sessionToUse.id]: true }));
+    if (isNewThread) {
+      // After the sessions update, so the id is already known when the URL changes.
+      goToThread(sessionToUse.id);
+    }
 
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       connectWebSocket();
@@ -1773,7 +1868,7 @@ export default function App() {
         skill_ids: activeSkillIds,
         response_style: selectedStyle,
         project_id: activeProjectId || sessionToUse.projectId || undefined,
-        thread_id: activeSessionId || sessionToUse.id,
+        thread_id: sessionToUse.id,
         selected_file_ids: activeScopedIds || [],
         messages: sanitizedOutgoing,
         config: {
@@ -1986,10 +2081,15 @@ export default function App() {
     sandboxFiles,
   ]);
 
+  // Child routes render `null`; the Outlet only exists so the catch-all `*` route can
+  // redirect unknown paths to `/`. Rendered in every branch below.
+  const routeOutlet = <Outlet />;
+
   // Show loading state while verifying HttpOnly refresh cookie session
   if (isAuthChecking) {
     return (
       <div className="min-h-screen w-full bg-[#FAF9F5] flex items-center justify-center font-sans text-[#5b5950] text-sm">
+        {routeOutlet}
         <div className="flex items-center gap-2.5">
           <div className="size-4 rounded-full border-2 border-[#c96442] border-t-transparent animate-spin" />
           <span>Đang xác thực phiên đăng nhập bảo mật...</span>
@@ -1998,15 +2098,19 @@ export default function App() {
     );
   }
 
-  // Mandatory Login Gate: Show LoginScreen if user is not authenticated
+  // Mandatory Login Gate: Show LoginScreen if user is not authenticated.
+  // The URL (e.g. /threads/:id) is kept so the user lands on that thread after signing in.
   if (!authSession) {
     return (
-      <LoginScreen
-        apiBase={API_BASE}
-        onLoginSuccess={handleLoginSuccess}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-      />
+      <>
+        {routeOutlet}
+        <LoginScreen
+          apiBase={API_BASE}
+          onLoginSuccess={handleLoginSuccess}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+      </>
     );
   }
 
@@ -2015,10 +2119,10 @@ export default function App() {
       className="flex w-screen h-screen overflow-hidden bg-[var(--bg-primary)] font-sans antialiased text-[var(--text-primary)]"
       id="main-layout"
     >
+      {routeOutlet}
       <Sidebar
         sessions={sessions}
         activeSessionId={activeSessionId}
-        onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
@@ -2060,6 +2164,7 @@ export default function App() {
       <div className="flex-1 flex h-full overflow-hidden">
         <ChatArea
           session={activeSession}
+          isLoadingThread={isResolvingThread}
           onSendMessage={handleSendMessage}
           onRetryMessage={handleRetryMessage}
           onDeleteMessage={handleDeleteMessage}
@@ -2169,7 +2274,7 @@ export default function App() {
             setSelectedModelId(updatedSession.default_model);
           }
         }}
-        onLogoutAll={forceExpireToLogin}
+        onLogoutAll={handleLogoutAll}
         onToolsUpdated={fetchCapabilities}
       />
 

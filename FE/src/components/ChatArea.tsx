@@ -32,6 +32,8 @@ import {
 
 interface ChatAreaProps {
   session: ChatSession | null;
+  /** True while the URL points at a thread whose data is still loading. */
+  isLoadingThread?: boolean;
   onSendMessage: (
     text: string,
     attachments?: ChatAttachment[],
@@ -92,6 +94,7 @@ interface ChatAreaProps {
 
 export default function ChatArea({
   session,
+  isLoadingThread = false,
   onSendMessage,
   onRetryMessage,
   onDeleteMessage,
@@ -526,7 +529,19 @@ export default function ChatArea({
         </div>
       )}
 
-      {isEmptyThread ? (
+      {isLoadingThread ? (
+        <div
+          className="flex grow items-center justify-center text-sm text-[var(--text-secondary)]"
+          id="thread-loading"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="size-4 rounded-full border-2 border-[#c96442] border-t-transparent animate-spin" />
+            <span>Đang tải cuộc hội thoại...</span>
+          </div>
+        </div>
+      ) : isEmptyThread ? (
         <ChatEmptyState
           onSendMessage={onSendMessage}
           threadFilesSlot={threadFilesElement}

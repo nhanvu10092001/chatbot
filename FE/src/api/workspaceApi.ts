@@ -6,6 +6,7 @@
  */
 
 import { ChatAttachment, ChatSession, StorageFileItem, ThreadFileItem } from '../types';
+import { normalizeThreadsPayload, type RawChatThread } from '../routing/mergeThreads';
 
 export interface ChunkDetailResponse {
   file_id: string;
@@ -253,10 +254,15 @@ export async function uploadChatAttachmentFile(
   };
 }
 
-export async function fetchChatThreads(apiBase: string) {
+/**
+ * Fetch the signed-in user's threads. Returns `null` when the request fails so callers can
+ * fall back to the local cache. The backend responds with `{ threads: [...] }`.
+ */
+export async function fetchChatThreads(apiBase: string): Promise<RawChatThread[] | null> {
   const res = await fetch(`${apiBase}/api/chat/threads`);
   if (!res.ok) return null;
-  return res.json();
+  const data = await res.json().catch(() => null);
+  return normalizeThreadsPayload(data);
 }
 
 export async function upsertChatThread(

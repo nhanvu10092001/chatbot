@@ -4,6 +4,8 @@
  */
 
 import React, { useState, useRef } from 'react';
+import { Link } from 'react-router';
+import { threadPath } from '../routing/paths';
 import {
   Plus,
   Trash2,
@@ -41,7 +43,6 @@ import { withAuthUrl } from '../authClient';
 interface SidebarProps {
   sessions: ChatSession[];
   activeSessionId: string | null;
-  onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
@@ -78,7 +79,6 @@ interface SidebarProps {
 export default function Sidebar({
   sessions,
   activeSessionId,
-  onSelectSession,
   onNewSession,
   onDeleteSession,
   onRenameSession,
@@ -161,17 +161,34 @@ export default function Sidebar({
     return (
       <div
         key={session.id}
-        onClick={() => {
-          onSelectSession(session.id);
-          if (isMobileOpen) onToggleMobile();
-        }}
         className={`group relative flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
           isActive
             ? 'bg-[#DCD4C2]/85 dark:bg-zinc-800 text-[var(--text-primary)] font-medium'
             : 'text-[var(--text-secondary)] hover:bg-[#DCD4C2]/45 dark:hover:bg-zinc-800/60 hover:text-[var(--text-primary)]'
         }`}
       >
-        <div className="flex items-center min-w-0 flex-1 gap-1.5">
+        {!isEditing && (
+          // Real link covering the whole row: plain click navigates client-side,
+          // Cmd/Ctrl/Shift/middle-click opens a new tab, right-click can copy the URL.
+          // Action buttons are siblings (not nested inside the <a>) to keep valid HTML.
+          <Link
+            to={threadPath(session.id)}
+            aria-current={isActive ? 'page' : undefined}
+            aria-label={session.title}
+            title={session.title}
+            className="absolute inset-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c96442]/60"
+            onClick={(e) => {
+              const isPlainLeftClick =
+                e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+              if (isPlainLeftClick && isMobileOpen) onToggleMobile();
+            }}
+          />
+        )}
+        <div
+          className={`relative flex items-center min-w-0 flex-1 gap-1.5 ${
+            isEditing ? '' : 'pointer-events-none'
+          }`}
+        >
           {session.starred && (
             <Star className="w-3 h-3 fill-[#c96442] text-[#c96442] shrink-0" />
           )}
@@ -211,7 +228,7 @@ export default function Sidebar({
 
         {!isEditing && (
           <div
-            className={`absolute right-1.5 hidden group-hover:flex items-center gap-0.5 pl-1.5 py-0.5 rounded-md ${
+            className={`absolute right-1.5 z-10 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 pl-1.5 py-0.5 rounded-md ${
               isActive ? 'bg-[#DCD4C2] dark:bg-zinc-800' : 'bg-[#E3DDD0] dark:bg-zinc-800'
             }`}
           >

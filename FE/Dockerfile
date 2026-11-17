@@ -1,5 +1,7 @@
+# Node >= 22.22 is required by react-router@8 (and vitest/jsdom used in CI).
+# Node 24 is the current Active LTS line.
 # Stage 1: Build React frontend and Express server bundle
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -10,7 +12,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production runtime image
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 
 WORKDIR /app
 
@@ -19,7 +21,7 @@ ENV PORT=3000
 ENV BACKEND_URL=http://backend:8000
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 
