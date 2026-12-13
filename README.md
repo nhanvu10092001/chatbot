@@ -1,4 +1,4 @@
-# LLM Utils - High-Performance RAG & Multi-Agent Framework
+# LLM Utils: Full-Stack RAG & Multi-Agent Assistant Platform
 
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose_Ready-blue?logo=docker)](./docker-compose.yml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?logo=fastapi)](./BE)
@@ -7,6 +7,17 @@
 [![vLLM](https://img.shields.io/badge/Serving-vLLM-blueviolet)](https://github.com/vllm-project/vllm)
 
 **LLM Utils** is a modular, high-performance RAG (Retrieval-Augmented Generation) and multi-agent AI framework. It features vector & hybrid search over PostgreSQL `pgvector`, second-stage reranking (CrossEncoder, FlashRank, LLM), document parsing with local PaddleOCR-VL vision OCR, self-hosted nomic embeddings via vLLM, and an interactive React 19 interface.
+
+**What this repository adds on top of the core framework** (compared with [`graph_rag`](https://github.com/nhanvu10092001/graph_rag), which focuses on Graph RAG research):
+
+| Service | What it does |
+|---|---|
+| [`voice-service/`](voice-service) | Speech-to-text with Whisper (CTranslate2) and text-to-speech, with automatic CUDA/MPS/CPU device selection |
+| [`clip-service/`](clip-service) | OpenCLIP ViT-L/14 microservice that puts images and text in one shared 768-dim space, for multimodal search |
+| [`mcp-server/`](mcp-server) | A dedicated Model Context Protocol tool server, so agents can use tools in a standard way |
+| [`nango-mcp/`](nango-mcp) | An MCP server for per-user third-party integrations through the Nango unified proxy |
+| [`workers/`](workers) + [`mq_packages/`](mq_packages) | Kafka/Redis document workers: indexing (OCR → chunking → embedding), deletion, and a dead-letter-queue scheduler for retries |
+| Observability | Self-hosted Langfuse tracing for the main agent and its sub-agents |
 
 ---
 
